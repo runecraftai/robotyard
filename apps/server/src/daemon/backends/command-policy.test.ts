@@ -1,0 +1,78 @@
+/**
+ * The product's command policy exists once, as data. grok and copilot write the
+ * same decisions in their own rule syntax; this holds both to the neutral list,
+ * so a provider written as a plugin that reads it enforces what they enforce.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const { COMMAND_POLICY } = await import('./command-policy.js');
+
+const grok = readFileSync(new URL('../../../official-providers/provider-grok/lib/grok.js', import.meta.url), 'utf8');
+const copilot = readFileSync(new URL('../../../official-providers/provider-copilot/lib/copilot.js', import.meta.url), 'utf8');
+
+/** The quoted entries of `const <name>: readonly string[] = [ … ]`, comments and spreads aside. */
+function listOf(source: string, name: string): string[] {
+  const start = source.indexOf(`const ${name}`);
+  assert.ok(start >= 0, `${name} not found`);
+  const body = source.slice(source.indexOf('[', start), source.indexOf('];', start));
+  return [...body.matchAll(/^\s*'([^']+)',/gm)].map((m) => m[1]!);
+}
+
+const neutral = new Set<string>([...COMMAND_POLICY.denyCommands, ...COMMAND_POLICY.denyPrograms]);
+
+test('every deny rule of grok is a decision of the neutral policy', () => {
+  const rules = listOf(grok, 'GROK_DENY_RULES');
+  assert.ok(rules.length >= 12, 'the fixture reads the real list');
+  for (const rule of rules) {
+    const command = /^Bash\((.+)\)$/.exec(rule)![1]!;
+    const stem = command.replace(/ ?\*$/, '');
+    const covered = neutral.has(command) || COMMAND_POLICY.denyPrograms.includes(stem)
+      || COMMAND_POLICY.denyCommands.some((c) => c.replace(/\*$/, '') === command.replace(/\*$/, ''));
+    assert.ok(covered, `${rule} is in grok but not in the neutral policy`);
+  }
+});
+
+test('every plain deny rule of copilot is a decision of the neutral policy', () => {
+  const rules = listOf(copilot, 'COPILOT_DENY_RULES');
+  assert.ok(rules.length >= 8);
+  for (const rule of rules) {
+    const command = /^shell\((.+)\)$/.exec(rule)![1]!;
+    const stem = command.replace(/:\*$/, '');
+    const covered = COMMAND_POLICY.denyPrograms.includes(stem)
+      || COMMAND_POLICY.denyCommands.some((c) => c.replace(/\*$/, '') === command)
+      || COMMAND_POLICY.denyCommands.some((c) => c.replace(/\*$/, '') === stem);
+    assert.ok(covered, `${rule} is in copilot but not in the neutral policy`);
+  }
+  // The `timon …` rules are generated from the neutral list itself.
+  assert.deepEqual(COMMAND_POLICY.denyTimonCommands, ['service', 'update', 'daemon', 'app restart']);
+});
+
+test('copilot reads its Timon CLI commands from the neutral policy', () => {
+  assert.match(copilot, /const TIMON_CLI_COMMANDS = policy\.timonCliCommands;/);
+  assert.ok(COMMAND_POLICY.timonCliCommands.includes('task done'));
+  assert.equal(COMMAND_POLICY.timonCliCommands.includes('service install'), false, 'the host operations stay out');
+});
+
+test('the policy is frozen', () => {
+  assert.ok(Object.isFrozen(COMMAND_POLICY) && Object.isFrozen(COMMAND_POLICY.denyCommands));
+});
+
+test('a mission may not restart or stop its own daemon, by systemd or by command', () => {
+  for (const verb of ['restart', 'stop']) {
+    const command = `systemctl --user ${verb} robotyard-daemon`;
+    assert.ok(COMMAND_POLICY.denyCommands.includes(`${command}*`), command);
+    assert.ok(grok.includes(`'Bash(${command}*)'`), `grok: ${command}`);
+    assert.ok(copilot.includes(`'shell(${command})'`) && copilot.includes(`'shell(${command}.service)'`), `copilot: ${command}`);
+    assert.ok(COMMAND_POLICY.denyCommands.includes(`systemctl --user ${verb} robotyard-desktop-*`), verb);
+  }
+  for (const name of ['robot', 'timon']) {
+    for (const command of ['service', 'update', 'daemon', 'app restart']) {
+      assert.ok(COMMAND_POLICY.denyCommands.includes(`${name} ${command}*`), `${name} ${command}`);
+      assert.ok(grok.includes(`'Bash(${name} ${command}*)'`), `grok: ${name} ${command}`);
+    }
+  }
+  assert.match(copilot, /\['robot', 'timon'\]\.flatMap/);
+});
+

@@ -10,11 +10,19 @@
               {
                 "name": "drizzle-orm",
                 "message": "the gateway must not import Drizzle; the database belongs to the daemon"
+              },
+              {
+                "name": "bun:sqlite",
+                "message": "the gateway must not open the daemon database"
+              },
+              {
+                "name": "better-sqlite3",
+                "message": "the gateway must not open the daemon database"
               }
             ],
             "patterns": [
               {
-                "group": ["**/daemon/**"],
+                "group": ["**/daemon/**", "**/sqlite-compat", "**/sqlite-compat.*", "drizzle-orm/*"],
                 "message": "the gateway must not import daemon code; that direction is the daemon's"
               }
             ]

@@ -1,0 +1,19 @@
+{
+  "name": "@fixtures/kv-record",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "timon": {
+    "id": "fixture-kv",
+    "apiVersion": 1,
+    "kind": [
+      "behavior"
+    ],
+    "label": "KV record fixture",
+    "description": "Writes and reads a record across a daemon restart.",
+    "permissions": [
+      "storage"
+    ]
+  }
+}

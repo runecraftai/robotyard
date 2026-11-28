@@ -5,10 +5,24 @@
     "noEmit": false,
     "emitDeclarationOnly": true,
     "outDir": "node_modules/.cache/daemon-types",
-    "rootDir": "."
+    "rootDir": ".",
+    "target": "ES2022",
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types", "./apps/server/node_modules/@types"],
+    "verbatimModuleSyntax": false,
+    "isolatedModules": false,
+    "noImplicitOverride": false
   },
   "include": [
     "apps/server/src/daemon/**/*.ts",
-    "packages/*/src/**/*.ts"
+    "apps/server/src/daemon/**/*.json",
+    "packages/contracts/src/**/*.ts",
+    "packages/sdk/src/**/*.ts"
+  ],
+  "exclude": [
+    "apps/server/src/daemon/**/*.test.ts",
+    "packages/*/src/**/*.test.ts"
   ]
 }

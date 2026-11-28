@@ -9,6 +9,6 @@
   },
   "include": [
     "apps/server/src/gateway/**/*.ts",
-    "packages/*/src/**/*.ts"
+    "packages/contracts/src/**/*.ts"
   ]
 }

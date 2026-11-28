@@ -1,0 +1,3 @@
+#!/bin/sh
+# The old name, on a mission's PATH only: it must not reach another product's `timon`.
+exec "${ROBOTYARD_BUN:-bun}" "$(dirname "$0")/../bin/timon" "$@"

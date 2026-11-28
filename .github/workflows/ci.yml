@@ -24,8 +24,19 @@ jobs:
       - name: lint
         run: bun run lint
 
-      - name: test
-        run: bun run test
+      - name: prepare server tests
+        run: bun run --cwd apps/server build
+
+      - name: native fence for server tests
+        working-directory: apps/server
+        run: bun native/fence/build.mjs --ci
+
+      - name: test other workspaces
+        run: bun run test --filter='!@robotyard/server'
+
+      - name: server regression test
+        working-directory: apps/server
+        run: bun scripts/s5-regression-gate.mjs
 
       - name: build
         run: bun run build

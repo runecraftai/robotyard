@@ -1,0 +1,7 @@
+[test]
+# F7: the home guard and the licence guard key on NODE_TEST_CONTEXT, which Bun
+# does not set. The preload sets it before any daemon module loads.
+preload = ["./src/daemon/test-preload.ts"]
+# F9: node:test has no per-test timeout, so the suite's slowest cases were
+# written against none. Bun's default is 5 000 ms.
+timeout = 120000

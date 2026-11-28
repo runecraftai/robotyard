@@ -1,0 +1,75 @@
+# Measured on stock 132e1c2 and the delivery; exact identities only.
+kind	file	title or resolved missing import	missing prerequisite
+case	apps/server/src/daemon/backends/local-profiles.test.ts	both LiteLLM recipes of the public page parse as user files, verbatim	apps/docs/docs/usage/add-a-provider.md
+case	apps/server/src/daemon/backends/local-profiles.test.ts	the DeepSeek recipe of the public page parses as a user file, verbatim	apps/docs/docs/usage/add-a-provider.md
+case	apps/server/src/daemon/backends/local-profiles.test.ts	the OpenRouter recipe of the public page parses as a user file, verbatim	apps/docs/docs/usage/add-a-provider.md
+case	apps/server/src/daemon/backends/no-provider-names.test.ts	every exception still matches something, and says why and until when	apps/web/src/components/brand-mark.tsx
+case	apps/server/src/daemon/data-version-plugins.test.ts	TIM-0068: the desktop reads a partial backup recorded by the daemon as partial, and says it once	apps/desktop/src/data-restore.ts
+case	apps/server/src/daemon/host/chrome-binary.test.ts	the desktop launches exactly the names the detection can return	apps/desktop/src/native-browser-chrome.ts
+case	apps/server/src/daemon/host/windows-service-launcher.test.ts	the copied constants match the daemon, and every wait stays under the desktop's handover budget	apps/desktop/src/main.ts
+case	apps/server/src/daemon/install-linux.test.ts	--dry-run is idempotent: a clone already there becomes a pull --ff-only	scripts/install-linux.sh
+case	apps/server/src/daemon/install-linux.test.ts	--dry-run: clone, builds, unit with installDir, linger, enable --now, doctor, zero real systemctl	scripts/install-linux.sh
+case	apps/server/src/daemon/install-linux.test.ts	Node < 20 is refused before any clone	scripts/install-linux.sh
+case	apps/server/src/daemon/install-linux.test.ts	a live unit pointing elsewhere is refused, even in dry-run	scripts/install-linux.sh
+case	apps/server/src/daemon/install-linux.test.ts	a missing git is refused	scripts/install-linux.sh
+case	apps/server/src/daemon/install-linux.test.ts	an existing target folder outside git is refused	scripts/install-linux.sh
+case	apps/server/src/daemon/install-linux.test.ts	bash -n: the script parses	scripts/install-linux.sh
+case	apps/server/src/daemon/install-linux.test.ts	without --dry-run, a TIMON mission is refused (nothing is launched)	scripts/install-linux.sh
+case	apps/server/src/daemon/native-browser-mcp.test.ts	the Google refusal rule of the browser MCP is the one the browser panel applies	apps/web/src/lib/google-signin.ts
+case	apps/server/src/daemon/official-providers/codex-auth.test.ts	every keyring sign-in hint gives the command the provider itself runs	apps/docs/docs/installation/troubleshooting.md
+case	apps/server/src/daemon/official-providers/imports.test.ts	the provider templates of examples/ import only Node built-ins and the SDK, and Cursor is one of them	examples/plugin-provider-section/package.json
+case	apps/server/src/daemon/plugins-bundled/http/routes.test.ts	/api/health names the service that answers	apps/desktop/src/health.ts
+case	apps/server/src/daemon/plugins-bundled/telemetry/telemetry-v2.test.ts	every screen of the app's onboarding is on the closed list, and nothing else	apps/web/src/components/onboarding/onboarding-flow.ts
+case	apps/server/src/daemon/plugins-bundled/telemetry/telemetry-v2.test.ts	every section of the app is on the closed list (a new page needs its entry)	apps/web/src/app
+case	apps/server/src/daemon/plugins-bundled/web-app/index.test.ts	a copied .env.example gets the product, not the development instance (TODO #745)	.env.example
+case	apps/server/src/daemon/plugins-bundled/web-app/index.test.ts	the Compose app takes TIMON_ALLOW_HTTP from .env: the registry cannot reach it, and every place says so (TODO #604)	docker-compose.yml
+case	apps/server/src/daemon/plugins/bundled-identity.test.ts	ui-layout declares on the daemon side exactly the sockets the app opens at startup	apps/web/src/lib/plugin-host/ui-layout.tsx
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-app-card: a browser-only replacement of `apps.card` loads at API 15	examples/plugin-app-card/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-email-code: a browser-only replacement of `email.code` loads at API 15	examples/plugin-email-code/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-kanban-card: a browser-only replacement of `kanban.card` loads at API 15	examples/plugin-kanban-card/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-look-styler: a browser-only replacement of `agent.lookstyler` loads at API 15	examples/plugin-look-styler/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-mascot-head: its head loads at API 19 and becomes a valid skull in a look	examples/plugin-mascot-head/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-mascot-pack: its declared parts load at API 15 and become valid in a look	examples/plugin-mascot-pack/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-mascot: a browser-only replacement of `agent.mascot` loads at API 15	examples/plugin-mascot/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-model-picker: a browser-only replacement of `model.picker` loads at API 13	examples/plugin-model-picker/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-page-toc: a browser-only replacement of `page.toc` loads at API 15	examples/plugin-page-toc/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-provider-cards: a browser-only replacement of `providers.cli` loads at API 14	examples/plugin-provider-cards/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-provider-section: a provider pack with a section on its own page loads at API 16	examples/plugin-provider-section/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-publish-dialog: a browser-only replacement of `forge.publish.dialog` loads at API 19	examples/plugin-publish-dialog/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-todo-form: a browser-only replacement of `todo.form` loads at API 15	examples/plugin-todo-form/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-todo-landing: a browser-only replacement of `kanban.todo.landing` loads at API 19	examples/plugin-todo-landing/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-update-dialog: a browser-only replacement of `updates.dialog` loads at API 17	examples/plugin-update-dialog/package.json
+case	apps/server/src/daemon/plugins/examples.test.ts	plugin-user-connection: declares its connection type and answers 401 without an account	examples/plugin-user-connection/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	a child reinstalled by hand survives the removal of the bundle	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	a local bundle unfolds its children even if npm did not hoist the file: entries	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	a tampered package is refused at install	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	adding a bundle installs and enables the missing children	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	cancelling a bundle add also removes what it had just brought	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	npm is called with --ignore-scripts, the children included	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	remove closes the hosts opened to the plugin and the children it takes, never anyone else's	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	remove closes the secret consent cards of the plugin and the children it takes, never anyone else's	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	remove closes the spawn and launch cards of the plugin and the children it takes, never anyone else's	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	remove forgets the webhook secrets of the plugin and of the children it takes away, never those of another	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	remove sends the connections of the plugin and the children it takes back to approval, keys deleted	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	remove withdraws the mission approval and Kanban grants of the plugin and the children it takes, never anyone else's	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	remove withdraws the vault grants of the plugin and the children it takes, never anyone else's	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	removing the bundle only removes the children it brought	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/install.test.ts	the loader mounts each child of the bundle as a plugin of its own	examples/plugin-page/package.json
+case	apps/server/src/daemon/plugins/manifest.test.ts	the SDK reference page of PluginManifest lists every field of the manifest	apps/docs/docs/plugins/api-reference/type-aliases/PluginManifest.md
+case	apps/server/src/daemon/plugins/manifest.test.ts	the public permissions page lists the sensitive permissions in the order of the code	apps/docs/docs/plugins/permissions.md
+case	apps/server/src/daemon/plugins/preship-check.test.ts	every repository template passes the check with the real npm: no error, no warning but the signature (TODO #694)	examples/plugin-provider-section/package.json
+case	apps/server/src/daemon/plugins/provider-pack-examples.test.ts	plugin-provider-openrouter: every backend entry passes the pack schema, with no code to load	examples/plugin-provider-openrouter/package.json
+case	apps/server/src/daemon/plugins/provider-pack-examples.test.ts	plugin-provider-openrouter: fixed Responses endpoint, live catalogue, key from its own secret setting	examples/plugin-provider-openrouter/package.json
+case	apps/server/src/daemon/plugins/provider-pack-examples.test.ts	plugin-provider-pack: every backend entry passes the pack schema, with no code to load	examples/plugin-provider-pack/package.json
+case	apps/server/src/daemon/plugins/provider-pack-examples.test.ts	plugin-provider-section: every backend entry passes the pack schema, with no code to load	examples/plugin-provider-section/package.json
+case	apps/server/tests/docs-local.test.ts	loads a packaged export, and the checkout when no export exists	apps/docs/scripts/export-markdown.mjs
+load	apps/server/src/daemon/browser-annotation-rules.test.ts	apps/desktop/src/native-browser-annotator.ts	apps/desktop/src/native-browser-annotator.ts
+load	apps/server/src/daemon/browser-recording-rules.test.ts	apps/desktop/src/native-browser-recorder.ts	apps/desktop/src/native-browser-recorder.ts
+load	apps/server/src/daemon/http-host-parity.test.ts	apps/web/src/lib/host-guard.ts	apps/web/src/lib/host-guard.ts
+load	apps/server/src/daemon/plugins-bundled/browser-embedded/native-routes-annotation.test.ts	apps/desktop/src/native-browser-annotator.ts	apps/desktop/src/native-browser-annotator.ts
+load	apps/server/src/daemon/plugins-bundled/browser-embedded/native-routes-recording.test.ts	apps/desktop/src/native-browser-recorder.ts	apps/desktop/src/native-browser-recorder.ts
+load	apps/server/src/daemon/plugins-bundled/updates/checker.test.ts	scripts/release-manifest.mjs	scripts/release-manifest.mjs
+load	apps/server/src/daemon/plugins-bundled/updates/keyring.test.ts	scripts/release-manifest.mjs	scripts/release-manifest.mjs
+load	apps/server/src/daemon/plugins-bundled/updates/manifest.test.ts	scripts/release-manifest.mjs	scripts/release-manifest.mjs
+load	apps/server/src/daemon/plugins-bundled/updates/notices-feed.test.ts	scripts/notices-feed.mjs	scripts/notices-feed.mjs
+load	apps/server/src/daemon/release-notes.test.ts	apps/desktop/scripts/release-notes.mjs	apps/desktop/scripts/release-notes.mjs

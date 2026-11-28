@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 
-import * as schema from './schema.ts';
+import * as schema from './schema.js';
 
 /** Open the SQLite file the daemon owns and hand back the Drizzle client. */
 export function openDatabase(filename: string) {
