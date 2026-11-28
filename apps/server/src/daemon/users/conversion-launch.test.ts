@@ -83,8 +83,8 @@ async function launch(agent: string, source?: { channel: string; meta?: unknown 
   const seen = { spawned: false, args: [] as string[], missionId: randomUUID(), policy: null as string | null };
   host.spawn = ((_cmd: string, args: string[]) => {
     seen.spawned = true; seen.args = args;
-    // A Seatbelt launch (`-f <policy> -- cli …`): its policy file is gone once the mission ends.
-    if (args[0] === '-f' && args[1]) seen.policy = readFileSync(args[1], 'utf8');
+    // A fenced launch (Seatbelt `-f`, Linux `--policy`, then `-- cli …`): its policy file is gone once the mission ends.
+    if ((args[0] === '-f' || args[0] === '--policy') && args[1]) seen.policy = readFileSync(args[1], 'utf8');
     return child;
   }) as typeof host.spawn;
   try {
@@ -129,7 +129,18 @@ test('a codex conversion runs in a read-only sandbox with its shell switched off
   assert.equal(run.error, undefined);
   assert.ok(run.spawned);
   const level = run.args[run.args.indexOf('--sandbox') + 1];
-  if (run.policy !== null) {
+  if (run.args[0] === '--policy') {
+    // Under the Linux fence the same: codex's sandbox is off, and the launcher's
+    // policy grants no write on the project, nor on a folder holding it.
+    assert.equal(level, 'danger-full-access');
+    const fields = run.policy!.split('\0');
+    const writable = fields.filter((_, i) => fields[i - 1] === 'rw');
+    assert.ok(writable.length > 0, 'the policy was read');
+    for (const project of [PROJECT, realpathSync(PROJECT)]) {
+      assert.deepEqual(writable.filter((path) => project === path || project.startsWith(`${path}/`)), [], 'no write grant reaches the project');
+      assert.ok(fields.some((path, i) => fields[i - 1] === 'ro' && (project === path || project.startsWith(`${path}/`))), 'and it stays readable');
+    }
+  } else if (run.policy !== null) {
     // Under the Seatbelt fence (macOS) codex's own sandbox cannot start: it is
     // switched off, and the fence keeps the working tree read-only instead.
     assert.equal(level, 'danger-full-access');
