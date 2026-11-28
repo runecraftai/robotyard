@@ -18,6 +18,11 @@ jobs:
       - name: install
         run: bun install --frozen-lockfile
 
+      - name: install the baseline fence toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
       - name: typecheck
         run: bun run typecheck
 
