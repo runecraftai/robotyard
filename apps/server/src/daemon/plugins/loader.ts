@@ -56,7 +56,7 @@ import { PLUGIN_PUBLIC_KEYS, type PluginPublicKey } from './pubkey.js';
 import { verifyPluginDirectory } from './signature.js';
 import type { BuiltinTrust, ResolvedBuiltin } from './builtin.js';
 import { mountProviderPack, type PackProfileStatus } from './provider-pack.js';
-import { entryUrl, evictRequireCache, treeStamp } from './hot-reload.js';
+import { entryUrl, evictRequireCache, importFailed, releaseReloadCopies, treeStamp } from './hot-reload.js';
 import { setPluginSource } from '../kernel/rejection-guard.js';
 import { baseBackendId } from '../backends/instance-id.js';
 import { beginProviderSwap, HotUpdateRefusedError, inactiveProfiles, installedProfiles, registeredBackendOwners } from '../backends/registry.js';
@@ -402,7 +402,7 @@ export type PluginLoaderOptions = {
 /** A browser-only plugin has no fiber: there is nothing to run on the daemon,
  *  but it is still mounted — its client bundle is served and it can be
  *  disabled like any other. */
-type Mounted = { fiber: Fiber | null; signature: string; version: string; rev?: string; pack?: ReturnType<typeof mountProviderPack>; sqlDb?: { close(): void }; closePublicPaths?: () => void };
+type Mounted = { fiber: Fiber | null; signature: string; version: string; rev?: string; module?: PluginModule; pack?: ReturnType<typeof mountProviderPack>; sqlDb?: { close(): void }; closePublicPaths?: () => void };
 
 /**
  * Third-party plugin tree, mounted and unmounted live.
@@ -676,7 +676,7 @@ export class PluginLoader {
         // running one back (its module is still cached under its own revision).
         const message = `version ${d.version} not applied: ${failure.message}`;
         this.refused.set(id, { signature, message });
-        const restored = await this.mount(id, d.entry!, d.dir, hot ? d.dir : null, d.manifest, already.version, config, already.signature, trusted, publisher, already.rev);
+        const restored = await this.mount(id, d.entry!, d.dir, hot ? d.dir : null, d.manifest, already.version, config, already.signature, trusted, publisher, already.rev, already.module);
         if (!restored) {
           this.refreshBundle(id, d.dir, d.manifest, trusted);
           records.push({ ...base, version: already.version, reason: 'update-refused', error: message });
@@ -848,6 +848,7 @@ export class PluginLoader {
     builtin: boolean,
     publisher: PluginWebhookPublisher,
     revision?: string,
+    kept?: PluginModule,
   ): Promise<{ reason: string; message: string } | null> {
     // The revision is what Node's ESM cache is keyed on, and it caches a module
     // whose linking FAILED just as it caches a good one. The signature alone is
@@ -863,9 +864,16 @@ export class PluginLoader {
       // would load the OLD code, leaving the developer to search for a bug in
       // a file the daemon no longer executes. `hotDir` extends it to the
       // sub-modules inside the plugin directory (see `hot-reload.ts`).
-      if (hotDir !== null) evictRequireCache(hotDir);
-      mod = (await import(entryUrl(entry, rev, hotDir))) as PluginModule;
+      // `kept` is the module of a version being put back: Node would find it
+      // cached under its revision, Bun reads the files, which are the new ones.
+      if (kept) {
+        mod = kept;
+      } else {
+        if (hotDir !== null) evictRequireCache(hotDir);
+        mod = (await import(entryUrl(entry, rev, hotDir))) as PluginModule;
+      }
     } catch (err) {
+      if (hotDir !== null) importFailed(hotDir);
       const retry = hotDir !== null ? ' — fix the file, or disable then enable the plugin to load it again' : '';
       return this.fail(id, 'skipped:import', `cannot read host half (${entry}): ${(err as Error).message}${retry}`);
     }
@@ -914,7 +922,7 @@ export class PluginLoader {
         config,
       ),
     });
-    this.mounted.set(id, { fiber, signature, version, rev, sqlDb: closeSql, closePublicPaths });
+    this.mounted.set(id, { fiber, signature, version, rev, module: mod, sqlDb: closeSql, closePublicPaths });
 
     try {
       await fiber;
@@ -1035,5 +1043,6 @@ export class PluginLoader {
     this.unsettled.clear();
     this.bundles.retain([]);
     this.covers.retain([]);
+    releaseReloadCopies();
   }
 }

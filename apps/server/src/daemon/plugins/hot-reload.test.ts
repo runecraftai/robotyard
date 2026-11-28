@@ -10,7 +10,8 @@ import '../test-home.js';
 import '../../../tests/helpers/paid-license.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +21,7 @@ import { Context } from '@deepseek-ai/cordis';
 const { createHttpPlugin } = await import('../kernel/http-service.js');
 const { PluginLoader } = await import('./loader.js');
 const { daemonHost } = await import('./context.js');
-const { HOOK_SOURCE, entryUrl } = await import('./hot-reload.js');
+const { HOOK_SOURCE, entryUrl, inPluginTree } = await import('./hot-reload.js');
 import type { ModuleSetting } from '../config/schema.js';
 
 const OK = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'ok');
@@ -94,6 +95,16 @@ test('TIM-0116: disable then enable retries a failed import with the sub-module 
 });
 
 test('TIM-0116: the resolve hook keeps a sub-module in the revision whatever the drive letter case', async () => {
+  // Bun has no resolve hook: there the revision is the set of modules a remount evicts.
+  if (process.versions.bun) {
+    const plugin = 'C:\\Users\\me\\.robotyard\\plugins\\node_modules\\acme';
+    assert.ok(inPluginTree(`${plugin}\\lib\\core.js`, plugin));
+    assert.ok(inPluginTree(`c${plugin.slice(1)}\\lib\\core.js`, plugin), 'a lower-case drive letter must not leave the revision');
+    assert.ok(!inPluginTree('C:\\Users\\me\\.robotyard\\plugins\\node_modules\\other\\lib\\core.js', plugin), 'a sibling directory is not part of the plugin');
+    assert.ok(!inPluginTree(`${plugin}-more\\lib\\core.js`, plugin), 'nor one that only shares its name');
+    assert.ok(!inPluginTree(`${plugin}\\node_modules\\dep\\index.js`, plugin), 'node_modules stays shared');
+    return;
+  }
   const hook = await import(`data:text/javascript,${encodeURIComponent(HOOK_SOURCE)}`) as {
     resolve: (specifier: string, context: { parentURL: string }, next: (s: string, c: unknown) => Promise<{ url: string }>) => Promise<{ url: string }>;
   };
@@ -181,6 +192,32 @@ test('#134: a plugin linked into node_modules reloads its sub-modules with its e
 });
 
 test('#134: a resolver that keeps links still gives the revision to a linked plugin\'s sub-modules', async () => {
+  // Bun has no resolve hook: a linked plugin is imported by its real path, and
+  // a remount asked for through the link evicts what lives there.
+  if (process.versions.bun) {
+    const { root, unlink } = linkedPlugin();
+    try {
+      const dir = join(root, 'node_modules', '@fixtures', 'plugin-linked');
+      const release = realpathSync(dir);
+      mkdirSync(join(release, 'node_modules', 'dep'), { recursive: true });
+      writeFileSync(join(release, 'node_modules', 'dep', 'index.js'), "export const dep = 'shared';\n");
+      writeFileSync(join(release, 'dist', 'index.js'), "export { version } from './config.js';\nexport { dep } from '../node_modules/dep/index.js';\n");
+      const cache = createRequire(import.meta.url).cache;
+      const sub = join(release, 'dist', 'config.js');
+      const dependency = join(release, 'node_modules', 'dep', 'index.js');
+      const url = entryUrl(join(dir, 'dist', 'index.js'), 'r1', dir);
+      assert.equal(fileURLToPath(url), join(release, 'dist', 'index.js'), 'the entry is imported by its real path');
+      await import(url);
+      assert.ok(cache[sub] && cache[dependency], 'both are cached once imported');
+      entryUrl(join(dir, 'dist', 'index.js'), 'r2', dir);
+      assert.equal(cache[sub], undefined, 'the sub-module leaves with the revision');
+      assert.ok(cache[dependency], "the plugin's own dependencies stay shared");
+    } finally {
+      unlink();
+      rmSync(root, { recursive: true, force: true });
+    }
+    return;
+  }
   const hook = await import(`data:text/javascript,${encodeURIComponent(HOOK_SOURCE)}`) as {
     resolve: (specifier: string, context: { parentURL?: string }, next: (s: string, c: { parentURL?: string }) => Promise<{ url: string }>) => Promise<{ url: string }>;
   };
@@ -201,6 +238,28 @@ test('#134: a resolver that keeps links still gives the revision to a linked plu
     assert.doesNotMatch(dependency.url, /\?rev=/, 'the plugin\'s own dependencies stay shared');
   } finally {
     unlink();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a retry after a failed import leaves no copy of the plugin behind', { skip: !process.versions.bun && 'Node reloads in place' }, async () => {
+  const d = await daemon();
+  const { root, core } = brokenPlugin();
+  const scope = dirname(dirname(dirname(core)));
+  const loader = new PluginLoader(d.ctx, { dir: root, host: daemonHost(d.ctx), plugins: () => ({}), allowUnsigned: () => true });
+  try {
+    assert.equal((await loader.update())[0]?.reason, 'skipped:import');
+    for (let edit = 0; edit < 4; edit += 1) {
+      writeFileSync(core, `${FIXED}export const edit = ${edit};\n`);
+      const [now] = await loader.update();
+      assert.equal(now?.state, 'active', now?.error ?? '');
+    }
+    assert.ok(readdirSync(scope).filter((name) => name.includes('.reload-')).length <= 2, 'only the running copy and the one before it');
+    await loader.dispose();
+    assert.deepEqual(readdirSync(scope), ['plugin-relink']);
+  } finally {
+    await loader.dispose();
+    await d.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

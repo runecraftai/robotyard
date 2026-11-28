@@ -25,9 +25,9 @@
  * so its sub-modules kept the old version until a restart (#134).
  */
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { createRequire, register } from 'node:module';
-import { join, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const SKIPPED_DIRS = new Set(['node_modules', '.git']);
@@ -125,12 +125,18 @@ export function entryUrl(entry: string, rev: string, dir: string | null): string
   // and the cached module comes back. There the cache that works is
   // `require.cache`, so a hot plugin evicts everything under its real directory
   // and is imported by its real path, with no query. A plugin's own
-  // `node_modules` is left alone, as with the hook below.
+  // `node_modules` is left alone, as with the hook below. After a failed import
+  // even that is not enough: see `importFailed`.
   if (process.versions.bun && dir !== null) {
     let real = entry;
-    try { real = realpathSync(entry); } catch { /* import will fail and report it */ }
+    let realDir = dir;
+    try {
+      real = realpathSync(entry);
+      realDir = realpathSync(dir);
+    } catch { /* import will fail and report it */ }
     evictRequireCache(dir);
-    return pathToFileURL(real).href;
+    if (!failed.has(realDir)) return pathToFileURL(real).href;
+    return pathToFileURL(join(reloadCopy(realDir), relative(realDir, real))).href;
   }
   if (dir === null || !ensureHooks()) return `${pathToFileURL(entry).href}?rev=${encodeURIComponent(rev)}`;
   // A plugin installed from a local folder is linked by npm
@@ -152,6 +158,56 @@ export function entryUrl(entry: string, rev: string, dir: string | null): string
 
 const requireCache = createRequire(import.meta.url).cache;
 
+/** Plugin folders (real paths) an import of which failed in this process, and the copies made for them. */
+const failed = new Set<string>();
+const copies = new Map<string, string[]>();
+let copySeq = 0;
+
+/**
+ * Bun keeps a module whose import failed, by its path, for the life of the
+ * process: no eviction brings it back. Every later import of that folder goes
+ * through a fresh copy, which Bun has never seen.
+ */
+export function importFailed(dir: string): void {
+  if (!process.versions.bun) return;
+  try { failed.add(realpathSync(dir)); } catch { /* gone: nothing to import again */ }
+}
+
+/**
+ * A copy of the plugin beside it, so that its dependencies resolve through the
+ * same parents. The name starts with a dot and is listed in no manifest. The
+ * plugin's own `node_modules` is linked, not copied.
+ */
+function reloadCopy(dir: string): string {
+  const prefix = `.${basename(dir)}.reload-`;
+  const copy = join(dirname(dir), `${prefix}${process.pid}-${++copySeq}`);
+  cpSync(dir, copy, { recursive: true, filter: (source) => !SKIPPED_DIRS.has(basename(source)) });
+  if (existsSync(join(dir, 'node_modules'))) symlinkSync(join(dir, 'node_modules'), join(copy, 'node_modules'), 'junction');
+  const kept = copies.get(dir) ?? [];
+  // The one before may still be running; older ones are not.
+  for (const old of kept.splice(0, Math.max(0, kept.length - 1))) rmSync(old, { recursive: true, force: true });
+  copies.set(dir, [...kept, copy]);
+  return copy;
+}
+
+/** Removes every copy this process made. The folders stay marked: their old paths stay unusable. */
+export function releaseReloadCopies(): void {
+  for (const list of copies.values()) for (const copy of list) rmSync(copy, { recursive: true, force: true });
+  copies.clear();
+}
+
+/**
+ * Whether `file` is a module of the plugin rooted at `root`: under it, outside
+ * its `node_modules`. Only a Windows drive letter is compared without case.
+ */
+export function inPluginTree(file: string, root: string): boolean {
+  const drive = (path: string) => path.replace(/^([A-Za-z]):/, (_m, letter: string) => `${letter.toLowerCase()}:`);
+  const prefix = drive(root.replace(/[\\/]*$/, ''));
+  const path = drive(file);
+  if (!path.startsWith(prefix) || !/^[\\/]/.test(path.slice(prefix.length))) return false;
+  return !path.slice(prefix.length).split(/[\\/]/).includes('node_modules');
+}
+
 /**
  * CommonJS files (`.cjs`, or `.js` in a package without `"type": "module"`)
  * live in `require.cache`, outside the ESM hook's reach: evict the ones under
@@ -160,10 +216,7 @@ const requireCache = createRequire(import.meta.url).cache;
 export function evictRequireCache(dir: string): void {
   let real = dir;
   try { real = realpathSync(dir); } catch { return; }
-  const prefix = real.endsWith(sep) ? real : real + sep;
   for (const file of Object.keys(requireCache)) {
-    if (file.startsWith(prefix) && !file.slice(prefix.length).split(sep).includes('node_modules')) {
-      delete requireCache[file];
-    }
+    if (inPluginTree(file, real)) delete requireCache[file];
   }
 }
