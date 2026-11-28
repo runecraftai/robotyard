@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 
@@ -17,6 +17,22 @@ export function refuseLegacyHome(home: string): void {
       throw new Error(`RobotYard refuses the real ~/${name}: ${home}`);
     }
   }
+}
+
+/**
+ * Whether nothing in `home` may be read: a legacy path, or a folder holding a
+ * database or a configuration with no RobotYard marker beside it.
+ */
+export function isForeignHome(input: string): boolean {
+  const home = resolve(input);
+  try {
+    refuseLegacyHome(home);
+    refuseLegacyHome(existsSync(home) ? realpathSync(home) : home);
+  } catch {
+    return true;
+  }
+  return !existsSync(join(home, HOME_MARKER))
+    && ['timon.db', 'timon.config.json'].some((file) => existsSync(join(home, file)));
 }
 
 /** CLI, boot and the database layer share the guard. Only `create` writes: the entry check of the CLI never does. */

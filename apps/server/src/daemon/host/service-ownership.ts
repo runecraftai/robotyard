@@ -21,6 +21,7 @@
  */
 import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, win32 as winPath } from 'node:path';
+import { isForeignHome } from '../home-identity.js';
 import { homeOfPlist, homeOfTask, homeOfUnit, linuxTimonUnits, unescapeXml } from './orphan-services.js';
 import {
   LINUX_UNIT, MACOS_LABEL, WINDOWS_TASK, launchDaemonPath, macosLauncherPath, plistPath, readEffectiveUnit, readServiceDefinition, unitPath, windowsLauncherRuntime,
@@ -109,8 +110,8 @@ function darwinService(opts: ServiceOpts): InstalledService | null {
   const daemon = readIfPresent(daemonFile);
   if (daemon !== null) {
     const home = homeOfPlist(daemon) ?? join(opts.homeDir, '.robotyard');
-    // A foreign home is refused by ownership checks; don't read its launcher.
-    const launcher = samePath(home, opts.timonHome, opts.platform) ? readIfPresent(macosLauncherPath(home)) ?? '' : '';
+    // The plist only runs a launcher, which holds the release paths. Another product's home is not read.
+    const launcher = isForeignHome(home) ? '' : readIfPresent(macosLauncherPath(home)) ?? '';
     const installDir = /^cd '((?:[^']|'\\'')*)'/m.exec(launcher)?.[1];
     const executable = /^exec '((?:[^']|'\\'')*)' /m.exec(launcher)?.[1];
     return {
