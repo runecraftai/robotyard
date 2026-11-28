@@ -5,7 +5,10 @@
     "noEmit": false,
     "emitDeclarationOnly": true,
     "outDir": "node_modules/.cache/daemon-types",
-    "rootDir": "."
+    "rootDir": ".",
+    "target": "ES2022",
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true
   },
   "include": [
     "apps/server/src/daemon/**/*.ts",

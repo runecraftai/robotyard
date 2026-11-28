@@ -1,0 +1,130 @@
+{
+  "name": "@timon-ai/provider-codex",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "timon": {
+    "id": "provider-codex",
+    "apiVersion": 12,
+    "kind": "provider",
+    "label": "Codex (OpenAI)",
+    "description": "Runs missions on the Codex CLI with the user's own ChatGPT subscription, or an API key, and on any endpoint that speaks the OpenAI Responses API.",
+    "author": "Timon",
+    "permissions": ["backends:register"],
+    "provider": {
+      "binaries": [
+        {
+          "name": "codex",
+          "identity": {
+            "pattern": "^codex(-cli)?\\s+v?\\d+\\.\\d+",
+            "expected": "the Codex CLI"
+          }
+        }
+      ],
+      "credentialDirs": [
+        ".codex"
+      ],
+      "backends": [
+        {
+          "id": "codex",
+          "rank": 20,
+          "binary": {
+            "names": [
+              "codex"
+            ],
+            "identity": {
+              "pattern": "^codex(-cli)?\\s+v?\\d+\\.\\d+",
+              "expected": "the Codex CLI"
+            },
+            "install": {
+              "darwin": {
+                "kind": "script",
+                "posix": "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+              },
+              "any": {
+                "kind": "npm",
+                "package": "@openai/codex"
+              }
+            },
+            "searchDirs": {
+              "win32": [
+                "${LOCALAPPDATA}/Programs/OpenAI/Codex/bin"
+              ],
+              "darwin": [
+                "/Applications/ChatGPT.app/Contents/Resources",
+                "/Applications/Codex.app/Contents/Resources",
+                "~/Applications/ChatGPT.app/Contents/Resources",
+                "~/Applications/Codex.app/Contents/Resources"
+              ]
+            },
+            "desktopBuilds": [
+              {
+                "platform": "win32",
+                "root": "${LOCALAPPDATA}/OpenAI/Codex/bin",
+                "executable": [
+                  "codex.exe"
+                ],
+                "order": "newest",
+                "folderPattern": "^[0-9a-f]+$"
+              }
+            ],
+            "npmNative": {
+              "package": "@openai/codex",
+              "platformPackage": "@openai/codex-${target}",
+              "executable": {
+                "linux-x64": ["vendor", "x86_64-unknown-linux-musl", "bin", "codex"],
+                "linux-arm64": ["vendor", "aarch64-unknown-linux-musl", "bin", "codex"],
+                "darwin-x64": ["vendor", "x86_64-apple-darwin", "bin", "codex"],
+                "darwin-arm64": ["vendor", "aarch64-apple-darwin", "bin", "codex"],
+                "win32-x64": ["vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe"],
+                "win32-arm64": ["vendor", "aarch64-pc-windows-msvc", "bin", "codex.exe"]
+              },
+              "extraPath": ["..", "codex-path"],
+              "env": {
+                "CODEX_MANAGED_BY_NPM": "1",
+                "CODEX_MANAGED_PACKAGE_ROOT": "${packageRoot}"
+              }
+            },
+            "standaloneInstaller": {
+              "label": "Codex",
+              "posix": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+              "windows": "irm https://chatgpt.com/codex/install.ps1 | iex"
+            }
+          },
+          "credentialDirs": [
+            ".codex"
+          ],
+          "setupCard": {
+            "label": "GPT",
+            "order": 1,
+            "suggested": true
+          },
+          "modelBrands": [
+            {
+              "match": "gpt",
+              "brand": "openai"
+            }
+          ],
+          "seedsMainAgent": true,
+          "readOnlyTools": true,
+          "signInCommand": "codex login",
+          "installDocs": "https://developers.openai.com/codex/cli",
+          "updateCheck": {
+            "latest": {
+              "npm": "@openai/codex"
+            }
+          },
+          "apiKeyProviders": [
+            {
+              "id": "ollama-cloud",
+              "label": "Ollama Cloud",
+              "brand": "ollama"
+            }
+          ]
+        }
+      ]
+    },
+    "license": { "required": false }
+  }
+}
