@@ -2,7 +2,7 @@
 // Builds timon-fence, the Linux mission launcher (timon-fence.c), as a static
 // executable with no runtime dependency.
 //
-//   node native/timon-fence/build.mjs [--arch host|x64|arm64|all] [--out FILE] [--optional]
+//   node native/timon-fence/build.mjs [--arch host|x64|arm64|all] [--out FILE] [--optional|--ci]
 //
 // Output: native/timon-fence/build/linux-<arch>/timon-fence, where the daemon
 // of a source checkout looks for it (orchestrator/src/host/fence.ts), or FILE
@@ -22,7 +22,7 @@
 // SIGILL on an older one, leaving every mission unfenced. The build refuses a
 // binary that would (`assertBaselineX64`).
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { arch as hostArch, platform, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,6 +137,7 @@ export function postBaselineFunctions(disassembly) {
 }
 
 const OBJDUMP = { x64: ['objdump', 'x86_64-linux-gnu-objdump', 'x86_64-linux-musl-objdump'] };
+class UnsupportedToolchain extends Error {}
 
 /**
  * Refuses an x64 launcher a baseline CPU cannot run. Reads the disassembly of
@@ -150,7 +151,7 @@ export function assertBaselineX64(binary, { disassemble = defaultDisassemble } =
   const offending = postBaselineFunctions(listing);
   if (offending.length === 0) return;
   const shown = offending.slice(0, 8).join('; ');
-  throw new Error(`[timon-fence] the x64 launcher needs instructions an x86-64 baseline CPU lacks (${shown}${offending.length > 8 ? '; …' : ''}): `
+  throw new UnsupportedToolchain(`[timon-fence] the x64 launcher needs instructions an x86-64 baseline CPU lacks (${shown}${offending.length > 8 ? '; …' : ''}): `
     + 'it would die with SIGILL on older CPUs. Build it with a compiler and a C library that target x86-64 (musl-tools, or a distribution whose libc is not built for x86-64-v2 or later).');
 }
 
@@ -162,7 +163,7 @@ function defaultDisassemble(binary) {
       if (error?.code !== 'ENOENT') throw new Error(`[timon-fence] ${tool} cannot read ${binary}: ${error instanceof Error ? error.message : error}`);
     }
   }
-  throw new Error(`[timon-fence] no disassembler to check the x64 launcher (tried ${OBJDUMP.x64.join(', ')}): install binutils`);
+  throw new UnsupportedToolchain(`[timon-fence] no disassembler to check the x64 launcher (tried ${OBJDUMP.x64.join(', ')}): install binutils`);
 }
 
 function available(compiler) {
@@ -202,10 +203,11 @@ export function buildFence(arch, out = fenceBuildOutput(arch), { host = hostArch
 }
 
 function parseArgs(argv) {
-  const opts = { arch: 'host', out: null, optional: false };
+  const opts = { arch: 'host', out: null, optional: false, ci: false };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag === '--optional') opts.optional = true;
+    else if (flag === '--ci') opts.ci = true;
     else if (flag === '--arch' && argv[i + 1]) opts.arch = argv[++i];
     else if (flag === '--out' && argv[i + 1]) opts.out = resolve(argv[++i]);
     else throw new Error(`Unknown argument: ${flag}`);
@@ -213,12 +215,22 @@ function parseArgs(argv) {
   return opts;
 }
 
+function ciSkip(reason, out) {
+  if (out && existsSync(out)) throw new Error(`[timon-fence] cannot skip with a pre-existing output: ${out}`);
+  const message = `Native fence: skipped — ${reason}`;
+  console.warn(message);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${message}\n`);
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.ci && (opts.optional || opts.arch !== 'host')) throw new Error('--ci checks only the host and cannot be combined with --optional');
   if (platform() !== 'linux') {
+    if (opts.ci) return ciSkip('Linux only', opts.out);
     if (opts.optional) { console.log('[timon-fence] not built: Linux only'); return; }
     throw new Error('timon-fence is a Linux launcher: build it on Linux');
   }
+  if (opts.ci && !FENCE_ARCHES.includes(hostArch())) return ciSkip(`unsupported architecture: ${hostArch()}`, opts.out);
   const arches = opts.arch === 'all' ? FENCE_ARCHES : [opts.arch === 'host' ? hostArch() : opts.arch];
   if (opts.out && arches.length > 1) throw new Error('--out names one file: choose one --arch');
   for (const arch of arches) {
@@ -232,9 +244,17 @@ function main() {
         }
       }
       : assertBaselineX64;
-    const used = buildFence(arch, opts.out ?? fenceBuildOutput(arch), { checkBaseline });
+    const out = opts.out ?? fenceBuildOutput(arch);
+    let used;
+    try {
+      used = buildFence(arch, out, { checkBaseline });
+    } catch (error) {
+      if (opts.ci && error instanceof UnsupportedToolchain) return ciSkip(error.message, out);
+      throw error;
+    }
     if (used) continue;
     const message = `[timon-fence] no C compiler for linux-${arch} (tried ${compilerCandidates(arch).join(', ')})`;
+    if (opts.ci) return ciSkip(message, out);
     if (opts.optional || opts.arch === 'all') console.warn(`${message}: skipped`);
     else throw new Error(`${message}. Install gcc and libc6-dev, or musl-tools.`);
   }
