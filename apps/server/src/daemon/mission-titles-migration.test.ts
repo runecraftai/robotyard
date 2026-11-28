@@ -7,7 +7,7 @@
  *
  * `npm test -- src/mission-titles-migration.test.ts`
  */
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

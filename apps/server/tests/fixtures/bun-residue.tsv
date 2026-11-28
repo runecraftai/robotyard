@@ -1,0 +1,15 @@
+file	title	s4 status	bun status	class	reason
+apps/server/src/daemon/db/sqlite-compat.test.ts	prepared SQL normalises no row, named bindings and blobs	missing	pass	fixed	U2 adds coverage for observable Bun SQLite compatibility.
+apps/server/src/daemon/db/sqlite-compat.test.ts	reusing a query-plan statement leaves no cursor holding the schema	missing	pass	fixed	Bun 1.4.4 EXPLAIN QUERY PLAN leaves its cursor busy after all(); finalizing it releases the same-connection schema lock.
+apps/server/src/daemon/db/sqlite-compat.test.ts	transaction modes roll back and a backup opens read-only	missing	pass	fixed	U2 adds coverage for transaction variants and VACUUM INTO backup.
+apps/server/src/daemon/terminal-host/pty.test.ts	Linux Bun PTY accepts input, resizes, and returns the shell exit code	missing	pass	fixed	U2 adds a real Linux Bun.Terminal input and resize proof.
+apps/server/src/daemon/terminal-host/pty.test.ts	Linux Bun PTY reports the signal when killed	missing	pass	fixed	U2 adds a real Linux Bun.Terminal kill and exit proof.
+apps/server/src/daemon/home-identity.test.ts	missing and empty homes start with only the owner-only marker	missing	pass	identity	U3 requires a RobotYard marker before other home files are created.
+apps/server/src/daemon/home-identity.test.ts	legacy paths and non-empty foreign homes are refused without writing	missing	pass	identity	U3 never adopts or writes an old product home or an unmarked foreign home.
+apps/server/src/daemon/home-identity.test.ts	daemon ignores an inherited Timon home; CLI refuses it before reading config	missing	pass	identity	U3 uses the RobotYard home and the CLI refuses inherited TIMON_HOME before filesystem access.
+apps/server/src/daemon/resources.test.ts	the production unit name is no longer created; adoption still lists it	pass	missing	identity	R11 removes read-only adoption: RobotYard never queries another product's scopes.
+apps/server/src/daemon/resources.test.ts	mission scope listing neither queries nor adopts the old product’s scopes	missing	pass	identity	R11 verifies the replacement behavior: RobotYard never queries another product's scopes.
+apps/server/src/daemon/db/migrate.test.ts	the two baseline migrations apply cleanly twice	missing	pass	fixed	U4 covers both Drizzle migrations and refuses an unrelated journal.
+apps/server/src/daemon/db/schema-equivalence.test.ts	the baseline is equivalent to the entire full-boot reference, including FTS5	missing	pass	fixed	U4 verifies the unfiltered full-boot reference and its FTS5 tables.
+apps/server/src/daemon/db/legacy-block-noop.test.ts	the legacy initialisation block leaves the Drizzle schema unchanged	missing	pass	fixed	U4 verifies that legacy DDL does not change the Drizzle-created database.
+apps/server/tests/new-home-restart.test.ts	a brand-new RobotYard home reads back the exact fixture record after restart	missing	pass	fixed	U4 verifies exact fixture ID and value after a daemon restart.

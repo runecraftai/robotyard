@@ -14,7 +14,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { EventEmitter } from 'node:events';
 import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
 import type { Request, Response } from 'express';
 import { removeHomeOnExit } from '../../tests/helpers/test-home.js';
 
@@ -298,7 +297,8 @@ test('the tail also reads through the cold archive', () => {
 
 test('1000 open/close cycles leave neither listeners, clients nor heap behind', () => {
   setFlagsFromString('--expose-gc');
-  const gc = runInNewContext('gc') as () => void;
+  // Bun has `Bun.gc()` and no `gc` global: the assertion below is unchanged (S5 U2 step 7).
+  const gc = (globalThis.gc ?? (() => Bun.gc(true))) as () => void;
   process.env.TIMON_SSE_REPLAY_LIMIT = '5';
 
   const cycle = (n: number) => {

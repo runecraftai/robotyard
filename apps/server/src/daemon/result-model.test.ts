@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { resultModelOf, resultModelSql } from './result-model.js';
 
 const require = createRequire(import.meta.url);
-const Database = require('better-sqlite3') as typeof import('better-sqlite3');
+const Database = require('./db/sqlite-compat').default as typeof import('./db/sqlite-compat').default;
 
 const PAYLOADS = [
   '{"model":"opus"}',

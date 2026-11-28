@@ -156,7 +156,7 @@ function runLogged(home: string, stdio: 'pipe' | number): { stdout: string; file
     process.stdout.write(' line\\n');
     console.error('oops');
   `);
-  const result = spawnSync(process.execPath, ['--import', 'tsx', script], {
+  const result = spawnSync(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), script], {
     env: { ...process.env, TIMON_HOME: home }, stdio: ['ignore', stdio, stdio], timeout: 20_000, encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr ?? '');

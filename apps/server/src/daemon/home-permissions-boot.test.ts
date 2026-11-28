@@ -22,8 +22,8 @@ function staticImports(file: string): string[] {
 
 function sourceOf(from: string, spec: string): string | null {
   if (!spec.startsWith('.')) return null;
-  const target = resolve(dirname(from), spec).replace(/\.js$/, '.ts');
-  return existsSync(target) ? target : null;
+  const target = resolve(dirname(from), spec).replace(/\.js$/, '');
+  return existsSync(`${target}.ts`) ? `${target}.ts` : null;
 }
 
 /** Every module evaluated when `entry` is: local files, and bare packages by name. */
@@ -43,7 +43,7 @@ function closure(entry: string): { files: Set<string>; packages: Set<string> } {
   return { files, packages };
 }
 
-test('boot.ts restricts the home right after the log, before the lock, the restore and the data update', () => {
+test('boot.ts validates and restricts the home before the log, lock, restore and data update', () => {
   const order = staticImports(join(SRC, 'boot.ts'));
   const at = (spec: string) => {
     const i = order.indexOf(spec);
@@ -51,7 +51,7 @@ test('boot.ts restricts the home right after the log, before the lock, the resto
     return i;
   };
   const perms = at('./home-permissions-boot.js');
-  assert.ok(at('./log-boot.js') < perms);
+  assert.ok(perms < at('./log-boot.js'));
   for (const later of ['./home-lock-boot.js', './data-restore-boot.js', './data-update-boot.js']) assert.ok(perms < at(later), later);
   // `kernel-boot.ts` (and `db.ts` through it) is only reached by a dynamic import after these.
   assert.ok(!order.includes('./kernel-boot.js'));
@@ -61,11 +61,11 @@ test('nothing evaluated before the home is restricted opens SQLite', () => {
   for (const entry of ['log-boot.ts', 'home-permissions-boot.ts']) {
     const { files, packages } = closure(join(SRC, entry));
     assert.ok(!files.has(join(SRC, 'db.ts')), `${entry} reaches db.ts`);
-    assert.ok(!packages.has('better-sqlite3'), `${entry} reaches better-sqlite3`);
+    assert.ok(!packages.has('bun:sqlite'), `${entry} reaches bun:sqlite`);
   }
 });
 
 test('the closure walker does see SQLite where it is', () => {
   // Without this, a walker that found nothing would pass the test above.
-  assert.ok(closure(join(SRC, 'home-lock-boot.ts')).packages.has('better-sqlite3'));
+  assert.ok(closure(join(SRC, 'home-lock-boot.ts')).packages.has('bun:sqlite'));
 });

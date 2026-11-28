@@ -2,7 +2,8 @@ import { migrateTodoOutcomeColumns } from './todo-outcome-migration.js';
 import { landingRankSql, TODO_LANDING_RANK, type TodoIntegrationRow, type TodoLandingState } from './todo-landing.js';
 import { permissionsFromSource } from './users/permission-source.js';
 import { emitAccountChange } from './users/account-changes.js';
-import Database from 'better-sqlite3';
+import { migrateDatabase } from './db/migrate.js';
+import Database from './db/sqlite-compat';
 import { mutationLicenseState } from './license/runtime.js';
 import { assertAccountWrite } from './license/capabilities.js';
 import { randomUUID } from 'node:crypto';
@@ -110,6 +111,8 @@ prepareOwnerOnlyFile(DB_PATH);
 for (const suffix of ['-wal', '-shm']) tightenToOwner(`${DB_PATH}${suffix}`);
 
 export const db = new Database(DB_PATH);
+// The scratch-home seam keeps exercising the inherited upgrade-path fixtures.
+if (!process.env.NODE_TEST_CONTEXT) migrateDatabase(db);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
@@ -3764,7 +3767,7 @@ const listEventsStmt = db.prepare(`SELECT * FROM events WHERE mission_id = ? ORD
 const listChatEventsStmt = db.prepare(
   `SELECT * FROM events WHERE mission_id = ? AND ${CHAT_VIEW_SQL} ORDER BY id ASC`,
 );
-let listChatEventsUnionStmt: import('better-sqlite3').Statement | null = null;
+let listChatEventsUnionStmt: import('./db/sqlite-compat').Statement | null = null;
 // Tail of ONE mission's chat view (SSE replay): newest N rows, returned oldest
 // first. Filtered BEFORE the limit: a mission streaming thinking tokens writes
 // hundreds of noise rows a minute, which otherwise filled the whole window and
@@ -3772,7 +3775,7 @@ let listChatEventsUnionStmt: import('better-sqlite3').Statement | null = null;
 const listEventsTailStmt = db.prepare(
   `SELECT * FROM (SELECT * FROM events WHERE mission_id = ? AND ${CHAT_VIEW_SQL} ORDER BY id DESC LIMIT ?) ORDER BY id ASC`,
 );
-let listEventsTailUnionStmt: import('better-sqlite3').Statement | null = null;
+let listEventsTailUnionStmt: import('./db/sqlite-compat').Statement | null = null;
 
 /* ── Cold archive of events ──────────────────────────────────────────────
    The `events` table is the bulk of the database weight (1.8 GB on the maintainer's install),
@@ -3780,7 +3783,7 @@ let listEventsTailUnionStmt: import('better-sqlite3').Statement | null = null;
    every read of ONE mission must therefore cover both tables, otherwise an
    archived mission displays empty. */
 
-let listEventsUnionStmt: import('better-sqlite3').Statement | null = null;
+let listEventsUnionStmt: import('./db/sqlite-compat').Statement | null = null;
 
 /** Attach `<file>` under the name `archive` and create the `events` table there
  *  if it is missing. Idempotent: a second call does nothing. */
@@ -3838,7 +3841,7 @@ export interface MissionEventScan {
 }
 
 // Keyed by SQL text: the conditions are constants, so the cache stays bounded.
-const missionScanStmts = new Map<string, import('better-sqlite3').Statement>();
+const missionScanStmts = new Map<string, import('./db/sqlite-compat').Statement>();
 
 /** Hot and archived rows alike, like every other read of one mission: an
  *  archived mission must not page through an empty journal. */

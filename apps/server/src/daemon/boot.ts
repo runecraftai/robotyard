@@ -1,10 +1,9 @@
 /** Stable entry point retained by already installed OS services. */
 // First of all: it may replace this process to honour a corporate proxy.
 import './env-proxy-boot.js';
-// Before anything prints: the restore below already logs.
-import './log-boot.js';
-// Before any database is opened or any route served: the home restricted to its owner.
+// Validate ownership of the home before the log writes into it, and before any SQLite open.
 import './home-permissions-boot.js';
+import './log-boot.js';
 // Before anything reads or writes the data: another daemon may be serving them.
 import './home-lock-boot.js';
 import './rejection-boot.js';

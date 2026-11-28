@@ -11,8 +11,8 @@
     "jsx": "react",
     "noEmit": true,
     "lib": ["ES2022", "DOM"],
-    "types": [],
-    "typeRoots": ["../../apps/web/node_modules/@types"],
+    "types": ["node"],
+    "typeRoots": ["../../node_modules/@types", "../../apps/server/node_modules/@types", "../../apps/web/node_modules/@types"],
     "baseUrl": ".",
     "paths": {
       "@timon-ai/sdk": ["../sdk/src/index.ts"],

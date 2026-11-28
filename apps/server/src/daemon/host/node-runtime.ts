@@ -21,14 +21,19 @@ export type NodeRuntime = { command: string; env: Record<string, string> };
  */
 export function nodeRuntime(
   cfg: TimonConfig,
-  runtime: { execPath: string; electron?: string | undefined; platform?: NodeJS.Platform } = {
+  runtime: { execPath: string; electron?: string | undefined; platform?: NodeJS.Platform; bun?: string | undefined } = {
     execPath: process.execPath,
     electron: process.versions.electron,
     platform: process.platform,
+    bun: process.versions.bun,
   },
 ): NodeRuntime {
   const configured = cfg.host.binaries['node'];
   if (configured) return { command: configured, env: {} };
+  // On Bun, `process.execPath` is Bun: it is the JavaScript runtime this daemon
+  // already has, so its children run on it instead of on a `node` from PATH
+  // that a host may not have (S5 U2 step 4).
+  if (runtime.bun) return { command: runtime.execPath, env: {} };
   if (runtime.electron) {
     // Explicit, never inherited: the child must be plain Node even if the
     // daemon's own environment ever loses the flag.

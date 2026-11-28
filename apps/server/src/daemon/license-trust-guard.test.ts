@@ -146,7 +146,7 @@ test('outside the runner, both setters refuse, even once a plugin sets NODE_TEST
     out.status = licenseState().status;
     console.log('RESULT' + JSON.stringify(out));
   `;
-  const r = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', probe], { encoding: 'utf8', cwd: orchestrator, env });
+  const r = spawnSync(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx', '--input-type=module']), '-e', probe], { encoding: 'utf8', cwd: orchestrator, env });
   assert.equal(r.status, 0, r.stderr);
   const line = r.stdout.split('\n').find((l) => l.startsWith('RESULT'));
   assert.ok(line, r.stdout + r.stderr);

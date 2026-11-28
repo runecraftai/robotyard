@@ -265,7 +265,7 @@ test('a process that exits during the call ends the program it was asking', { sk
     void execTree(${JSON.stringify(file)}, [], { timeout: 30000, maxBuffer: 1024 });
     const poll = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(poll); process.exit(0); } }, 10);
   `);
-  const daemon = spawn(process.execPath, ['--import', 'tsx', witness], { stdio: 'ignore', env: process.env, cwd: join(import.meta.dirname, '..', '..', '..') });
+  const daemon = spawn(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), witness], { stdio: 'ignore', env: process.env, cwd: join(import.meta.dirname, '..', '..', '..') });
   const code = await new Promise<number | null>((resolve) => { daemon.on('exit', resolve); });
   assert.equal(code, 0);
   assert.ok(existsSync(pidFile));

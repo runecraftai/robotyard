@@ -560,7 +560,7 @@ export function registerRoutes(app: Router, options: UserRoutesOptions = {}): vo
       if (key) {
         const client: ClientOptions = {
           // A stalled service must release the admission lock so the user can retry.
-          fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(15_000) }),
+          fetch: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal: AbortSignal.timeout(15_000) })) as unknown as typeof fetch,
         };
         const response = await activate(key, client).then((payload) => ({ ...payload, key })).catch((err: unknown) => {
           if (err instanceof LicenseServerError) throw err;

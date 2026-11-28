@@ -13,7 +13,7 @@
  * extension loading, and a size ceiling. Account ids are plain strings: there
  * is no foreign key towards the core's tables, which live in another file.
  */
-import Database from 'better-sqlite3';
+import Database from '../db/sqlite-compat';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { PluginSqlDatabase, PluginSqlStatement } from './contract/core.js';

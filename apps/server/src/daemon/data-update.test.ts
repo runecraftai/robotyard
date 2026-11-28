@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat';
 import express from 'express';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -138,7 +138,7 @@ test('the real entry point serves pending health before any database or config m
   const address = probe.address();
   assert.ok(address && typeof address !== 'string');
   await new Promise<void>((resolve) => probe.close(() => resolve()));
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/daemon/boot.ts'], {
+  const child = spawn(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), 'src/daemon/boot.ts'], {
     env: { ...process.env, TIMON_HOME: files.home, PORT: String(address.port), TIMON_DESKTOP_SERVICE: '1', TIMON_RESOURCE_GUARD_ENABLED: '0' },
     stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000,
   });
@@ -175,7 +175,7 @@ test('the real entry point serves pending health before any database or config m
         server.close();
       });
     `);
-    const migrate = spawn(process.execPath, ['--import', 'tsx', witness], {
+    const migrate = spawn(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), witness], {
       env: { ...process.env, TIMON_HOME: files.home, PORT: String(address.port), TIMON_DESKTOP_SERVICE: '1', TIMON_RESOURCE_GUARD_ENABLED: '0' },
       stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000,
     });

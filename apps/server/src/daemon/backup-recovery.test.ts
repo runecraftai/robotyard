@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat';
 
 process.env.TIMON_HOME = mkdtempSync(join(tmpdir(), 'timon-backup-recovery-'));
 process.env.TIMON_RESOURCE_GUARD_ENABLED = '0';

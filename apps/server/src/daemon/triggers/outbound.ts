@@ -44,7 +44,7 @@ const OUTBOUND_POLICY: DestinationPolicy = Object.freeze({ allowPrivateNetwork: 
  * `lookup` to drive the guard without DNS.
  */
 export const outboxTransport: { fetch: typeof fetch; lookup: AddressLookup | undefined } = {
-  fetch: (input, init) => guardedFetch(input, init, { destination: () => OUTBOUND_POLICY, lookup: outboxTransport.lookup }),
+  fetch: ((input: RequestInfo | URL, init?: RequestInit) => guardedFetch(input, init, { destination: () => OUTBOUND_POLICY, lookup: outboxTransport.lookup })) as unknown as typeof fetch,
   lookup: undefined,
 };
 

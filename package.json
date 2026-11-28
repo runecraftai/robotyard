@@ -15,6 +15,7 @@
     "boundary": "bash tools/boundary-check/run.sh"
   },
   "devDependencies": {
+    "@timon-ai/sdk": "workspace:*",
     "@types/bun": "^1.2.0",
     "oxlint": "^1.9.0",
     "turbo": "^2.5.0",

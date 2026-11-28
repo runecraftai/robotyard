@@ -14,7 +14,7 @@
  * than keeping them aligned.
  */
 
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';

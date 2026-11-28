@@ -252,7 +252,7 @@ function toResponse(incoming: IncomingMessage, url: URL, method: string, redirec
     headers.delete('content-length');
   }
   if (empty) incoming.resume();
-  const response = new Response(empty ? null : Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+  const response = new Response(empty ? null : Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>, {
     status, statusText: incoming.statusMessage ?? '', headers,
   });
   Object.defineProperty(response, 'url', { value: url.href });

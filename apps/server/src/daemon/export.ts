@@ -149,7 +149,7 @@ function defaultVacuum(src: string, dest: string): void {
   // open the database when it only does an import (TIM-0133: neither directly, nor
   // through one of its imports — `export.test.ts` checks it in a fresh process).
   const require = createRequire(import.meta.url);
-  const Database = require('better-sqlite3');
+  const Database = require('./db/sqlite-compat.js').default;
   const handle = new Database(src, { readonly: true });
   try {
     handle.exec(`VACUUM INTO '${dest.replace(/'/g, "''")}'`);
@@ -268,7 +268,7 @@ function withStagedDb<T>(
 ): T | null {
   if (!existsSync(file)) return null;
   const require = createRequire(import.meta.url);
-  const Database = require('better-sqlite3');
+  const Database = require('./db/sqlite-compat.js').default;
   let handle;
   try {
     handle = new Database(file);

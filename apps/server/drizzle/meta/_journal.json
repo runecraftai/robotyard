@@ -5,8 +5,15 @@
     {
       "idx": 0,
       "version": "6",
-      "when": 1795789282566,
-      "tag": "0000_init",
+      "when": 1795879727289,
+      "tag": "0000_baseline",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795879727710,
+      "tag": "0001_fts_and_triggers",
       "breakpoints": true
     }
   ]

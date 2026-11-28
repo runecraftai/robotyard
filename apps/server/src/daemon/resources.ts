@@ -96,14 +96,7 @@ import { fenceMechanismName, fenceRefusalMessage, type FenceRefusal } from './fe
 import { argsUnderFence, type NestedSandboxDeclaration } from './backends/permission-models.js';
 import { hasSystemd, systemctl, systemctlCallCount } from './host/systemd.js';
 import type { LaunchInterpreter } from './host/launch-path.js';
-import {
-  instancePrefix,
-  isLegacyMissionScope,
-  isOwnMissionScope,
-  LEGACY_MISSION_SCOPE_PATTERN,
-  missionScopePattern,
-  missionSlice,
-} from './host/units.js';
+import { instancePrefix, isOwnMissionScope, missionScopePattern, missionSlice } from './host/units.js';
 import { RETIRED_SETTINGS, resolve, retiredSettingsInUse, settingBool, settingNum } from './settings.js';
 import {
   diffScopeKills,
@@ -125,7 +118,6 @@ export {
   instancePrefix,
   isLegacyMissionScope,
   isOwnMissionScope,
-  LEGACY_MISSION_SCOPE_PATTERN,
   missionScopePattern,
   missionSlice,
 } from './host/units.js';
@@ -135,7 +127,7 @@ export {
  *  nested under `timon-<id>.slice`, not under another home's slice. */
 export const MISSION_SLICE = missionSlice();
 const SLICE_UNIT_PATH = join(homedir(), '.config', 'systemd', 'user', MISSION_SLICE);
-const SERVICE_UNIT = 'timon-orchestrator.service';
+const SERVICE_UNIT = 'robotyard-daemon.service';
 const GB = 1024 ** 3;
 
 /* ── Profil courant ──────────────────────────────────────────────────────── */
@@ -976,26 +968,12 @@ function parseScopeUnits(out: string): string[] {
     .filter((u) => u.endsWith('.scope'));
 }
 
-let loggedLegacyAdoption = false;
-
-/** Scopes of THIS instance, plus — read-only — the legacy `timon-mission-*.scope`
- *  still alive (production from before 2.2.1). The adoption is logged
- *  once; it does not stop them. */
+/** Scopes of this RobotYard home only. */
 export function listMissionScopes(home?: string): string[] {
   if (!hasSystemd()) return [];
-  const own = parseScopeUnits(
+  return parseScopeUnits(
     systemctl(['list-units', '--plain', '--no-legend', '--no-pager', missionScopePattern(home)]).out,
   ).filter((u) => isOwnMissionScope(u, home));
-  const legacy = parseScopeUnits(
-    systemctl(['list-units', '--plain', '--no-legend', '--no-pager', LEGACY_MISSION_SCOPE_PATTERN]).out,
-  ).filter(isLegacyMissionScope);
-  if (legacy.length > 0 && !loggedLegacyAdoption) {
-    loggedLegacyAdoption = true;
-    console.log(
-      `[resources] adopting legacy scopes read-only (not stopped): ${legacy.join(', ')}`,
-    );
-  }
-  return [...own, ...legacy];
 }
 
 /** Stops the remaining mission scopes. Called at boot (scopes may have
@@ -1005,7 +983,7 @@ export function listMissionScopes(home?: string): string[] {
  *
  *  Sees and stops ONLY the prefix of THIS `TIMON_HOME`. The scopes of another
  *  home, and the legacy `timon-mission-*.scope` without a prefix, are invisible
- *  here — the adoption (see `listMissionScopes`) is strictly read-only. */
+ *  here. */
 export function stopMissionScopes(home?: string): number {
   // Guard disabled = this module does not drive systemd, so it has nothing to
   // stop. Tested BEFORE `hasSystemd()`, which already runs `systemctl`. Without

@@ -14,7 +14,7 @@
  * pass for the holder, because nothing here asks whether a pid is alive. `daemon.lock.json` only
  * tells the refused daemon whom to name; it is never read to decide.
  */
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 

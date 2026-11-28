@@ -19,7 +19,7 @@ export function instanceId(home?: string): string {
 }
 
 export function instancePrefix(home?: string): string {
-  return `timon-${instanceId(home)}`;
+  return `robotyard-${instanceId(home)}`;
 }
 
 export function missionSlice(home?: string): string {
@@ -30,9 +30,6 @@ export function missionScopePattern(home?: string): string {
   return `${instancePrefix(home)}-mission-*.scope`;
 }
 
-/** Names from before 2.2.1, still carried by production missions in flight. */
-export const LEGACY_MISSION_SCOPE_PATTERN = 'timon-mission-*.scope';
-
 /** Helper set here for 2.2.5 (grepai) — same prefix, a single place. */
 export function grepaiWatcherUnit(slug: string, home?: string): string {
   return `${instancePrefix(home)}-grepai-watch-${slug}`;
@@ -42,6 +39,7 @@ export function isOwnMissionScope(unit: string, home?: string): boolean {
   return unit.startsWith(`${instancePrefix(home)}-mission-`) && unit.endsWith('.scope');
 }
 
-export function isLegacyMissionScope(unit: string): boolean {
-  return unit.startsWith('timon-mission-') && unit.endsWith('.scope');
+/** RobotYard never adopts another product's scopes. */
+export function isLegacyMissionScope(_unit: string): boolean {
+  return false;
 }

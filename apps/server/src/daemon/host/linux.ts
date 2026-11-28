@@ -32,7 +32,7 @@ const execFileAsync = promisify(execFile);
 
 /** The unit `self()` and `selfRestart()` act on: a package's own, or the source checkout's. */
 function ownService(): string {
-  return `${ownLinuxUnit('timon-orchestrator', TIMON_HOME)}.service`;
+  return `${ownLinuxUnit('robotyard-daemon', TIMON_HOME)}.service`;
 }
 
 /**

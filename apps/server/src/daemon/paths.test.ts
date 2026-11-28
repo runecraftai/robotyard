@@ -23,7 +23,7 @@ function probe(patch: Record<string, string | null>) {
   }
   return spawnSync(
     process.execPath,
-    ['--import', 'tsx', '-e', "await import('./src/daemon/paths.ts')"],
+    [...(process.versions.bun ? [] : ['--import', 'tsx']), '-e', "await import('./src/daemon/paths.ts')"],
     { encoding: 'utf8', cwd: orchestrator, env },
   );
 }

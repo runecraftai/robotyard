@@ -1,62 +1,24 @@
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath, sep } from 'node:path';
+import { defaultRobotYardHome, refuseLegacyHome } from './home-identity.js';
 
-/**
- * Guard: under the test runner, `TIMON_HOME` is MANDATORY, and it is
- * never the real home.
- *
- * Without it, a test that loads `db.ts` — even indirectly, through a module
- * that imports it — opens `~/.timon/timon.db` FOR WRITING and runs the
- * schema migrations on it. This is not theoretical: on 2026-08-21, a test
- * applied a migration under development to the production database.
- *
- * The guard lives here rather than in `db.ts` because `TIMON_HOME` is the
- * root of ALL the state (database, agents, skills, memories): targeting the real
- * folder from a test is a mistake even read-only.
- *
- * `NODE_TEST_CONTEXT` is set by the `node --test` runner itself.
- *
- * The ancestor's home is refused too: it is a frozen archive. Timon has no
- * right to read it, write it, or rename it.
- */
-const REAL_PKOS_HOME = join(homedir(), '.pkos'); // public-name-ok: the archive guard refuses it by name
-const REAL_TIMON_HOME = join(homedir(), '.timon');
-
-function sameDir(a: string, b: string): boolean {
-  // Normalises without touching the filesystem: `realpath` would read the archive.
-  return resolvePath(a) === resolvePath(b);
-}
-
-function resolveTimonHome(): string {
-  const fromEnv = process.env.TIMON_HOME;
-  if (process.env.NODE_TEST_CONTEXT && (fromEnv === undefined || fromEnv === '')) {
-    throw new Error(
-      'TIMON_HOME is required under the test runner: without it, this test would write into '
-      + `${REAL_TIMON_HOME} (the real Timon home). `
-      + 'Point it at a temporary folder BEFORE the first import of the tested module, e.g.:\n'
-      + "  const HOME = mkdtempSync(join(tmpdir(), 'timon-<suite>-test-'));\n"
-      + "  process.env.TIMON_HOME = HOME;\n"
-      + "  const { dbApi } = await import('./db.js');   // dynamic import, after the variable",
-    );
+function resolveRobotYardHome(): string {
+  const testing = Boolean(process.env.NODE_TEST_CONTEXT);
+  const fromEnv = testing ? process.env.TIMON_HOME : process.env.ROBOTYARD_HOME;
+  if (testing && !fromEnv) {
+    throw new Error('TIMON_HOME is required under the test runner. Use a temporary folder before importing paths.');
   }
-  const home = (fromEnv && fromEnv.length > 0) ? fromEnv : REAL_TIMON_HOME;
-  if (sameDir(home, REAL_PKOS_HOME)) {
-    throw new Error(
-      // public-name-ok: the archive guard names what it refuses
-      'TIMON_HOME refuses ~/.pkos (the frozen PKOS home). '
-      + 'Timon lives in ~/.timon, or in a temporary TIMON_HOME for tests.',
-    );
-  }
-  if (process.env.NODE_TEST_CONTEXT && sameDir(home, REAL_TIMON_HOME)) {
-    throw new Error(
-      'TIMON_HOME refuses the real ~/.timon under the test runner. '
-      + 'Use a temporary folder (mkdtemp).',
-    );
+  const home = resolvePath(fromEnv || defaultRobotYardHome());
+  refuseLegacyHome(home);
+  if (testing && home === defaultRobotYardHome()) {
+    throw new Error(`RobotYard refuses the real ~/.robotyard under the test runner: ${home}`);
   }
   return home;
 }
 
-export const TIMON_HOME = resolveTimonHome();
+export const TIMON_HOME = resolveRobotYardHome();
+process.env.ROBOTYARD_HOME = TIMON_HOME;
+process.env.TIMON_HOME = TIMON_HOME;
 export const AGENTS_DIR = join(TIMON_HOME, 'agents');
 export const SKILLS_DIR = join(TIMON_HOME, 'skills');
 export const PROJECTS_DIR = join(TIMON_HOME, 'projects');

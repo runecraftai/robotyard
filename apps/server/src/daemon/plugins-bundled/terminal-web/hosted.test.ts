@@ -220,7 +220,10 @@ test('an impostor on the endpoint is never trusted, never launched over, never s
   }
 });
 
-test('the real host process keeps a running command across a daemon restart', { skip: loadNodePty() === null || process.platform === 'win32' }, async () => {
+test('the real host process keeps a running command across a daemon restart', {
+  skip: process.platform === 'win32' || (process.platform !== 'linux' && loadNodePty() === null),
+  timeout: 35_000,
+}, async () => {
   // In the machine's temporary folder, like a real home a short path: the test
   // runner's own folder is nested deep enough on macOS that the host's socket
   // would outgrow its 104 bytes. Removed at the end, the runner does not.
@@ -232,7 +235,7 @@ test('the real host process keeps a running command across a daemon restart', { 
     const started = await spawnInNewSession({
       name: 'timon-terminal-host-test',
       cmd: process.execPath,
-      args: ['--import', 'tsx', entry],
+      args: process.versions.bun ? [entry] : ['--import', 'tsx', entry],
       env: { ...process.env, TIMON_HOME: home, TIMON_TERMINAL_HOST_EXIT_MS: '5000' },
       cwd: fileURLToPath(new URL('../../../', import.meta.url)),
       logFile: files.log,

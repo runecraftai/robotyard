@@ -19,7 +19,7 @@ test('the Codex CLI embedded in the ChatGPT app is a macOS candidate', { skip: P
   assert.ok(codex.includes('/Users/sam/Applications/ChatGPT.app/Contents/Resources/codex'));
 });
 
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync, rmSync } from 'node:fs';
 import { diskTrustStat, untrustedPathProblem, type TrustStat } from './trusted-tree.js';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -97,7 +97,6 @@ test('Windows native paths and unset optional environment directories are handle
   }), []);
 });
 
-import { utimesSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { isDesktopBuildPath, pinnedBinaryCandidates, resolvePinnedBinary, type DirectoryReader } from './binary-path.js';
 
@@ -240,7 +239,6 @@ test('isCodexDesktopBuildPath recognises the fingerprinted layout under LOCALAPP
   }
 });
 
-import { chmodSync } from 'node:fs';
 import { posix } from 'node:path';
 
 const MAC_HOME = '/Users/sam';

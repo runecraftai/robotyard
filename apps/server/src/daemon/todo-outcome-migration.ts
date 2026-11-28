@@ -7,7 +7,7 @@
  * or not, otherwise dropping the columns would lose what the plugin never
  * copied. Plain migration tooling — the core knows nothing else of outcomes.
  */
-import type Database from 'better-sqlite3';
+import type Database from './db/sqlite-compat';
 
 /** Keep identical to the DDL in `plugins-bundled/todo-outcomes/store.ts`. */
 export const TODO_OUTCOME_DDL = `

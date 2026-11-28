@@ -5,7 +5,7 @@ import React from "react";
 var SOURCE_SLOT = "agentimport.source";
 
 // src/hooks.ts
-var CONTEXT_KEY = /* @__PURE__ */ Symbol.for("timon.plugin.agent-import.context");
+var CONTEXT_KEY = Symbol.for("timon.plugin.agent-import.context");
 function agentImportContext() {
   const holder = globalThis;
   holder[CONTEXT_KEY] ??= React.createContext(null);

@@ -3,7 +3,7 @@
  * (TODO #906): `users.role_id` and the seven tables, with an install's worth of
  * rows. Shared by the tests of the move and of the database's first open.
  */
-import type Database from 'better-sqlite3';
+import type Database from '../../src/daemon/db/sqlite-compat';
 
 /** The schema an install had before the move: users with `role_id`, and the seven tables. */
 export function legacySchema(db: Database.Database): void {

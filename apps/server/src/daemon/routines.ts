@@ -358,7 +358,7 @@ function backupInChild(when: number, occurrence: number | null): Promise<BackupR
   return new Promise((accept, reject) => {
     const child = fork(new URL(sourceMode ? './backup-worker.ts' : './backup-worker.js', import.meta.url), [], {
       execPath: process.execPath,
-      execArgv: sourceMode ? ['--import', 'tsx'] : [],
+      execArgv: sourceMode && !process.versions.bun ? ['--import', 'tsx'] : [],
       env: { ...process.env, TIMON_HOME: resolve(TIMON_HOME) },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });

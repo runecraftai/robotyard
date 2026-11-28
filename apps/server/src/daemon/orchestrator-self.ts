@@ -26,7 +26,7 @@ import { TIMON_HOME } from './paths.js';
 
 /** A package runs under its own unit, `timon-desktop-<id>`: the rail would read an absent one. */
 function ownService(): string {
-  return `${ownLinuxUnit('timon-orchestrator', TIMON_HOME)}.service`;
+  return `${ownLinuxUnit('robotyard-daemon', TIMON_HOME)}.service`;
 }
 /** Folder of the daemon to rebuild. It used to live here hard-coded (the checkout of
  *  the development workstation): the only thing in all of TIMON that required that

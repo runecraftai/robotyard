@@ -22,7 +22,7 @@
  * version still opens what they leave. A restore either replaces the database, the integrations
  * database, the configuration, plugin directories and `data-version` together, or leaves them as they were.
  */
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat';
 import {
   copyFileSync,
   lstatSync,

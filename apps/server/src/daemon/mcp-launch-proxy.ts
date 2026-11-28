@@ -126,7 +126,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (response.statusText) res.writeHead(response.status, response.statusText, out);
   else res.writeHead(response.status, out);
   if (!response.body) { res.end(); return; }
-  const stream = Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>);
+  const stream = Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>);
   stream.on('error', () => res.destroy());
   stream.pipe(res);
 }

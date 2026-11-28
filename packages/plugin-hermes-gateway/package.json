@@ -18,7 +18,7 @@
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=lib/index.js && esbuild src/client.tsx --bundle --format=esm --external:react --external:@timon/ui --outfile=lib/client.js",
     "typecheck": "node ../../apps/server/node_modules/typescript/bin/tsc -p tsconfig.json",
-    "test": "cd ../../apps/server && npm test -- src/daemon/plugins/hermes-gateway*.test.ts"
+    "test": "cd ../../apps/server && bun test --isolate --timeout=120000 src/daemon/plugins/hermes-gateway*.test.ts"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

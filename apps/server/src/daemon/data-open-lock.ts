@@ -10,7 +10,7 @@
  * `fcntl` elsewhere, the same locks that already guard `timon.db`. The OS drops it when its
  * process dies, so a crash in the middle of a migration never leaves a lock to clear by hand.
  */
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { backupsDir } from './data-version.js';

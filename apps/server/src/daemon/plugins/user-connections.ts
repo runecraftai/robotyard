@@ -11,7 +11,7 @@
  *  - a connection's origin is reachable by `ctx.fetch` only once approved, and
  *    then only through the SSRF guard of `net-guard.ts`.
  */
-import type Database from 'better-sqlite3';
+import type Database from '../db/sqlite-compat';
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { runPluginRequest } from './als.js';
@@ -320,7 +320,7 @@ export class UserConnectionService {
       if (url.origin !== connection.origin) throw new DestinationRefusedError('a test stays on its connection origin');
       return policy;
     };
-    const fetch: typeof globalThis.fetch = (input, init) => guardedFetch(input, init, { destination: sameOrigin, lookup: this.host.lookup });
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => guardedFetch(input, init, { destination: sameOrigin, lookup: this.host.lookup })) as unknown as typeof globalThis.fetch;
     const revealed = new Set<string>();
     try {
       if (!lease.definition.test) {

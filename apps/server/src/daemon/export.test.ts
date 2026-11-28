@@ -104,7 +104,7 @@ test('TIM-0041: an import --force replaces timon.db and purges its stale -wal/-s
 });
 
 test('TODO #547: integrations.db (connections, receipts) makes the round trip, even open in WAL', () => {
-  const Database = createRequireFn(import.meta.url)('better-sqlite3');
+  const Database = createRequireFn(import.meta.url)('./db/sqlite-compat.js').default;
   assert.ok((ZONES.state as readonly string[]).includes('integrations.db'));
   const home = mkdtempSync(join(tmpdir(), 'timon-export-integrations-'));
   // Held open in WAL, never checkpointed: a plain file copy would carry an
@@ -216,7 +216,7 @@ test('TIM-0110: a refused deletion falls back on moving, another error goes up a
 });
 
 function projectArchive(): string {
-  const Database = createRequireFn(import.meta.url)('better-sqlite3');
+  const Database = createRequireFn(import.meta.url)('./db/sqlite-compat.js').default;
   const home = mkdtempSync(join(tmpdir(), 'timon-export-proj-'));
   mkdirSync(join(home, 'projects', 'alpha'), { recursive: true });
   writeFileSync(join(home, 'projects', 'alpha', 'roles.json'), '{}\n');
@@ -252,7 +252,7 @@ test('TIM-0056: skipProjects restores neither projects/ nor the projects table',
   assert.equal(result.skippedProjects, 2);
   assert.deepEqual(result.missingProjects, []);
   assert.equal(existsSync(join(to, 'projects')), false);
-  const Database = createRequireFn(import.meta.url)('better-sqlite3');
+  const Database = createRequireFn(import.meta.url)('./db/sqlite-compat.js').default;
   const db = new Database(join(to, 'timon.db'), { readonly: true });
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM projects').get() as { n: number }).n, 0);
   db.close();
@@ -300,20 +300,20 @@ async function inFreshCli(home: string, body: string, opts: { packaged?: boolean
   const env: NodeJS.ProcessEnv = { ...process.env, TIMON_HOME: home, TIMON_RESOURCE_GUARD_ENABLED: '0' };
   delete env.TIMON_DESKTOP_EMBEDDED;
   delete env.TIMON_DESKTOP_SERVICE;
-  const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', witness], { env, timeout: 60_000 });
+  const { stdout } = await promisify(execFile)(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), witness], { env, timeout: 60_000 });
   return stdout;
 }
 
 /** A closed WAL database: reopening it recreates `-wal` and `-shm` beside it. */
 function seedWalDatabase(file: string, value: string): void {
-  const db = new (createRequireFn(import.meta.url)('better-sqlite3'))(file);
+  const db = new (createRequireFn(import.meta.url)('./db/sqlite-compat.js').default)(file);
   db.pragma('journal_mode = WAL');
   db.exec(`CREATE TABLE notes (value TEXT); INSERT INTO notes VALUES ('${value}')`);
   db.close();
 }
 
 function readNote(file: string): string {
-  const db = new (createRequireFn(import.meta.url)('better-sqlite3'))(file, { readonly: true });
+  const db = new (createRequireFn(import.meta.url)('./db/sqlite-compat.js').default)(file, { readonly: true });
   try {
     return (db.prepare('SELECT value FROM notes').get() as { value: string }).value;
   } finally {
@@ -356,7 +356,7 @@ test('TIM-0133: a CLI import --force holds no handle on the database it replaces
 test('TIM-0133: a CLI export without a daemon does not migrate the database it copies', async () => {
   const home = mkdtempSync(join(tmpdir(), 'timon-export-plain-'));
   const dbFile = join(home, 'timon.db');
-  const db = new (createRequireFn(import.meta.url)('better-sqlite3'))(dbFile);
+  const db = new (createRequireFn(import.meta.url)('./db/sqlite-compat.js').default)(dbFile);
   db.exec("CREATE TABLE notes (value TEXT); INSERT INTO notes VALUES ('kept')");
   db.close();
   const seeded = readFileSync(dbFile).toString('base64');

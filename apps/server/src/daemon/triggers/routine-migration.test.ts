@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import Database from 'better-sqlite3';
+import Database from '../db/sqlite-compat';
 
 // Own home, seeded BEFORE db.ts opens it: the migration runs at import.
 const home = mkdtempSync(join(tmpdir(), 'timon-test-home-'));

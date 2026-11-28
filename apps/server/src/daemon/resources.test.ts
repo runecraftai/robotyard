@@ -34,7 +34,7 @@ const {
   instancePrefix,
   missionScopePattern,
   grepaiWatcherUnit,
-  LEGACY_MISSION_SCOPE_PATTERN,
+  isLegacyMissionScope,
 } = await import('./resources.js');
 const { setHasSystemdForTest, setSystemctlForTest } = await import('./host/systemd.js');
 
@@ -120,8 +120,8 @@ test('resource guard disabled: stopMissionScopes runs no systemd command', async
 test('two distinct TIMON_HOMEs produce two distinct instance prefixes', () => {
   const a = instancePrefix('/tmp/timon-home-a');
   const b = instancePrefix('/tmp/timon-home-b');
-  assert.match(a, /^timon-[0-9a-f]{8}$/);
-  assert.match(b, /^timon-[0-9a-f]{8}$/);
+  assert.match(a, /^robotyard-[0-9a-f]{8}$/);
+  assert.match(b, /^robotyard-[0-9a-f]{8}$/);
   assert.notEqual(a, b);
   assert.equal(grepaiWatcherUnit('demo', '/tmp/timon-home-a').startsWith(`${a}-grepai-watch-`), true);
   assert.equal(missionScopePattern('/tmp/timon-home-a'), `${a}-mission-*.scope`);
@@ -159,7 +159,7 @@ test("stopMissionScopes of home A builds no command with B's prefix", async () =
     for (const args of calls) {
       const joined = args.join(' ');
       assert.equal(joined.includes(prefixB), false, `command with B's prefix: ${joined}`);
-      assert.equal(args.includes(LEGACY_MISSION_SCOPE_PATTERN), false);
+      assert.equal(args.includes('timon-mission-*.scope'), false);
       assert.equal(args.includes(unitB), false);
       assert.equal(args.includes(legacy), false);
     }
@@ -171,7 +171,7 @@ test("stopMissionScopes of home A builds no command with B's prefix", async () =
   }
 });
 
-test('the production unit name is no longer created; adoption still lists it', async () => {
+test('mission scope listing neither queries nor adopts the old product’s scopes', async () => {
   const { invalidateSettingsCache } = await import('./settings.js');
   const home = '/tmp/timon-home-adopt';
   const own = `${instancePrefix(home)}-mission-aaaaaaaa-1.scope`;
@@ -179,23 +179,20 @@ test('the production unit name is no longer created; adoption still lists it', a
   const foreign = `${instancePrefix('/tmp/timon-home-other')}-mission-bbbbbbbb-1.scope`;
 
   assert.doesNotMatch(missionScopeUnit('c0ffee00-0000-4000-8000-000000000000', home), /^timon-mission-/);
-  assert.match(legacy, /^timon-mission-[0-9a-f]{8}-/);
+  assert.equal(isLegacyMissionScope(legacy), false);
 
   setHasSystemdForTest(true);
   setSystemctlForTest((args) => {
     const pattern = args[args.length - 1] ?? '';
     if (pattern === missionScopePattern(home)) {
-      return { ok: true, out: `${own} loaded active running\n${foreign} loaded active running\n` };
+      return { ok: true, out: `${own} loaded active running\n${foreign} loaded active running\n${legacy} loaded active running\n` };
     }
-    if (pattern === LEGACY_MISSION_SCOPE_PATTERN) {
-      return { ok: true, out: `${legacy} loaded active running\n` };
-    }
-    return { ok: true, out: '' };
+    assert.fail(`unexpected scope query: ${pattern}`);
   });
   try {
     const listed = listMissionScopes(home);
     assert.ok(listed.includes(own));
-    assert.ok(listed.includes(legacy), 'the historical scopes stay visible (read-only adoption)');
+    assert.equal(listed.includes(legacy), false);
     assert.equal(listed.includes(foreign), false);
   } finally {
     setSystemctlForTest(null);

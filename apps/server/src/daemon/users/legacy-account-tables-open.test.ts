@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import Database from 'better-sqlite3';
+import Database from '../db/sqlite-compat';
 import { legacyRows, legacySchema } from '../../../tests/helpers/legacy-accounts.js';
 
 const home = mkdtempSync(join(tmpdir(), 'timon-legacy-open-'));

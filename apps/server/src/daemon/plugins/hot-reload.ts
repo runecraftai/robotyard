@@ -121,6 +121,17 @@ function ensureHooks(): boolean {
  * entry is busted: its modules stay shared, exactly as before.
  */
 export function entryUrl(entry: string, rev: string, dir: string | null): string {
+  // Bun's ESM cache ignores `?rev` on a file URL (S5 F6): the query is dropped
+  // and the cached module comes back. There the cache that works is
+  // `require.cache`, so a hot plugin evicts everything under its real directory
+  // and is imported by its real path, with no query. A plugin's own
+  // `node_modules` is left alone, as with the hook below.
+  if (process.versions.bun && dir !== null) {
+    let real = entry;
+    try { real = realpathSync(entry); } catch { /* import will fail and report it */ }
+    evictRequireCache(dir);
+    return pathToFileURL(real).href;
+  }
   if (dir === null || !ensureHooks()) return `${pathToFileURL(entry).href}?rev=${encodeURIComponent(rev)}`;
   // A plugin installed from a local folder is linked by npm
   // (`<home>/plugins/node_modules/<pkg>` -> the folder; a junction on

@@ -28,14 +28,14 @@ export const PACKAGED_DAEMON_PORT = 3010;
  * `timon service install` gives a packaged service the first-launch port, and
  * a server installed from a terminal has no desktop bootstrap to name it.
  */
-export function resolveApiUrl(home, envUrl, explicitUrl, { packaged = false } = {}) {
+export function resolveApiUrl(home, envUrl, explicitUrl, { packaged = false, defaultPort = 3000 } = {}) {
   // Keep an explicit profile URL paired with its selected token.
   if (explicitUrl) return explicitUrl;
   if (envUrl) return envUrl;
 
   const listen = readJson(home, 'timon.config.json')?.daemon?.listen;
   if (listen && typeof listen === 'object' && !Array.isArray(listen)) {
-    const port = listen.port ?? 3000;
+    const port = listen.port ?? defaultPort;
     let host = listen.host ?? '127.0.0.1';
     if (host === '0.0.0.0' || host === '::') host = '127.0.0.1';
     if (validPort(port) && typeof host === 'string' && host && !/[\s/@?#\\]/.test(host)) {
@@ -52,7 +52,7 @@ export function resolveApiUrl(home, envUrl, explicitUrl, { packaged = false } = 
   const port = readJson(home, 'desktop-bootstrap.json')?.daemonPort;
   if (validPort(port, 1024)) return `http://127.0.0.1:${port}`;
   if (packaged && !existsSync(join(home, 'timon.config.json'))) return `http://127.0.0.1:${PACKAGED_DAEMON_PORT}`;
-  return 'http://localhost:3000';
+  return `http://localhost:${defaultPort}`;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -90,12 +90,12 @@ function isOwnLanListener(target, local) {
  * listener: a remote URL, another loopback port or a path behind a proxy must
  * never receive the operator's superadmin credential.
  */
-export function isLocalDaemonUrl(home, url, { packaged = false } = {}) {
+export function isLocalDaemonUrl(home, url, { packaged = false, defaultPort = 3000 } = {}) {
   let target;
   let local;
   try {
     target = new URL(url);
-    local = new URL(resolveApiUrl(home, undefined, undefined, { packaged }));
+    local = new URL(resolveApiUrl(home, undefined, undefined, { packaged, defaultPort }));
   } catch {
     return false;
   }

@@ -12,7 +12,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync }
 import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { hostFiles } from './protocol.js';
-import { loadNodePty, nodePtySpawner } from './pty.js';
+import { defaultSpawner, loadNodePty, spawnerName } from './pty.js';
 import { createHostServer } from './server.js';
 
 const DEFAULT_EXIT_MS = 10 * 60_000;
@@ -64,12 +64,14 @@ async function main(): Promise<void> {
     // Nothing answered: a socket left there is stale.
     if (existsSync(files.endpoint)) unlinkSync(files.endpoint);
   }
-  if (!loadNodePty()) log('node-pty unavailable: every shell will fail to start');
+  const spawner = spawnerName();
+  if (spawner === 'node-pty' && !loadNodePty()) log('node-pty unavailable: every shell will fail to start');
+  log(`runtime ${process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.versions.node}`} pty ${spawner}`);
 
   const exitAfter = Number(process.env.TIMON_TERMINAL_HOST_EXIT_MS);
   const host = createHostServer({
     token,
-    spawn: nodePtySpawner,
+    spawn: defaultSpawner(),
     build: build(),
     entry: fileURLToPath(import.meta.url),
     exitAfterMs: Number.isFinite(exitAfter) && exitAfter > 0 ? exitAfter : DEFAULT_EXIT_MS,

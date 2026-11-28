@@ -55,7 +55,7 @@ export function unescapeXml(value: string): string {
  * specifier resolved; a unit using another one is not judged (`null`).
  */
 export function homeOfUnit(text: string, homeDir: string): string | null {
-  const match = /^Environment=(?:"TIMON_HOME=((?:[^"\\]|\\.)*)"|TIMON_HOME=(\S+))\s*$/m.exec(text);
+  const match = /^Environment=(?:"ROBOTYARD_HOME=((?:[^"\\]|\\.)*)"|ROBOTYARD_HOME=(\S+))\s*$/m.exec(text);
   if (!match) return null;
   const raw = match[2] ?? match[1]!.replace(/\\(.)/g, '$1');
   let unresolved = false;
@@ -70,7 +70,7 @@ export function homeOfUnit(text: string, homeDir: string): string | null {
 
 /** `TIMON_HOME` of a LaunchAgent or LaunchDaemon plist (`renderPlist`, `renderLaunchDaemonPlist`). */
 export function homeOfPlist(text: string): string | null {
-  const match = /<key>TIMON_HOME<\/key>\s*<string>([^<]*)<\/string>/.exec(text);
+  const match = /<key>ROBOTYARD_HOME<\/key>\s*<string>([^<]*)<\/string>/.exec(text);
   return match ? unescapeXml(match[1]!) : null;
 }
 
@@ -100,7 +100,7 @@ export function linuxTimonUnits(homeDir: string): string[] {
   try { names = readdirSync(join(homeDir, '.config', 'systemd', 'user')); } catch { return []; }
   // `timon-orchestrator`, `timon-dev-orchestrator`, `timon-desktop-<hash>`;
   // the mission slices end in `.slice` and carry no home.
-  return names.sort().flatMap((file) => /^(timon-[A-Za-z0-9_.-]+)\.service$/.exec(file)?.[1] ?? []);
+  return names.sort().flatMap((file) => /^(robotyard-[A-Za-z0-9_.-]+)\.service$/.exec(file)?.[1] ?? []);
 }
 
 function linuxOrphans(opts: OrphanScanOptions, exists: (path: string) => boolean): OrphanService[] {

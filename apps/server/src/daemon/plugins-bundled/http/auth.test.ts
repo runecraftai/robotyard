@@ -285,7 +285,7 @@ async function bootWith(userConfig: unknown): Promise<{ code: number | null; std
 
   const bootTs = fileURLToPath(new URL('../../boot.ts', import.meta.url));
   const orchDir = fileURLToPath(new URL('../../../', import.meta.url));
-  const child = spawn('setsid', [process.execPath, '--import', 'tsx', bootTs], {
+  const child = spawn('setsid', [process.execPath, ...(process.versions.bun ? [] : ['--import', 'tsx']), bootTs], {
     cwd: orchDir,
     env: {
       ...process.env,

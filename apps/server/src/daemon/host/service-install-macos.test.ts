@@ -69,7 +69,7 @@ test('the LaunchDaemon plist names the user and an explicit environment', () => 
   const { o } = mac();
   const xml = renderLaunchDaemonPlist(o);
   assert.match(xml, /<key>UserName<\/key><string>tester<\/string>/);
-  for (const key of ['HOME', 'USER', 'LOGNAME', 'PATH', 'TIMON_HOME']) assert.match(xml, new RegExp(`<key>${key}</key>`));
+  for (const key of ['HOME', 'USER', 'LOGNAME', 'PATH', 'ROBOTYARD_HOME']) assert.match(xml, new RegExp(`<key>${key}</key>`));
   assert.match(xml, /<key>TIMON_SERVICE_KIND<\/key><string>launchd-system<\/string>/);
   assert.match(xml, /<key>KeepAlive<\/key><true\/>/);
   assert.match(xml, /<key>RunAtLoad<\/key><true\/>/);
@@ -87,7 +87,8 @@ test('the launcher logs to daemon.log and execs the daemon, and parses as sh', {
   assert.ok(sh.includes(`exec >>${shQuote(join(o.timonHome, 'tmp', 'daemon.log'))} 2>&1`));
   assert.match(sh, /export ELECTRON_RUN_AS_NODE='1'/);
   assert.match(sh, /export PATH='\/custom\/bin:\/usr\/bin'/);
-  assert.match(sh, /^exec '\/Applications\/Timon\.app\/Contents\/MacOS\/Timon' --max-old-space-size=4096 /m);
+  assert.ok(sh.includes(`exec ${shQuote(o.nodePath)} ${shQuote(join(o.installDir, 'dist', 'index.js'))}`));
+  assert.doesNotMatch(sh, /--max-old-space-size/);
   assert.equal(spawnSync('sh', ['-n'], { input: sh }).status, 0);
   assert.throws(() => renderMacLauncher({ ...o, environment: { 'BAD NAME': 'x' } }));
   assert.throws(() => renderMacLauncher({ ...o, nodePath: '/a\nb' }));
@@ -153,13 +154,13 @@ test('with a token: one prompt migrates the LaunchAgent to a LaunchDaemon', { sk
   // Written as root from the script itself, never copied from a user-owned file.
   assert.ok(script.includes(renderLaunchDaemonPlist(o).trim()));
   assert.match(script, /chown root:wheel .* && chmod 644 /);
-  const order = ['bootout gui/501', 'bootout system/com.timon.daemon', 'launchctl print', 'bootstrap system'].map((needle) => script.replace(/'/g, '').indexOf(needle));
+  const order = ['bootout gui/501', 'bootout system/com.robotyard.daemon', 'launchctl print', 'bootstrap system'].map((needle) => script.replace(/'/g, '').indexOf(needle));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1]!)), order.join(','));
   assert.equal(existsSync(plistPath(o.homeDir)), false, 'the agent file goes once the daemon is loaded');
   const launcher = macosLauncherPath(o.timonHome);
   // Windows reports no POSIX mode bits (always 0o666): the owner-only mode is a macOS guarantee.
   if (process.platform !== 'win32') assert.equal(statSync(launcher).mode & 0o777, 0o700);
-  assert.ok(readFileSync(launcher, 'utf8').includes(shQuote(join(o.installDir, 'dist', 'boot.js'))));
+  assert.ok(readFileSync(launcher, 'utf8').includes(shQuote(join(o.installDir, 'dist', 'index.js'))));
   assert.match(res.lines.join('\n'), /LaunchDaemon/);
 });
 
@@ -178,7 +179,7 @@ test('a refused prompt changes nothing: the agent keeps running, no launcher is 
 
 test('an update with the same plist restarts the daemon without any prompt', () => {
   const { o, calls, killed } = mac({ token: true, exec: (c) => (c.name === 'launchctl' && c.args[0] === 'print'
-    ? { code: 0, stdout: 'system/com.timon.daemon = {\n\tstate = running\n\tpid = 4242\n}', stderr: '' } : undefined) });
+    ? { code: 0, stdout: 'system/com.robotyard.daemon = {\n\tstate = running\n\tpid = 4242\n}', stderr: '' } : undefined) });
   mkdirSync(o.launchDaemonsDir!, { recursive: true });
   writeFileSync(launchDaemonPath(o.launchDaemonsDir), renderLaunchDaemonPlist(o));
   const res = installService({ ...o, installDir: join(o.homeDir, 'release-2', 'orchestrator') });
@@ -194,7 +195,7 @@ test('token removed: reinstalling goes back to the LaunchAgent', () => {
   writeFileSync(launchDaemonPath(o.launchDaemonsDir), renderLaunchDaemonPlist(o));
   const res = installService(o);
   assert.equal(res.ok, true, res.lines.join('\n'));
-  assert.match(scriptOf(elevated(calls)[0]!), /bootout 'system\/com\.timon\.daemon'[\s\S]*rm -f /);
+  assert.match(scriptOf(elevated(calls)[0]!), /bootout 'system\/com\.robotyard\.daemon'[\s\S]*rm -f /);
   assert.ok(existsSync(plistPath(o.homeDir)));
 });
 
@@ -295,7 +296,7 @@ test('a refused bootstrap rolls back: daemon removed, launcher and LaunchAgent r
     const prompt = calls.findIndex((c) => c.name === 'osascript');
     const relaunch = calls.findIndex((c) => c.name === 'launchctl' && c.args[0] === 'bootstrap' && c.args[1] === 'gui/501');
     assert.ok(prompt >= 0 && relaunch > prompt, `${prompt} < ${relaunch}`);
-    assert.match(scriptOf(calls[prompt]!), /rc_bootstrap:-1[\s\S]*bootout 'system\/com\.timon\.daemon'[\s\S]*rm -f /);
+    assert.match(scriptOf(calls[prompt]!), /rc_bootstrap:-1[\s\S]*bootout 'system\/com\.robotyard\.daemon'[\s\S]*rm -f /);
   }
 });
 
@@ -312,7 +313,7 @@ test('a failed rollback does not start the agent next to a daemon that may remai
 });
 
 test('a failed upgrade from a LaunchDaemon is restored only if the previous daemon restarts', () => {
-  const running = { code: 0, stdout: 'system/com.timon.daemon = {\n\tstate = running\n\tpid = 4242\n}', stderr: '' };
+  const running = { code: 0, stdout: 'system/com.robotyard.daemon = {\n\tstate = running\n\tpid = 4242\n}', stderr: '' };
   const cases: { name: string; print: ExecResult; kill: boolean; restored: boolean }[] = [
     { name: 'restarted', print: running, kill: true, restored: true },
     { name: 'kill fails', print: running, kill: false, restored: false },
@@ -345,7 +346,7 @@ test('a failed upgrade from a LaunchDaemon with a leftover agent plist relaunche
     token: true,
     steps: { ...INSTALLED, bootstrap: 5, rollback: 0 },
     exec: (c) => (c.name === 'launchctl' && c.args[0] === 'print'
-      ? { code: 0, stdout: 'system/com.timon.daemon = {\n\tstate = running\n\tpid = 4242\n}', stderr: '' } : undefined),
+      ? { code: 0, stdout: 'system/com.robotyard.daemon = {\n\tstate = running\n\tpid = 4242\n}', stderr: '' } : undefined),
   });
   mkdirSync(o.launchDaemonsDir!, { recursive: true });
   writeFileSync(launchDaemonPath(o.launchDaemonsDir), '<plist>old daemon</plist>');

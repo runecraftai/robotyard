@@ -18,7 +18,7 @@ process.env.TIMON_HOME = HOME;
 process.env.TIMON_RESOURCE_GUARD_ENABLED = '0';
 
 const require = createRequire(import.meta.url);
-const Database = require('better-sqlite3') as typeof import('better-sqlite3');
+const Database = require('./db/sqlite-compat').default as typeof import('./db/sqlite-compat').default;
 const dbPath = join(HOME, 'timon.db');
 mkdirSync(HOME, { recursive: true });
 

@@ -62,7 +62,7 @@ rl.on('close', () => process.exit(0));
 
 function startRelay(t: TestContext) {
   const spec: UploadRelaySpec = { command: process.execPath, args: ['-e', ECHO_SERVER], ...WIN };
-  const child = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('./browser-upload-relay-runner.ts', import.meta.url))], {
+  const child = spawn(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), fileURLToPath(new URL('./browser-upload-relay-runner.ts', import.meta.url))], {
     env: { ...process.env, [UPLOAD_RELAY_SPEC_ENV]: JSON.stringify(spec) }, stdio: ['pipe', 'pipe', 'inherit'],
   });
   t.after(() => { child.kill(); });

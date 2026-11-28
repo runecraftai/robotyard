@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat';
 
 const home = mkdtempSync(join(tmpdir(), 'timon-theme-kept-'));
 process.env.TIMON_HOME = home;

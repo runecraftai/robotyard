@@ -117,12 +117,12 @@ function fixture(platform: NodeJS.Platform, exec?: (n: string, a: string[]) => E
   mkdirSync(join(installDir, 'scripts'), { recursive: true });
   writeFileSync(
     join(installDir, 'scripts', `${LINUX_UNIT}.service.template`),
-    // Same placeholders as the shipped template, `@PORT@`/`@HEAP@` included:
+    // A fixture with the shipped template's runtime, port, and home placeholders:
     // a fixture that omitted them would let a renderer stop substituting them
     // without any test noticing.
-    '[Service]\nWorkingDirectory=@REPO@/orchestrator\nUser=@USER@\n'
-    + 'ExecStart=/usr/bin/env node --max-old-space-size=@HEAP@ dist/index.js\n'
-    + 'Environment=PORT=@PORT@\n',
+    '[Service]\nWorkingDirectory=@INSTALL@\nUser=@USER@\n'
+    + 'ExecStart=@RUNTIME@ dist/index.js\n'
+    + 'Environment=PORT=@PORT@\nEnvironmentFile=-@SECRETS_ENV@\n',
     'utf8',
   );
   return {
@@ -140,7 +140,7 @@ function fixture(platform: NodeJS.Platform, exec?: (n: string, a: string[]) => E
         const file = unitPath(homeDir);
         const unit = existsSync(file) ? readFileSync(file, 'utf8') : '';
         return { code: 0, stderr: '', stdout: unit
-          ? `LoadState=loaded\nNeedDaemonReload=no\nActiveState=active\nWorkingDirectory=${installDir}\nEnvironment=TIMON_HOME=${join(homeDir, '.timon')}`
+          ? `LoadState=loaded\nNeedDaemonReload=no\nActiveState=active\nWorkingDirectory=${installDir}\nEnvironment=ROBOTYARD_HOME=${join(homeDir, '.timon')}`
           : 'LoadState=not-found' };
       }
       return exec ? exec(name, args) : { code: 0, stdout: 'active', stderr: '' };
@@ -159,9 +159,9 @@ test('linux: the shipped template is rendered, linger is enabled on the user\'s 
   assert.equal(res.code, 0);
 
   const written = readFileSync(unitPath(opts.homeDir), 'utf8');
-  assert.match(written, /WorkingDirectory=.*\/timon\/orchestrator/);
+  assert.ok(written.includes(`WorkingDirectory=${opts.installDir}`));
   assert.match(written, /User=tester/);
-  assert.ok(!written.includes('@REPO@'), 'no placeholder left behind');
+  assert.ok(!written.includes('@INSTALL@'), 'no placeholder left behind');
 
   assert.deepEqual(calls[0], ['loginctl', 'enable-linger', 'tester']);
   assert.deepEqual(calls[1], ['systemctl', '--user', 'daemon-reload']);
@@ -345,7 +345,7 @@ test('linux: repair the known packaged template, but refuse foreign units, chang
       const bad = readFileSync(file, 'utf8').includes('WorkingDirectory="');
       return { code: 0, stderr: '', stdout:
         `LoadState=${bad ? 'bad-setting' : 'loaded'}\nNeedDaemonReload=no\nActiveState=active\nUnitFileState=enabled\n`
-        + `WorkingDirectory=${opts.installDir}\nEnvironment="TIMON_HOME=${opts.timonHome}"\n`
+        + `WorkingDirectory=${opts.installDir}\nEnvironment="ROBOTYARD_HOME=${opts.timonHome}"\n`
         + `FragmentPath=${file}\nDropInPaths=${scenario === 'drop-in' ? '/some/override.conf' : ''}` };
     };
     const result = installService(opts);
@@ -375,7 +375,7 @@ test('macos: the plist declares KeepAlive, RunAtLoad and an explicit PATH', () =
   assert.match(xml, /<key>KeepAlive<\/key>\s*<true\/>/);
   assert.match(xml, /<key>RunAtLoad<\/key>\s*<true\/>/);
   assert.match(xml, /<string>\/usr\/bin\/node<\/string>/);
-  assert.match(xml, /--max-old-space-size=4096/);
+  assert.doesNotMatch(xml, /--max-old-space-size/);
   // Joined with the host separator: only a macOS host writes a plist for real.
   assert.match(xml, /\.local[\\/]bin/, 'PATH must carry ~/.local/bin, where claude lives');
   assert.ok(xml.includes(join(opts.timonHome, 'tmp', 'daemon.log')));
@@ -505,7 +505,7 @@ test('windows: the scheduled task is created from an XML, at boot, in S4U', () =
   // daemon a reinstall replaces: IgnoreNew would ignore `/Run`.
   // Onboarding: the embedded daemon on the port serves the wizard, never ended.
   assert.doesNotMatch(batch, /Get-NetTCPConnection/);
-  const order = ['schtasks /Create /TN TimonOrchestrator /XML', 'taskkill.exe /F /T', 'schtasks /Run /TN TimonOrchestrator']
+  const order = ['schtasks /Create /TN RobotYardDaemon /XML', 'taskkill.exe /F /T', 'schtasks /Run /TN RobotYardDaemon']
     .map((needle) => batch.indexOf(needle));
   assert.ok(order.every((at) => at >= 0), batch);
   assert.deepEqual([...order].sort((x, y) => x - y), order);
@@ -563,7 +563,7 @@ test('windows: "session" registers a logon task under the interactive token, wit
 });
 
 /**
- * Avast and AVG quarantined `C:\Windows\System32\Tasks\TimonOrchestrator`
+ * Avast and AVG quarantined `C:\Windows\System32\Tasks\RobotYardDaemon`
  * (`CMD:Heur.BZC.WBO.Boxter`): a batch or a hidden PowerShell started at boot
  * or logon. The heuristic reads the whole file, so the whole XML is checked.
  */
@@ -677,7 +677,7 @@ test('#116: status names the logon and the program of the task, and warns of a c
   const text = visible.lines.join('\n');
   assert.match(text, /logon {5}: InteractiveToken/);
   assert.match(text, /action {4}: cmd\.exe/);
-  assert.match(text, /console {3}: visible - TimonOrchestrator starts cmd\.exe in your session.*timon service install/);
+  assert.match(text, /console {3}: visible - RobotYardDaemon starts cmd\.exe in your session.*timon service install/);
   assert.equal(visible.taskShape?.consoleVisible, true);
   assert.equal(visible.offSession, false, 'read from the same definition');
 
@@ -755,9 +755,9 @@ test('windows: the launcher configuration carries what the batch set, for the da
     format: number; node: string; args: string[]; cwd: string; env: Record<string, string>; log: string; rotateBytes: number; witness: { file: string; args: string[] };
   };
   assert.equal(config.node, WINDOWS_PATHS.nodePath);
-  assert.deepEqual(config.args, ['--max-old-space-size=4096', 'C:\\Program Files\\Timon\\resources\\orchestrator\\dist\\boot.js']);
+  assert.deepEqual(config.args, ['C:\\Program Files\\Timon\\resources\\orchestrator\\dist\\index.js']);
   assert.equal(config.cwd, WINDOWS_PATHS.installDir);
-  assert.equal(config.env.TIMON_HOME, 'C:\\Users\\robin\\.timon');
+  assert.equal(config.env.ROBOTYARD_HOME, 'C:\\Users\\robin\\.timon');
   assert.equal(config.env.PORT, '3010');
   // The Node the package ships ignores the flag and would pass it on to every child.
   assert.equal(config.env.ELECTRON_RUN_AS_NODE, undefined);
@@ -768,7 +768,7 @@ test('windows: the launcher configuration carries what the batch set, for the da
   assert.equal(config.witness.file, 'C:\\Users\\robin\\.timon\\run\\session-witness.dpapi');
   assert.deepEqual(config.witness.args, readSessionWitnessCommand(config.witness.file));
   // No batch escaping any more: a % is a %.
-  assert.equal((JSON.parse(renderWindowsLauncherConfig({ ...WINDOWS_PATHS, timonHome: 'C:\\Users\\100%\\.timon' })) as typeof config).env.TIMON_HOME, 'C:\\Users\\100%\\.timon');
+  assert.equal((JSON.parse(renderWindowsLauncherConfig({ ...WINDOWS_PATHS, timonHome: 'C:\\Users\\100%\\.timon' })) as typeof config).env.ROBOTYARD_HOME, 'C:\\Users\\100%\\.timon');
   assert.throws(() => renderWindowsLauncherConfig({ ...WINDOWS_PATHS, nodePath: 'C:\\a"b.exe' }), /Invalid service value/);
   assert.throws(() => renderWindowsLauncherConfig({ ...WINDOWS_PATHS, environment: { 'A B': '1' } }), /Invalid service environment/);
 });
@@ -810,7 +810,7 @@ test('windows: after /Run, the elevated batch checks the task ran, and removes i
   const opts = fixture('win32', () => ({ code: 0, stdout: '', stderr: '' }));
   installService({ ...opts, readFile: () => transcript({ create: 0, stop: 0, run: 0, verify: 0 }) });
   const batch = readFileSync(elevatedScriptPath(), 'utf8');
-  const run = batch.indexOf('schtasks /Run /TN TimonOrchestrator');
+  const run = batch.indexOf('schtasks /Run /TN RobotYardDaemon');
   const verify = batch.indexOf('Get-ScheduledTaskInfo');
   assert.ok(run >= 0 && verify > run, batch);
   // `/Run` refused: nothing to check, the task was not launched by us.
@@ -823,7 +823,7 @@ test('windows: after /Run, the elevated batch checks the task ran, and removes i
   assert.match(step, /if \(\$ran\) \{ exit 0 \}/);
   assert.doesNotMatch(step, /\/XML/, 'no session task staged: nothing to fall back to');
   assert.ok(step.includes(`AddSeconds(${TASK_VERIFY_SECONDS})`));
-  assert.match(step, /schtasks\.exe \/Delete \/TN 'TimonOrchestrator' \/F/);
+  assert.match(step, /schtasks\.exe \/Delete \/TN 'RobotYardDaemon' \/F/);
   // Neither `"` nor `%`: the command crosses cmd between quotes.
   assert.doesNotMatch(step, /["%]/);
 });
@@ -890,13 +890,13 @@ test('windows: S4U kept, downgraded to the session, unreadable: what the install
 });
 
 test('windows: the logon check falls back only from a session logon, and deletes nothing it cannot read', () => {
-  const step = logonCheckStep('C:\\Temp\\TimonOrchestrator-session.xml');
+  const step = logonCheckStep('C:\\Temp\\RobotYardDaemon-session.xml');
   assert.equal(step.label, 'logon');
   const command = step.args.at(-1)!;
-  assert.match(command, /schtasks\.exe \/Query \/TN 'TimonOrchestrator' \/XML ONE/);
+  assert.match(command, /schtasks\.exe \/Query \/TN 'RobotYardDaemon' \/XML ONE/);
   assert.match(command, /if \(\$l -eq 'S4U' -or \$l -eq 'Password'\) \{ exit 0 \}/);
   const unreadable = command.indexOf(`exit ${TASK_LOGON_UNREADABLE}`);
-  const create = command.indexOf("/Create /TN 'TimonOrchestrator' /XML 'C:\\Temp\\TimonOrchestrator-session.xml' /F");
+  const create = command.indexOf("/Create /TN 'RobotYardDaemon' /XML 'C:\\Temp\\RobotYardDaemon-session.xml' /F");
   const remove = command.indexOf('/Delete');
   assert.ok(unreadable >= 0 && unreadable < create && create < remove, command);
   assert.match(command, /if \(\$l -ne 'InteractiveToken'\) \{ exit 7 \}/);
@@ -905,8 +905,8 @@ test('windows: the logon check falls back only from a session logon, and deletes
 });
 
 test('windows: a boot task that never started is replaced by the session task, in the same elevation', () => {
-  const step = verifyTaskStartedStep('C:\\Temp\\TimonOrchestrator-session.xml').args.at(-1)!;
-  const fallback = step.indexOf("/Create /TN 'TimonOrchestrator' /XML 'C:\\Temp\\TimonOrchestrator-session.xml' /F");
+  const step = verifyTaskStartedStep('C:\\Temp\\RobotYardDaemon-session.xml').args.at(-1)!;
+  const fallback = step.indexOf("/Create /TN 'RobotYardDaemon' /XML 'C:\\Temp\\RobotYardDaemon-session.xml' /F");
   const remove = step.indexOf('/Delete');
   assert.ok(step.indexOf('if ($ran) { exit 0 }') < fallback && fallback < remove, step);
   // Only a task still off session is replaced, and the replacement must start too.
@@ -1089,7 +1089,7 @@ test('windows: install ends the daemon of this installation that holds the port'
   assert.equal(step.program, 'powershell');
   const script = step.args.at(-1)!;
   assert.match(script, /Get-NetTCPConnection -State Listen -LocalPort 3010 /);
-  assert.ok(script.includes("'c:\\program files\\timon\\resources\\orchestrator\\dist\\boot.js'"),
+  assert.ok(script.includes("'c:\\program files\\timon\\resources\\orchestrator\\dist\\index.js'"),
     'only a process running this installation is ended, never a foreign listener');
   assert.match(script, /taskkill\.exe \/F \/T \/PID/);
   assert.match(script, /exit 0$/, 'nothing on the port is not a failure');
@@ -1099,7 +1099,7 @@ test('windows: install ends the daemon of this installation that holds the port'
   const opts = fixture('win32', () => ({ code: 0, stdout: '', stderr: '' }));
   installService({ ...opts, replacePortOwner: true, readFile: () => transcript({ create: 0, stop: 0, 'stop-port': 0, run: 0, verify: 0 }) });
   const batch = readFileSync(elevatedScriptPath(), 'utf8');
-  const order = ['taskkill.exe /F /T /PID $_.ProcessId', 'Get-NetTCPConnection', 'schtasks /Run /TN TimonOrchestrator'].map((n) => batch.indexOf(n));
+  const order = ['taskkill.exe /F /T /PID $_.ProcessId', 'Get-NetTCPConnection', 'schtasks /Run /TN RobotYardDaemon'].map((n) => batch.indexOf(n));
   assert.ok(order.every((at) => at >= 0), batch);
   assert.deepEqual([...order].sort((x, y) => x - y), order);
 });
@@ -1127,7 +1127,7 @@ test('windows: restart ends the launcher tree then runs the task, under one elev
   assert.equal(calls[0]![0], 'powershell');
   assert.match(calls[0]!.join(' '), /-Verb RunAs/);
   const batch = readFileSync(elevatedScriptPath(), 'utf8');
-  const order = [windowsLauncherPath(opts.timonHome).toLowerCase(), `Get-NetTCPConnection -State Listen -LocalPort ${opts.port}`, 'Start-Sleep -Seconds 1', 'schtasks /Run /TN TimonOrchestrator']
+  const order = [windowsLauncherPath(opts.timonHome).toLowerCase(), `Get-NetTCPConnection -State Listen -LocalPort ${opts.port}`, 'Start-Sleep -Seconds 1', 'schtasks /Run /TN RobotYardDaemon']
     .map((needle) => batch.indexOf(needle));
   assert.ok(order.every((at) => at >= 0), batch);
   assert.deepEqual([...order].sort((x, y) => x - y), order, 'everything is ended before the task runs again');
@@ -1228,8 +1228,8 @@ test('windows: uninstall removes the task, stops its daemon, and leaves TIMON_HO
   // restart it in between. And `/End` keeps nothing: a stopped task
   // makes `/End` fail and must go anyway.
   const batch = readFileSync(elevatedScriptPath(), 'utf8');
-  assert.ok(batch.indexOf('/Delete /TN TimonOrchestrator /F') < batch.indexOf('taskkill.exe'));
-  assert.match(batch, /schtasks \/End \/TN TimonOrchestrator/);
+  assert.ok(batch.indexOf('/Delete /TN RobotYardDaemon /F') < batch.indexOf('taskkill.exe'));
+  assert.match(batch, /schtasks \/End \/TN RobotYardDaemon/);
   assert.doesNotMatch(batch, /goto :done/);
   // The task files go with it, the refusal finding too
   // (TODO #342: otherwise the setup would only offer portable mode); the data stays.
@@ -1321,7 +1321,7 @@ test('windows: a task that could not be removed keeps its launcher', () => {
 
 test('windows: status reads the task, and a missing task is not "running"', () => {
   const running = statusService(fixture('win32', () => ({
-    code: 0, stdout: 'TaskName: \\TimonOrchestrator\nStatus: Running\n', stderr: '',
+    code: 0, stdout: 'TaskName: \\RobotYardDaemon\nStatus: Running\n', stderr: '',
   })));
   assert.equal(running.ok, true);
   assert.equal(running.code, 0);
@@ -1452,12 +1452,13 @@ test('dry-run writes nothing and calls nothing', () => {
  * neither v1 nor the dev home: the service would have listened elsewhere than where the
  * desktop client looks for its daemon: a white window, without a message.
  */
-test('linux: the unit carries the port and heap of the config, not constants', () => {
+test('linux: the unit carries the configured port and Bun runtime, without a heap flag', () => {
   const opts = fixture('linux');
-  const unit = renderUnit({ ...opts, port: 3010, heapMb: 2048 });
-  assert.match(unit, /Environment=PORT=3010/);
-  assert.match(unit, /--max-old-space-size=2048/);
-  assert.doesNotMatch(unit, /@PORT@|@HEAP@/, 'no template left in place');
+  const unit = renderUnit({ ...opts, port: 4310, nodePath: '/opt/robotyard/bin/bun', heapMb: 2048 });
+  assert.match(unit, /Environment=PORT=4310/);
+  assert.ok(unit.includes('ExecStart="/opt/robotyard/bin/bun" dist/index.js'));
+  assert.ok(unit.includes(`EnvironmentFile=-${join(opts.timonHome, 'secrets.env')}`));
+  assert.doesNotMatch(unit, /@PORT@|@RUNTIME@|--max-old-space-size/, 'no heap flag or placeholder');
   assert.doesNotMatch(unit, /Environment=PORT=3000/);
 });
 
@@ -1482,24 +1483,24 @@ test('status: "registered" and "running" are two distinct answers', { skip: SYST
   // holds the port.
   const opts = fixture('linux', () => ({ code: 0, stdout: '', stderr: '' }));
   installService(opts);
-  const stopped = statusService({ ...opts, exec: () => ({ code: 0, stdout: `LoadState=loaded\nNeedDaemonReload=no\nActiveState=inactive\nWorkingDirectory=${opts.installDir}\nEnvironment=TIMON_HOME=${opts.timonHome}`, stderr: '' }) });
+  const stopped = statusService({ ...opts, exec: () => ({ code: 0, stdout: `LoadState=loaded\nNeedDaemonReload=no\nActiveState=inactive\nWorkingDirectory=${opts.installDir}\nEnvironment=ROBOTYARD_HOME=${opts.timonHome}`, stderr: '' }) });
   assert.equal(stopped.installed, true);
   assert.equal(stopped.ok, false);
 
-  const running = statusService({ ...opts, exec: () => ({ code: 0, stdout: `LoadState=loaded\nNeedDaemonReload=no\nActiveState=active\nWorkingDirectory=${opts.installDir}\nEnvironment=TIMON_HOME=${opts.timonHome}`, stderr: '' }) });
+  const running = statusService({ ...opts, exec: () => ({ code: 0, stdout: `LoadState=loaded\nNeedDaemonReload=no\nActiveState=active\nWorkingDirectory=${opts.installDir}\nEnvironment=ROBOTYARD_HOME=${opts.timonHome}`, stderr: '' }) });
   assert.equal(running.installed, true);
   assert.equal(running.ok, true);
 });
 
 function supervised(opts: ServiceOpts, home: string, directory = opts.installDir, extra = ''): string {
-  return `LoadState=loaded\nNeedDaemonReload=no\nActiveState=active\nWorkingDirectory=${directory}\nEnvironment="TIMON_HOME=${home}"\n${extra}`;
+  return `LoadState=loaded\nNeedDaemonReload=no\nActiveState=active\nWorkingDirectory=${directory}\nEnvironment="ROBOTYARD_HOME=${home}"\n${extra}`;
 }
 
 test('linux: a development service is neither adopted, overwritten nor stopped', () => {
   const opts = fixture('linux');
   const file = unitPath(opts.homeDir);
   mkdirSync(join(opts.homeDir, '.config/systemd/user'), { recursive: true });
-  const development = '[Service]\nEnvironment=TIMON_HOME=%h/.timon-dev\n';
+  const development = '[Service]\nEnvironment=ROBOTYARD_HOME=%h/.timon-dev\n';
   writeFileSync(file, development);
   const calls: string[][] = [];
   opts.exec = (name, args) => {
@@ -1542,7 +1543,8 @@ test('linux: stale definitions and unavailable supervisors fail closed', () => {
 
 test('linux: quoted paths, home specifiers and the legacy default are recognized', { skip: SYSTEMD_IDENTITY }, () => {
   const opts = fixture('linux');
-  for (const home of [opts.timonHome, '%h/.timon']) {
+  opts.timonHome = join(opts.homeDir, '.robotyard');
+  for (const home of [opts.timonHome, '%h/.robotyard']) {
     opts.exec = () => ({ code: 0, stderr: '', stdout: supervised(opts, home) });
     assert.equal(statusService(opts).ok, true);
   }
@@ -1558,10 +1560,10 @@ test('linux: rendering persists the selected home in the real shipped template',
   opts.installDir = resolve('src/host/../../');
   opts.timonHome = '/tmp/a home % "quoted"';
   const unit = renderUnit(opts);
-  assert.match(unit, /\[Service\]\nEnvironment="TIMON_HOME=\/tmp\/a home %% \\"quoted\\""/);
+  assert.match(unit, /\[Service\]\nEnvironment="ROBOTYARD_HOME=\/tmp\/a home %% \\"quoted\\""/);
   // The template names `[Service]` in a comment too: only the section counts.
   const section = unit.slice(unit.search(/^\[Service\]$/m));
-  assert.match(section, /^\[Service\]\nEnvironment="TIMON_HOME=\/tmp\/a home %% \\"quoted\\""$/m);
+  assert.match(section, /^\[Service\]\nEnvironment="ROBOTYARD_HOME=\/tmp\/a home %% \\"quoted\\""$/m);
   assert.doesNotMatch(unit.slice(0, unit.search(/^\[Service\]$/m)), /TIMON_HOME=/);
   assert.throws(() => renderUnit({ ...opts, timonHome: '/tmp/home\nExecStart=bad' }));
 });
@@ -1654,7 +1656,7 @@ test('a failed upgrade puts the previous definition back and restarts it', () =>
     return { code: 0, stdout: '<?xml version="1.0"?><Task>é</Task>', stderr: '' }; // french-ok: a non-ASCII byte the UTF-8 read keeps
   });
   assert.equal(readServiceDefinition(win), '<?xml version="1.0"?><Task>é</Task>'); // french-ok: a non-ASCII byte the UTF-8 read keeps
-  assert.match(winCalls[0]!.at(-1)!, /OutputEncoding = \[Text\.Encoding\]::UTF8; Export-ScheduledTask -TaskName 'TimonOrchestrator'/);
+  assert.match(winCalls[0]!.at(-1)!, /OutputEncoding = \[Text\.Encoding\]::UTF8; Export-ScheduledTask -TaskName 'RobotYardDaemon'/);
   assert.equal(readServiceDefinition(fixture('win32', () => ({ code: 1, stdout: '', stderr: 'not found' }))), null);
 
   const files = windowsServiceFiles(win.timonHome, join);
@@ -1770,7 +1772,7 @@ test('#116: a restored S4U task is read back, falls back to the session task, an
   const verbatim = restoreServiceDefinition({ ...win, readFile: () => transcript({ create: 0, stop: 0, run: 0 }) }, odd);
   assert.equal(verbatim.ok, true);
   assert.equal(registered(), odd);
-  assert.match(verbatim.lines.join('\n'), /could not read the logon of the previous TimonOrchestrator task: it is put back as it was/);
+  assert.match(verbatim.lines.join('\n'), /could not read the logon of the previous RobotYardDaemon task: it is put back as it was/);
   assert.doesNotMatch(readFileSync(elevatedScriptPath(), 'utf8'), /TIMON-STEP logon=|\/Delete/);
 });
 
@@ -1896,10 +1898,10 @@ test('TIM-0115: the sweep targets this installation\'s daemon and terminal host,
   assert.equal(step.label, 'sweep');
   // Only the runtime of this installation, never a foreign program whose command
   // line names one of its files, nor an Electron helper of the window.
-  assert.match(script, /@\('Timon\.exe', 'node\.exe'\) -contains \$_\.Name -and/, 'bounded to the Timon runtimes: Electron, and the Node the package ships');
+  assert.match(script, /@\('Timon\.exe', 'node\.exe', 'bun\.exe'\) -contains \$_\.Name -and/, 'bounded to the Timon runtimes: Electron, and the Node the package ships');
   assert.match(script, /-not \$_\.CommandLine\.Contains\('--type='\)/, 'Electron helpers are the window\'s');
-  assert.match(stopInstallationProcessesStep({ installDir: 'C:\\svc\\orchestrator', nodePath: 'C:\\Program Files\\nodejs\\node.exe' }).args.at(-1)!, /@\('node\.exe', 'Timon\.exe'\) -contains \$_\.Name/, 'a CLI-installed service runs on node');
-  assert.ok(script.includes("'c:\\users\\robin\\appdata\\local\\programs\\timon\\resources\\orchestrator\\dist\\boot.js'"));
+  assert.match(stopInstallationProcessesStep({ installDir: 'C:\\svc\\orchestrator', nodePath: 'C:\\Program Files\\nodejs\\node.exe' }).args.at(-1)!, /@\('node\.exe', 'bun\.exe', 'Timon\.exe'\) -contains \$_\.Name/, 'a CLI-installed service runs on node');
+  assert.ok(script.includes("'c:\\users\\robin\\appdata\\local\\programs\\timon\\resources\\orchestrator\\dist\\index.js'"));
   assert.ok(script.includes("\\dist\\terminal-host\\main.js'"));
   // After Quit, the web server and a mission's browser helper outlived the
   // daemon too (tester report, 22/10/2026): found by the sibling app directory
@@ -1956,7 +1958,7 @@ test('windows: stop disables the task, ends the daemon and the orphans under one
   assert.equal(res.ok, true, res.lines.join('\n'));
   assert.equal(calls.filter((c) => c[0] === 'powershell').length, 1, 'a single elevated process');
   const batch = readFileSync(elevatedScriptPath(), 'utf8');
-  const order = ['/Change /TN TimonOrchestrator /DISABLE', '/End /TN TimonOrchestrator', 'taskkill.exe /F /T /PID $_.ProcessId', 'browser-mcp']
+  const order = ['/Change /TN RobotYardDaemon /DISABLE', '/End /TN RobotYardDaemon', 'taskkill.exe /F /T /PID $_.ProcessId', 'browser-mcp']
     .map((needle) => batch.indexOf(needle));
   assert.ok(order.every((at) => at >= 0), batch);
   assert.deepEqual([...order].sort((x, y) => x - y), order, 'disabled first, the daemon next, the sweep last');

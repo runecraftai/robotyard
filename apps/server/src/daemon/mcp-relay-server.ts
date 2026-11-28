@@ -289,7 +289,7 @@ async function relay(req: Request, res: ExpressResponse, deps: McpRelayDeps): Pr
   delete out['content-length'];
   res.writeHead(response.status, out);
   if (!response.body) { res.end(); return; }
-  const stream = Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>);
+  const stream = Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>);
   stream.on('error', () => res.destroy());
   stream.pipe(res);
 }

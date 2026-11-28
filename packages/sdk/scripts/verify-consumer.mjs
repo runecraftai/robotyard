@@ -255,9 +255,13 @@ try {
     else console.log(`✓ PLUGIN_API_VERSION = apiVersion = ${expectedVersion}, apiError runs, nothing else`);
   }
 
-  step('run the examples\' conformance tests from the consumer project');
+  step('the examples\' conformance tests from the consumer project');
   for (const example of EXAMPLES) {
-    run(`${example} conformance`, process.execPath, ['--test', '--test-timeout=60000', `${example}/test/conformance.test.mjs`], consumer, 120_000);
+    // Bun has no `--test`: its runner is the `test` subcommand (S5 U2 step 6).
+    const args = process.versions.bun
+      ? ['test', `${example}/test/conformance.test.mjs`]
+      : ['--test', '--test-timeout=60000', `${example}/test/conformance.test.mjs`];
+    run(`${example} conformance`, process.execPath, args, consumer, 120_000);
   }
 
   step('the built package refuses the sign-in folder of a product backend');

@@ -1,0 +1,16 @@
+{
+  "overrides": [
+    {
+      "files": ["packages/*/src/**/*.{ts,tsx,js,jsx,mts,mjs,cts,cjs}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": ["drizzle-orm", "bun:sqlite", "better-sqlite3"],
+            "patterns": ["**/daemon/**", "**/sqlite-compat", "**/sqlite-compat.*", "drizzle-orm/*"]
+          }
+        ]
+      }
+    }
+  ]
+}

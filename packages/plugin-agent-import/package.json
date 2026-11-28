@@ -17,7 +17,7 @@
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --tsconfig-raw={} --preserve-symlinks --loader:.md=text --alias:module=node:module --outfile=lib/index.js && esbuild src/client.tsx --bundle --format=esm --external:react --external:@timon/ui --outfile=lib/client.js && esbuild src/hooks.ts --bundle --format=esm --external:react --outfile=lib/hooks.js",
     "typecheck": "node ../../apps/server/node_modules/typescript/bin/tsc -p tsconfig.json",
-    "test": "cd ../../apps/server && npm test -- src/daemon/plugins/agent-import*.test.ts"
+    "test": "cd ../../apps/server && bun test --isolate --timeout=120000 src/daemon/plugins/agent-import*.test.ts"
   },
   "dependencies": {
     "fflate": "^0.8.3",

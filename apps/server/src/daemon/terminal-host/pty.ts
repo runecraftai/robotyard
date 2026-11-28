@@ -113,3 +113,70 @@ export const nodePtySpawner: PtySpawner = (opts) => {
   if (!pty) throw new Error('pty_unavailable');
   return pty.spawn(opts.shell, opts.args, ptySpawnOptions(opts));
 };
+
+/**
+ * Bun's own PTY, behind the same `Pty` shape, so no session or protocol code
+ * changes with the runtime.
+ *
+ * Why this exists at all: under Bun on Linux node-pty returns output but loses
+ * input (S5 F2), which is a web terminal that shows a prompt and drops every
+ * keystroke. `Bun.Terminal` passes the same probe (F3).
+ */
+export const bunTerminalSpawner: PtySpawner = (opts) => {
+  const dataListeners: ((data: string) => void)[] = [];
+  const exitListeners: ((event: { exitCode: number; signal?: number }) => void)[] = [];
+  const decoder = new TextDecoder();
+  const proc = Bun.spawn([opts.shell, ...opts.args], {
+    cwd: opts.cwd,
+    env: { ...opts.env, TERM: opts.env.TERM || 'xterm-256color' },
+    terminal: {
+      cols: opts.cols,
+      rows: opts.rows,
+      data(_terminal, data) {
+        const text = decoder.decode(data, { stream: true });
+        for (const listener of dataListeners) listener(text);
+      },
+    },
+  });
+  const terminal = proc.terminal;
+  if (!terminal) throw new Error('pty_unavailable');
+
+  let exited = false;
+  const report = (exitCode: number, signal?: number | null) => {
+    if (exited) return;
+    exited = true;
+    for (const listener of exitListeners) listener(signal ? { exitCode, signal } : { exitCode });
+  };
+  void proc.exited.then((code) => report(code, proc.signalCode ? SIGNALS[proc.signalCode] : undefined));
+
+  return {
+    pid: proc.pid,
+    onData(listener) { dataListeners.push(listener); },
+    onExit(listener) { exitListeners.push(listener); },
+    write(data) { terminal.write(data); },
+    resize(cols, rows) { terminal.resize(cols, rows); },
+    kill() { void proc.kill(); },
+  };
+};
+
+/** `signalCode` arrives as a name (`SIGTERM`); the `Pty` contract carries the number. */
+const SIGNALS: Record<string, number> = {
+  SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGBUS: 7, SIGFPE: 8,
+  SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15,
+};
+
+/**
+ * Which spawner runs here, by measurement rather than by preference.
+ *
+ * Linux is measured: `Bun.Terminal` takes input, output and resize, and node-pty
+ * under Bun loses input (S5 F2/F3). macOS and Windows are provisional until the
+ * per-OS probe in D3 fixes them (S5 Q4).
+ */
+export function defaultSpawner(platform: NodeJS.Platform = process.platform): PtySpawner {
+  return platform === 'linux' ? bunTerminalSpawner : nodePtySpawner;
+}
+
+/** Name of the spawner a platform uses, for the host log line and the probe table. */
+export function spawnerName(platform: NodeJS.Platform = process.platform): 'bun-terminal' | 'node-pty' {
+  return platform === 'linux' ? 'bun-terminal' : 'node-pty';
+}

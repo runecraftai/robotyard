@@ -2071,7 +2071,7 @@ let sharedOutbox: PluginOutboxHost | null = null;
 /** One queue per process: two runs over the same rows would send twice. */
 function daemonOutbox(): PluginOutboxHost {
   return sharedOutbox ??= createPluginOutbox({
-    fetch: (input, init) => globalThis.fetch(input, init),
+    fetch: ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)) as unknown as typeof fetch,
     secret: (pluginId, name) => readPluginSecret(pluginId, name),
     allow: (pluginId, url) => assertFetchAllowed(pluginId, url),
     schedule: true,
@@ -2207,7 +2207,7 @@ export function daemonHost(ctx: Context): PluginHost {
         return { code: 1, stdout: '', stderr: (err as Error).message };
       }
     },
-    fetch: (input, init) => globalThis.fetch(input, init),
+    fetch: ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)) as unknown as typeof fetch,
     destinations: {
       approved: (pluginId, url) => maybeUserConnectionService()?.destination(pluginId, url) !== undefined,
       fetch: (pluginId, input, init) => userConnectionService().fetch(pluginId, input, init),

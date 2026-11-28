@@ -2,7 +2,7 @@
 import './test-home.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -93,7 +93,7 @@ test('the lock of a daemon that crashed is taken over, whatever its description 
     console.log('held');
     setInterval(() => {}, 1_000);
   `);
-  const child = spawn(process.execPath, ['--import', 'tsx', witness], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 25_000 });
+  const child = spawn(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), witness], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 25_000 });
   try {
     await new Promise<void>((resolve, reject) => {
       child.stdout.on('data', (chunk: Buffer) => { if (chunk.toString().includes('held')) resolve(); });
@@ -161,7 +161,7 @@ test('a second daemon on a held home exits before touching a running mission', {
   recordHomeLockPort(home, address.port);
   await new Promise<void>((resolve) => probe.close(() => resolve()));
 
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/daemon/boot.ts'], {
+  const child = spawn(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), 'src/daemon/boot.ts'], {
     env: { ...process.env, TIMON_HOME: home, PORT: String(address.port), TIMON_RESOURCE_GUARD_ENABLED: '0' },
     stdio: ['ignore', 'pipe', 'pipe'], timeout: 35_000,
   });

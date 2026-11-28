@@ -45,11 +45,11 @@ import { readServiceSessionMode, serviceS4uRefusedPath, sessionModeSupported, wr
 import { parseLauncherConfig, WINDOWS_LAUNCHER_FORMAT, type WindowsLauncherConfig } from './windows-service-launcher.js';
 import { windowsTaskShape, type WindowsTaskShape } from './windows-task-shape.js';
 
-export const LINUX_UNIT = 'timon-orchestrator';
-export const MACOS_LABEL = 'com.timon.daemon';
+export const LINUX_UNIT = 'robotyard-daemon';
+export const MACOS_LABEL = 'com.robotyard.daemon';
 /** No space in the task name: it travels through `schtasks`, NSIS and a shell,
  *  and each of the three would quote it differently. */
-export const WINDOWS_TASK = 'TimonOrchestrator';
+export const WINDOWS_TASK = 'RobotYardDaemon';
 
 export type ServiceAction = 'install' | 'uninstall' | 'status';
 
@@ -208,9 +208,9 @@ export function plistPath(homeDir: string): string {
   return join(homeDir, 'Library', 'LaunchAgents', `${MACOS_LABEL}.plist`);
 }
 
-/** Repo root — the systemd template appends `/orchestrator` itself. */
-function repoOf(installDir: string): string {
-  return dirname(installDir);
+function unitValue(value: string): string {
+  if (/[\r\n\0]/.test(value)) throw new Error('Invalid systemd path');
+  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%');
 }
 
 function templatePath(installDir: string): string {
@@ -235,27 +235,24 @@ export function unitPathPrefix(homeDir: string, dirs: readonly string[] | undefi
 /** Renders the shipped systemd template. Never invents a unit of its own:
  *  the template is the reference, and `install-linux.sh` renders the same one. */
 export function renderUnit(
-  opts: Pick<ServiceOpts, 'installDir' | 'userName' | 'port' | 'heapMb' | 'timonHome'> & Partial<Pick<ServiceOpts, 'homeDir' | 'agentBinDirs'>>,
+  opts: Pick<ServiceOpts, 'installDir' | 'userName' | 'port' | 'heapMb' | 'timonHome'> & Partial<Pick<ServiceOpts, 'homeDir' | 'agentBinDirs' | 'nodePath'>>,
 ): string {
   if (/[\r\n\0]/.test(opts.timonHome)) throw new Error('Invalid daemon data directory');
   const template = templatePath(opts.installDir);
   if (!existsSync(template)) {
     throw new Error(`systemd template not found — ${template}`);
   }
-  // `@PORT@`/`@HEAP@` since step 5.7.6. The template used to pin `PORT=3000`,
-  // so a packaged install — which runs on 3010 to avoid the v1 — got a service
-  // listening somewhere the desktop client never looks. The unit must carry
-  // the port the config actually asks for.
   return readFileSync(template, 'utf8')
-    .replaceAll('@REPO@', repoOf(opts.installDir))
-    .replaceAll('@USER@', opts.userName)
+    .replaceAll('@INSTALL@', () => unitValue(opts.installDir))
+    .replaceAll('@RUNTIME@', () => `"${unitValue(opts.nodePath ?? process.execPath)}"`)
+    .replaceAll('@SECRETS_ENV@', () => unitValue(join(opts.timonHome, 'secrets.env')))
+    .replaceAll('@USER@', () => opts.userName)
     .replaceAll('@PORT@', String(opts.port))
-    .replaceAll('@HEAP@', String(opts.heapMb))
     .replace(/^Environment=PATH=/m, (line) => `${line}${unitPathPrefix(opts.homeDir ?? '', opts.agentBinDirs)}`)
     // The section header itself: the shipped template also names it in a comment,
     // above the section. Placed there, the line landed in `[Unit]`, which systemd
     // ignores, and the daemon ran on the default home.
-    .replace(/^\[Service\]$/m, () => `[Service]\nEnvironment="TIMON_HOME=${opts.timonHome.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%')}"`);
+    .replace(/^\[Service\]$/m, () => `[Service]\nEnvironment="ROBOTYARD_HOME=${opts.timonHome.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%')}"`);
 }
 
 function escapeXml(s: string): string {
@@ -273,13 +270,13 @@ export function renderPlist(
   opts: Pick<ServiceOpts, 'homeDir' | 'timonHome' | 'installDir' | 'heapMb' | 'port' | 'nodePath' | 'environment'>,
 ): string {
   const logDir = join(opts.timonHome, 'tmp');
-  const args = [opts.nodePath, `--max-old-space-size=${opts.heapMb}`, join(opts.installDir, 'dist', 'boot.js')];
+  const args = [opts.nodePath, join(opts.installDir, 'dist', 'index.js')];
   const path = `${join(opts.homeDir, '.local', 'bin')}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin`;
   const environment = {
     PATH: path,
     NODE_ENV: 'production',
     PORT: String(opts.port),
-    TIMON_HOME: opts.timonHome,
+    ROBOTYARD_HOME: opts.timonHome,
     ...opts.environment,
   };
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -568,7 +565,7 @@ export function renderWindowsLauncherConfig(
   const env: Record<string, string> = {
     ...(opts.environment ?? {}),
     ...(isBundledNode(opts.nodePath, 'win32') ? {} : { ELECTRON_RUN_AS_NODE: '1' }),
-    TIMON_HOME: opts.timonHome,
+    ROBOTYARD_HOME: opts.timonHome,
     PORT: String(opts.port),
   };
   for (const key of Object.keys(env)) {
@@ -577,7 +574,7 @@ export function renderWindowsLauncherConfig(
   const config: WindowsLauncherConfig = {
     format: WINDOWS_LAUNCHER_FORMAT,
     node: taskValue(opts.nodePath),
-    args: [`--max-old-space-size=${opts.heapMb}`, winPath.join(opts.installDir, 'dist', 'boot.js')],
+    args: [winPath.join(opts.installDir, 'dist', 'index.js')],
     cwd: opts.installDir,
     env,
     log: files.log,
@@ -954,7 +951,7 @@ export function stopLauncherStep(timonHome: string): ElevatedStep {
  * `boot.js` is ended: a foreign program on the port is left alone.
  */
 export function stopPortOwnerStep(opts: Pick<ServiceOpts, 'installDir' | 'port'>): ElevatedStep {
-  const needle = winPath.join(opts.installDir, 'dist', 'boot.js').toLowerCase();
+  const needle = winPath.join(opts.installDir, 'dist', 'index.js').toLowerCase();
   return {
     label: 'stop-port',
     program: 'powershell',
@@ -980,7 +977,7 @@ const PROCESSES_REMAIN_NOTICE = 'some Timon programs are still running after the
  */
 export function installationProcessNeedles(installDir: string): string[] {
   return [
-    winPath.join(installDir, 'dist', 'boot.js'),
+    winPath.join(installDir, 'dist', 'index.js'),
     winPath.join(installDir, 'dist', 'terminal-host', 'main.js'),
     winPath.join(installDir, 'bin', 'browser-mcp.mjs'),
     `${winPath.join(winPath.dirname(installDir), 'app')}${winPath.sep}`,
@@ -1007,7 +1004,7 @@ export function stopInstallationProcessesStep(opts: Pick<ServiceOpts, 'installDi
   // editor or a shell whose command line names a file under the installation
   // is not ours to end (review of 22/10/2026). Nor Electron's helpers
   // (`--type=`), which belong to the window.
-  const runtimes = [...new Set([winPath.basename(opts.nodePath), 'node.exe', 'Timon.exe'])].map(powershellLiteral).join(', ');
+  const runtimes = [...new Set([winPath.basename(opts.nodePath), 'node.exe', 'bun.exe', 'Timon.exe'])].map(powershellLiteral).join(', ');
   const find = `Get-CimInstance Win32_Process | Where-Object { @(${runtimes}) -contains $_.Name -and $_.ProcessId -ne $PID -and $_.CommandLine `
     + `-and -not $_.CommandLine.Contains('--type=') -and (${needles
     .map((needle) => `$_.CommandLine.ToLowerInvariant().Contains(${needle})`).join(' -or ')}) }`;
@@ -1650,13 +1647,13 @@ export function readEffectiveUnit(opts: ServiceOpts, name: string): EffectiveUni
   // systemctl serializes Environment as quoted words. Decode only its path
   // escapes, never evaluate shell syntax or expose the rest of the environment.
   const environment = fields.get('Environment') ?? '';
-  const match = environment.match(/(?:^|\s)(?:"TIMON_HOME=((?:\\.|[^"\\])*)"|TIMON_HOME=([^\s"\\]*))(?=\s|$)/);
-  let home = match ? (match[1] ?? match[2] ?? '') : join(opts.homeDir, '.timon');
+  const match = environment.match(/(?:^|\s)(?:"ROBOTYARD_HOME=((?:\\.|[^"\\])*)"|ROBOTYARD_HOME=([^\s"\\]*))(?=\s|$)/);
+  let home = match ? (match[1] ?? match[2] ?? '') : join(opts.homeDir, '.robotyard');
   home = home.replace(/\\(x[0-9a-fA-F]{2}|[\\"])/g, (_, escape: string) =>
     escape.startsWith('x') ? String.fromCharCode(parseInt(escape.slice(1), 16)) : escape);
   const directory = fields.get('WorkingDirectory') ?? '';
   const expand = (path: string) => resolve(path.replaceAll('%h', opts.homeDir));
-  const homeRead = !((environment.includes('TIMON_HOME=') && !match) || home.includes('\\')
+  const homeRead = !((environment.includes('ROBOTYARD_HOME=') && !match) || home.includes('\\')
     || !(home.startsWith('/') || home.startsWith('%h/')));
   const directoryRead = directory.startsWith('/') || directory.startsWith('%h/');
   return {
@@ -1683,7 +1680,7 @@ function linuxService(opts: ServiceOpts): ServiceResult {
   if (home === null || directory === null
     || home !== resolve(opts.timonHome)
     || (directory !== resolve(opts.installDir) && !ownRelease(opts, directory))) {
-    return refusal('The timon-orchestrator service belongs to another installation or data directory. It will not be replaced or stopped.');
+    return refusal('The robotyard-daemon service belongs to another installation or data directory. It will not be replaced or stopped.');
   }
   const enabled = !opts.unitName || fields.get('UnitFileState') === 'enabled';
   const running = enabled && fields.get('ActiveState') === 'active' && !opts.pendingHandover;
@@ -1833,7 +1830,7 @@ export function renderLaunchDaemonPlist(
     USER: opts.userName,
     LOGNAME: opts.userName,
     PATH: daemonPath(opts.homeDir),
-    TIMON_HOME: opts.timonHome,
+    ROBOTYARD_HOME: opts.timonHome,
     TIMON_SERVICE_KIND: LAUNCHD_SYSTEM_KIND,
   };
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -1872,7 +1869,7 @@ export function renderMacLauncher(
     NODE_ENV: 'production',
     PORT: String(opts.port),
     ...(opts.environment ?? {}),
-    TIMON_HOME: opts.timonHome,
+    ROBOTYARD_HOME: opts.timonHome,
     TIMON_SERVICE_KIND: LAUNCHD_SYSTEM_KIND,
   };
   for (const key of Object.keys(environment)) {
@@ -1887,7 +1884,7 @@ export function renderMacLauncher(
     ...Object.entries(environment).map(([key, value]) => `export ${key}=${shQuote(value)}`),
     `cd ${shQuote(opts.installDir)} || exit 1`,
     'echo "[timon-service] $(date) starting the daemon"',
-    `exec ${shQuote(opts.nodePath)} --max-old-space-size=${opts.heapMb} ${shQuote(join(opts.installDir, 'dist', 'boot.js'))}`,
+    `exec ${shQuote(opts.nodePath)} ${shQuote(join(opts.installDir, 'dist', 'index.js'))}`,
     '',
   ].join('\n');
 }

@@ -17,7 +17,7 @@ async function holder(home: string): Promise<{ child: ChildProcess; release: () 
     console.log('held');
     process.stdin.once('data', () => { releaseDataOpenLock(process.env.TIMON_HOME); console.log('released'); });
   `);
-  const child = spawn(process.execPath, ['--import', 'tsx', script], {
+  const child = spawn(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), script], {
     env: { ...process.env, TIMON_HOME: home, TIMON_RESOURCE_GUARD_ENABLED: '0' }, stdio: ['pipe', 'pipe', 'inherit'],
   });
   let output = '';

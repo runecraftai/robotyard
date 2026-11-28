@@ -15,7 +15,7 @@
  * Opens nothing itself: `db.ts` hands it the database, `data-version.ts` reads
  * the closed list, so neither import cycles through the other.
  */
-import type { Database } from 'better-sqlite3';
+import type { Database } from '../db/sqlite-compat';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tightenToOwner } from '../host/owner-only.js';
 

@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import Database from 'better-sqlite3';
+import Database from '../db/sqlite-compat';
 import { Context } from '@deepseek-ai/cordis';
 import { z } from 'zod';
 import { createPluginContext, daemonHost, PluginCallerError, PluginPermissionError } from './context.js';

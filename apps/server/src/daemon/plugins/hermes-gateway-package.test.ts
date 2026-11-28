@@ -15,7 +15,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import Database from 'better-sqlite3';
+import Database from '../db/sqlite-compat';
 import express from 'express';
 import { Context } from '@deepseek-ai/cordis';
 import { createPluginContext, daemonHost, PluginAgentError, type PluginContext } from './context.js';

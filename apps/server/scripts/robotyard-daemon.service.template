@@ -1,20 +1,13 @@
 # systemd user unit for the host-mode orchestrator.
 #
-# Install:
-#   mkdir -p ~/.config/systemd/user
-#   sed "s|@REPO@|$(pwd)|g; s|@USER@|$(whoami)|g; s|@PORT@|3000|g; s|@HEAP@|4096|g" \
-#     orchestrator/scripts/timon-orchestrator.service.template \
-#     > ~/.config/systemd/user/timon-orchestrator.service
-#   systemctl --user daemon-reload
-#   systemctl --user enable --now timon-orchestrator
-#
-# Logs:  journalctl --user -u timon-orchestrator -f
-# Stop:  systemctl --user stop timon-orchestrator
+# Install: robotyard service install
+# Logs:  journalctl --user -u robotyard-daemon -f
+# Stop:  systemctl --user stop robotyard-daemon
 #
 # This unit declares NO `Environment=TIMON_*` (step 3.6). The `TIMON_*`
 # settings live in the `settings.ts` registry — so they can be set from the UI
-# or in `~/.timon/timon.config.json > settings` — and the secrets in
-# `~/.timon/secrets.env`. Putting them back here would make them WIN over both
+# or in the RobotYard home's `timon.config.json > settings` — and the secrets
+# in its `secrets.env`. Putting them back here would make them WIN over both
 # (a variable already set in the environment takes precedence, see step 3.5)
 # and a setting changed from the UI would no longer have any effect.
 
@@ -23,7 +16,7 @@ Description=TIMON orchestrator (host mode)
 After=network-online.target
 # If the orchestrator crashes more than 5 times in 60 s, systemd stops trying
 # and leaves it failed. That avoids an endless loop that would hide a bug; it
-# is restarted by hand after a diagnosis (`systemctl --user start timon-orchestrator`).
+# is restarted by hand after a diagnosis (`systemctl --user start robotyard-daemon`).
 #
 # These two directives belong in [Unit], NOT in [Service]: systemd silently
 # ignores them in the Service section — the unit starts, the limit is never
@@ -34,10 +27,8 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-WorkingDirectory=@REPO@/orchestrator
-# 4 GB of V8 heap: the default (~2 GB) runs out on long sessions that keep
-# many SSE events in memory (OOM seen when running "TIMON inside TIMON").
-ExecStart=/usr/bin/env node --max-old-space-size=@HEAP@ dist/index.js
+WorkingDirectory=@INSTALL@
+ExecStart=@RUNTIME@ dist/index.js
 Restart=always
 RestartSec=5
 # Explicit PATH: under `systemctl --user` it shrinks to a minimal set where
@@ -59,7 +50,7 @@ Environment=PORT=@PORT@
 # Outside the repo, mode 0600. Since step 3.5 `boot.ts` loads this file itself:
 # loading it twice is idempotent (the environment already set wins), and the
 # unit stays useful for what the daemon spawns before the boot.
-EnvironmentFile=-%h/.timon/secrets.env
+EnvironmentFile=-@SECRETS_ENV@
 StandardOutput=journal
 StandardError=journal
 

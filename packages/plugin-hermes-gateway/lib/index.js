@@ -9,9 +9,6 @@ var GatewayError = class extends Error {
     this.retryAfterMs = retryAfterMs;
     this.name = "GatewayError";
   }
-  status;
-  code;
-  retryAfterMs;
 };
 var GatewayUnreachableError = class extends Error {
   constructor(message) {
@@ -365,7 +362,6 @@ var TurnMapper = class {
   constructor(idPrefix) {
     this.idPrefix = idPrefix;
   }
-  idPrefix;
   /** Answer text streamed since the last assistant message was emitted. */
   buffer = "";
   /** Last assistant text emitted, for the result line. */
@@ -597,8 +593,6 @@ var HermesDriver = class {
     this.deps = deps;
     this.timing = { ...DEFAULT_TIMING, ...deps.timing };
   }
-  args;
-  deps;
   timing;
   target = null;
   sessionId = null;

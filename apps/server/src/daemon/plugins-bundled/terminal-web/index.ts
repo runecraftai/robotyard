@@ -19,7 +19,7 @@ import type { ModuleManifest } from '../../kernel/registry.js';
 import { TIMON_HOME } from '../../paths.js';
 import { settingInt } from '../../settings.js';
 import { hostFiles, type HostFiles } from '../../terminal-host/protocol.js';
-import { nodePtySpawner } from '../../terminal-host/pty.js';
+import { defaultSpawner } from '../../terminal-host/pty.js';
 import { TerminalSessions } from '../../terminal-host/sessions.js';
 import { HostedSessions } from './hosted.js';
 import { createUpgradeHandler, registerRoutes } from './routes.js';
@@ -72,7 +72,7 @@ async function launchHost(host: Host, files: HostFiles): Promise<{ via: string }
 
 export function apply(ctx: Context): void {
   const idleMs = (): number => Math.max(1, settingInt('TIMON_TERMINAL_WEB_IDLE_MIN')) * 60_000;
-  const local = (): TerminalSessions => new TerminalSessions({ spawn: nodePtySpawner, idleMs });
+  const local = (): TerminalSessions => new TerminalSessions({ spawn: defaultSpawner(), idleMs });
   const host = ctx.host as Host;
   let sessions: SessionStore;
   if (host.spawnDetached) {

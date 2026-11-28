@@ -164,7 +164,7 @@ export class PartnerLeads {
   constructor(opts: PartnerLeadsOptions = {}) {
     this.file = opts.file ?? PARTNER_LEADS_FILE;
     this.destination = opts.destination ?? (() => partnersDestination());
-    this.fetchImpl = opts.fetch ?? ((input, init) => fetch(input, init));
+    this.fetchImpl = opts.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as unknown as typeof fetch;
     this.now = opts.now ?? Date.now;
     this.appVersion = opts.appVersion ?? timonVersion;
     this.timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;

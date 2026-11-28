@@ -11,6 +11,7 @@
  * `TIMON_*` keys; the `modules` section will be translated into plugin entries by
  * `kernel/registry.ts` (Phase 1).
  */
+import { DAEMON_DEFAULT_HOST, DAEMON_DEFAULT_PORT } from '@robotyard/contracts';
 import { z } from 'zod';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,6 +69,8 @@ function isUnspecifiedAddress(value: string): boolean {
 }
 
 const DaemonListenSchema = ListenSchema.extend({
+  host: z.string().default(DAEMON_DEFAULT_HOST).describe('Listener address; use loopback for local-only access.'),
+  port: z.number().int().positive().default(DAEMON_DEFAULT_PORT).describe('TCP listening port.'),
   /**
    * Extra addresses the daemon also binds, WITHOUT counting as exposed: auth
    * and cookies keep following `host`. Meant for one thing — the Docker bridge

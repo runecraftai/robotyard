@@ -11,7 +11,7 @@ var IMPORT_ELEMENTS = ["soul", "memory", "skills", "mcp", "routines", "team"];
 var DEFAULT_IMPORT_ROLE = "research";
 
 // src/hooks.ts
-var CONTEXT_KEY = /* @__PURE__ */ Symbol.for("timon.plugin.agent-import.context");
+var CONTEXT_KEY = Symbol.for("timon.plugin.agent-import.context");
 function agentImportContext() {
   const holder = globalThis;
   holder[CONTEXT_KEY] ??= React.createContext(null);
@@ -839,7 +839,6 @@ var CallFailure = class extends Error {
     this.failure = failure;
     this.name = "CallFailure";
   }
-  failure;
 };
 var networkFailure = { key: "errors.network" };
 async function readJson(response) {

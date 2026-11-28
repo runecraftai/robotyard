@@ -71,7 +71,7 @@ const messagesStmt = db.prepare(
 
 /** Run `stmt` batch after batch, one transaction per batch, until it changes
  *  nothing. Returns the number of rows updated. */
-function drain(stmt: import('better-sqlite3').Statement): number {
+function drain(stmt: import('./db/sqlite-compat').Statement): number {
   const step = db.transaction((): number => stmt.run(BATCH).changes);
   let total = 0;
   for (;;) {

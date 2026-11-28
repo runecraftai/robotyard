@@ -38,7 +38,7 @@ test('an export takes the placement of widgets, and an import restores it', () =
   importTimon({ file: out, to });
 
   const require = createRequire(import.meta.url);
-  const Database = require('better-sqlite3');
+  const Database = require('./db/sqlite-compat');
   const restored = new Database(join(to, 'timon.db'), { readonly: true });
   try {
     const row = restored.prepare(`SELECT value FROM ui_layout WHERE scope=?`).get('cockpit') as

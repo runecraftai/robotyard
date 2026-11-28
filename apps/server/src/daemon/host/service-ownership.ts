@@ -87,8 +87,8 @@ function linuxService(opts: ServiceOpts): InstalledService | null {
   if (text === null) return null;
   // No `TIMON_HOME` at all is a unit that runs on the default home: the daemon
   // reads it that way, and so does `linuxService` in `service-install.ts`.
-  const specifier = /^Environment="?TIMON_HOME=.*%[^%h]/m.test(text);
-  const home = homeOfUnit(text, opts.homeDir) ?? (specifier ? null : join(opts.homeDir, '.timon'));
+  const specifier = /^Environment="?ROBOTYARD_HOME=.*%[^%h]/m.test(text);
+  const home = homeOfUnit(text, opts.homeDir) ?? (specifier ? null : join(opts.homeDir, '.robotyard'));
   const directory = /^WorkingDirectory=(.+)$/m.exec(text)?.[1]?.trim().replace(/^"(.*)"$/, '$1');
   return {
     name,
@@ -108,11 +108,11 @@ function darwinService(opts: ServiceOpts): InstalledService | null {
   const daemonFile = launchDaemonPath(opts.launchDaemonsDir);
   const daemon = readIfPresent(daemonFile);
   if (daemon !== null) {
-    const home = homeOfPlist(daemon) ?? join(opts.homeDir, '.timon');
-    // The plist only runs a launcher, which holds the release paths.
-    const launcher = readIfPresent(macosLauncherPath(home)) ?? '';
+    const home = homeOfPlist(daemon) ?? join(opts.homeDir, '.robotyard');
+    // A foreign home is refused by ownership checks; don't read its launcher.
+    const launcher = samePath(home, opts.timonHome, opts.platform) ? readIfPresent(macosLauncherPath(home)) ?? '' : '';
     const installDir = /^cd '((?:[^']|'\\'')*)'/m.exec(launcher)?.[1];
-    const executable = /^exec '((?:[^']|'\\'')*)' --max-old-space-size/m.exec(launcher)?.[1];
+    const executable = /^exec '((?:[^']|'\\'')*)' /m.exec(launcher)?.[1];
     return {
       name: MACOS_LABEL,
       definition: daemonFile,
@@ -129,7 +129,7 @@ function darwinService(opts: ServiceOpts): InstalledService | null {
   return {
     name: MACOS_LABEL,
     definition: agentFile,
-    home: homeOfPlist(agent) ?? join(opts.homeDir, '.timon'),
+    home: homeOfPlist(agent) ?? join(opts.homeDir, '.robotyard'),
     installDir: directory === undefined ? null : unescapeXml(directory),
     executable: program === undefined ? null : unescapeXml(program),
   };

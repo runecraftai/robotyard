@@ -44,7 +44,7 @@ function pluginPackage(root: string, body: string): string {
 async function runChild(dir: string, script: string): Promise<{ code: number | null; output: string }> {
   const file = join(dir, 'witness.mjs');
   writeFileSync(file, script);
-  const child = spawn(process.execPath, ['--import', 'tsx', file], {
+  const child = spawn(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), file], {
     cwd: process.cwd(),
     env: { ...process.env, TIMON_RESOURCE_GUARD_ENABLED: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],

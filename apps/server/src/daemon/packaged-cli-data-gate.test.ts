@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import Database from 'better-sqlite3';
+import Database from './db/sqlite-compat.js';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -48,7 +48,7 @@ async function openAsPackagedCli(home: string): Promise<{ code: number; output: 
   delete env.TIMON_DESKTOP_EMBEDDED;
   delete env.TIMON_DESKTOP_SERVICE;
   try {
-    const { stdout, stderr } = await promisify(execFile)(process.execPath, ['--import', 'tsx', witness], { env, timeout: 60_000 });
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), witness], { env, timeout: 60_000 });
     return { code: 0, output: stdout + stderr };
   } catch (error) {
     const failed = error as { code?: unknown; stdout?: string; stderr?: string };
@@ -140,7 +140,7 @@ async function runPackagedCli(home: string, args: string[]): Promise<{ code: num
     const bin = new URL('bin/timon', orchestrator);
     try {
       const { stdout, stderr } = await promisify(execFile)(process.execPath,
-        ['--import', 'tsx', '--import', pathToFileURL(register).href, fileURLToPath(bin), ...args], { env, timeout: 90_000 });
+        [...(process.versions.bun ? [] : ['--import', 'tsx']), '--import', pathToFileURL(register).href, fileURLToPath(bin), ...args], { env, timeout: 90_000 });
       return { code: 0, stdout, stderr };
     } catch (error) {
       const failed = error as { code?: unknown; stdout?: string; stderr?: string };
@@ -194,7 +194,7 @@ function startCopyingProcess(home: string): { held: Promise<void>; go: () => voi
   const script = join(home, 'daemon-witness.mjs');
   const module = (name: string) => JSON.stringify(new URL(name, import.meta.url).href);
   writeFileSync(script, `
-    const { default: Database } = await import(${JSON.stringify(pathToFileURL(createRequire(import.meta.url).resolve('better-sqlite3')).href)});
+    const { default: Database } = await import(${module('./db/sqlite-compat.ts')});
     const { holdDataOpenLock, releaseDataOpenLock } = await import(${module('./data-open-lock.ts')});
     const { protectDataBeforeOpen, timonVersion } = await import(${module('./data-version.ts')});
     const home = process.env.TIMON_HOME;
@@ -209,7 +209,7 @@ function startCopyingProcess(home: string): { held: Promise<void>; go: () => voi
     releaseDataOpenLock(home);
     console.log('outcome ' + outcome);
   `);
-  const child = spawn(process.execPath, ['--import', 'tsx', script], {
+  const child = spawn(process.execPath, process.versions.bun ? [script] : ['--import', 'tsx', script], {
     env: { ...process.env, TIMON_HOME: home, TIMON_RESOURCE_GUARD_ENABLED: '0' }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let output = '';
@@ -246,7 +246,7 @@ test('a packaged CLI approved while the daemon copies and migrates waits for it,
   const env: NodeJS.ProcessEnv = { ...process.env, TIMON_HOME: home, TIMON_RESOURCE_GUARD_ENABLED: '0' };
   delete env.TIMON_DESKTOP_EMBEDDED;
   delete env.TIMON_DESKTOP_SERVICE;
-  const cli = spawn(process.execPath, ['--import', 'tsx', witness], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const cli = spawn(process.execPath, [...(process.versions.bun ? [] : ['--import', 'tsx']), witness], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let cliOutput = '';
   const cliDone = new Promise<number | null>((resolve) => cli.once('exit', resolve));
   // The daemon goes on once the CLI says it waits; a CLI that opens without waiting lets it go too, late.
