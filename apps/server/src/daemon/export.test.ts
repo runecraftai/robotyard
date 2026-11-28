@@ -17,6 +17,14 @@ import { promisify } from 'node:util';
 const { exportTimon, importTimon, removeOrMoveAside } = await import('./export.js');
 const { ZONES } = await import('./paths.js');
 const { timonVersion, updateNeedsApproval } = await import('./data-version.js');
+const { checkRobotYardHome } = await import('./home-identity.js');
+
+/** A new folder marked as a RobotYard home, for the cases that seed an inhabited destination. */
+function markedHome(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  checkRobotYardHome(dir, true);
+  return dir;
+}
 
 test('plugins and plugins-data are declared in ZONES.config', () => {
   assert.ok((ZONES.config as readonly string[]).includes('plugins'));
@@ -77,7 +85,7 @@ test('TIM-0040: an import replaces agents/ instead of merging it (the fresh _mai
   const out = join(mkdtempSync(join(tmpdir(), 'timon-export-main-out-')), 'export.tar.gz');
   exportTimon({ out, home, vacuumInto: () => {} });
 
-  const to = mkdtempSync(join(tmpdir(), 'timon-import-main-'));
+  const to = markedHome('timon-import-main-');
   mkdirSync(join(to, 'agents', '_main'), { recursive: true });
   writeFileSync(join(to, 'agents', '_main', 'config.json'), '{"role":"orchestrator"}\n');
   importTimon({ file: out, to, force: true });
@@ -92,7 +100,7 @@ test('TIM-0041: an import --force replaces timon.db and purges its stale -wal/-s
   writeFileSync(join(home, 'timon.db'), 'new');
   exportTimon({ out, home, vacuumInto: (dest) => writeFileSync(dest, 'new') });
 
-  const to = mkdtempSync(join(tmpdir(), 'timon-import-db-'));
+  const to = markedHome('timon-import-db-');
   writeFileSync(join(to, 'timon.db'), 'old');
   writeFileSync(join(to, 'timon.db-wal'), 'stale');
   writeFileSync(join(to, 'timon.db-shm'), 'stale');
@@ -118,7 +126,7 @@ test('TODO #547: integrations.db (connections, receipts) makes the round trip, e
     const out = join(mkdtempSync(join(tmpdir(), 'timon-export-integrations-out-')), 'export.tar.gz');
     exportTimon({ out, home, vacuumInto: () => {} });
 
-    const to = mkdtempSync(join(tmpdir(), 'timon-import-integrations-'));
+    const to = markedHome('timon-import-integrations-');
     writeFileSync(join(to, 'integrations.db-wal'), 'stale');
     writeFileSync(join(to, 'integrations.db-shm'), 'stale');
     importTimon({ file: out, to, force: true });
@@ -246,7 +254,7 @@ test('TIM-0056: an import reports the projects whose folder cannot be found', ()
 });
 
 test('TIM-0056: skipProjects restores neither projects/ nor the projects table', () => {
-  const to = mkdtempSync(join(tmpdir(), 'timon-import-noproj-'));
+  const to = markedHome('timon-import-noproj-');
   mkdirSync(join(to, 'projects', 'old'), { recursive: true });
   const result = importTimon({ file: projectArchive(), to, force: true, skipProjects: true });
   assert.equal(result.skippedProjects, 2);
@@ -333,12 +341,12 @@ test('TIM-0133: a CLI import --force holds no handle on the database it replaces
   const out = join(mkdtempSync(join(tmpdir(), 'timon-export-out-')), 'export.tar.gz');
   exportTimon({ out, home: source });
 
-  const home = mkdtempSync(join(tmpdir(), 'timon-export-home-'));
+  const home = markedHome('timon-export-home-');
   seedWalDatabase(join(home, 'timon.db'), 'old');
   const seeded = readFileSync(join(home, 'timon.db')).toString('base64');
   const stdout = await inFreshCli(home, `
     const before = {
-      entries: readdirSync(process.env.TIMON_HOME),
+      entries: readdirSync(process.env.TIMON_HOME).filter((e) => e !== 'robotyard-home.json'),
       db: readFileSync(join(process.env.TIMON_HOME, 'timon.db')).toString('base64'),
     };
     importTimon({ file: ${JSON.stringify(out)}, force: true });
@@ -397,7 +405,7 @@ test('TIM-0133: a database another process holds stops the import before anythin
   const out = join(mkdtempSync(join(tmpdir(), 'timon-export-locked-out-')), 'export.tar.gz');
   exportTimon({ out, home: source, vacuumInto: (dest) => writeFileSync(dest, 'new') });
 
-  const to = mkdtempSync(join(tmpdir(), 'timon-import-locked-'));
+  const to = markedHome('timon-import-locked-');
   mkdirSync(join(to, 'agents', 'mine'), { recursive: true });
   mkdirSync(join(to, 'projects', 'mine'), { recursive: true });
   writeFileSync(join(to, 'timon.db'), 'old');
@@ -428,10 +436,10 @@ test('an import without --force is refused on a home in use and changes nothing'
   const out = join(mkdtempSync(join(tmpdir(), 'timon-export-refused-out-')), 'export.tar.gz');
   exportTimon({ out, home: source, vacuumInto: (dest) => writeFileSync(dest, 'new') });
 
-  const to = mkdtempSync(join(tmpdir(), 'timon-import-refused-'));
+  const to = markedHome('timon-import-refused-');
   writeFileSync(join(to, 'timon.db'), 'old');
 
   assert.throws(() => importTimon({ file: out, to }), /--force/);
   assert.equal(readFileSync(join(to, 'timon.db'), 'utf8'), 'old');
-  assert.deepEqual(readdirSync(to), ['timon.db']);
+  assert.deepEqual(readdirSync(to).sort(), ['robotyard-home.json', 'timon.db']);
 });

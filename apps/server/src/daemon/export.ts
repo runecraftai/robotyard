@@ -17,13 +17,14 @@
  */
 import { createRequire } from 'node:module';
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  cpSync, existsSync, mkdtempSync, readdirSync, readFileSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { config } from './config/load.js';
 import { packagedCli, readDataVersion, timonVersion, writeDataVersion } from './data-version.js';
+import { checkRobotYardHome, HOME_MARKER, refuseLegacyHome } from './home-identity.js';
 import { createGenericHost } from './host/generic.js';
 import { tightenToOwner } from './host/owner-only.js';
 import { copyTree } from './tree-copy.js';
@@ -95,6 +96,8 @@ export function exportTimon(opts: {
   vacuumInto?: (dest: string) => void;
 }): ExportResult {
   const home = opts.home ?? TIMON_HOME;
+  // Another product's home is never read, not even to copy it.
+  refuseLegacyHome(resolve(home));
   const withArchive = opts.withArchive ?? false;
   const tmp = mkdtempSync(join(tmpdir(), 'timon-export-'));
   try {
@@ -288,8 +291,10 @@ function withStagedDb<T>(
 }
 
 /**
- * Restores an archive into `to`. Refuses a non-empty folder without `--force`:
- * overwriting an inhabited `~/.timon` is irreversible.
+ * Restores an archive into `to`, a RobotYard home: new, empty, or carrying the
+ * marker. `~/.timon`, `~/.pkos` and a folder with content and no marker are
+ * refused, with or without `--force`. A marked home that holds data still asks
+ * for `--force`: overwriting it is irreversible.
  */
 export function importTimon(opts: {
   file: string;
@@ -299,18 +304,18 @@ export function importTimon(opts: {
   skipProjects?: boolean;
   replaceOps?: ReplaceOps;
 }): ImportResult {
-  const to = opts.to ?? TIMON_HOME;
+  const to = resolve(opts.to ?? TIMON_HOME);
   if (!existsSync(opts.file)) throw new Error(`archive not found: ${opts.file}`);
 
+  // Refused before the archive is even read, and `--force` overrides none of it.
+  checkRobotYardHome(to);
   if (existsSync(to)) {
-    const existing = readdirSync(to);
+    const existing = readdirSync(to).filter((entry) => entry !== HOME_MARKER);
     if (existing.length && !opts.force) {
       throw new Error(
         `${to} is not empty (${existing.length} entries) — run again with --force to overwrite`,
       );
     }
-  } else {
-    mkdirSync(to, { recursive: true });
   }
 
   // Extract elsewhere first: an unknown manifest must not have
@@ -327,6 +332,9 @@ export function importTimon(opts: {
         `unsupported archive version: ${manifest.version} (expected ${EXPORT_MANIFEST_VERSION})`,
       );
     }
+
+    // The home exists and is marked before anything lands in it: never a database without its marker.
+    checkRobotYardHome(to, true);
 
     rewriteAbsolutePaths(staging, 'import', { write: true });
 
@@ -349,7 +357,8 @@ export function importTimon(opts: {
     // must come before the rest of the destination has been replaced.
     const entries = readdirSync(staging).sort((a, b) => Number(isStateEntry(b)) - Number(isStateEntry(a)));
     for (const entry of entries) {
-      if (entry === 'manifest.json') continue;
+      // The destination keeps its own identity, whatever the archive carries.
+      if (entry === 'manifest.json' || entry === HOME_MARKER) continue;
       const dst = join(to, entry);
       // Replace, never merge: a merge keeps the new install's own `_main`
       // next to the imported orchestrator, which then turns into a secondary
