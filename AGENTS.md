@@ -17,6 +17,12 @@ This file is the project's committed base for project-intrinsic agent knowledge:
 - Both design variants are resolved at load in `packages/ui/src/tokens.ts`; no runtime code reads the active theme.
 - `apps/desktop` is a deliberate stub: `packageDesktop()` throws until the wrapper is decided.
 
+## Never another product's home
+
+- The homes `~/.timon`, `~/.pkos` and any unmarked inhabited folder are off limits to every entry point; the guards are `apps/server/src/daemon/home-identity.ts` and, for the command line, `apps/server/bin/robot-home.mjs`. A new path that opens, copies, imports or grants a folder goes through them.
+- Missions call `robot` and the old `timon` from `apps/server/mission-bin/`, first on their `PATH`; `timon` refuses outside a mission. The suite's unmarked homes are accepted by the command line only under `ROBOTYARD_TEST_SEAM`.
+- `tests/mission-fenced.test.ts` is the proof that missions run fenced; it must fail, not skip, if the daemon stops finding the launcher.
+
 ## Bun differences that have bitten
 
 - `readdir` is unsorted; `os.homedir()` is fixed at process start; `node:test` mocks of `node:fs`/`node:os` are not seen by named imports; the global console bypasses a patched `stream.write`.
