@@ -67,9 +67,11 @@ test('a mission may not restart or stop its own daemon, by systemd or by command
     assert.ok(copilot.includes(`'shell(${command})'`) && copilot.includes(`'shell(${command}.service)'`), `copilot: ${command}`);
     assert.ok(COMMAND_POLICY.denyCommands.includes(`systemctl --user ${verb} robotyard-desktop-*`), verb);
   }
-  for (const command of ['service', 'update', 'daemon', 'app restart']) {
-    assert.ok(COMMAND_POLICY.denyCommands.includes(`robot ${command}*`), command);
-    assert.ok(grok.includes(`'Bash(robot ${command}*)'`), `grok: robot ${command}`);
+  for (const name of ['robot', 'timon']) {
+    for (const command of ['service', 'update', 'daemon', 'app restart']) {
+      assert.ok(COMMAND_POLICY.denyCommands.includes(`${name} ${command}*`), `${name} ${command}`);
+      assert.ok(grok.includes(`'Bash(${name} ${command}*)'`), `grok: ${name} ${command}`);
+    }
   }
   assert.match(copilot, /\['robot', 'timon'\]\.flatMap/);
 });

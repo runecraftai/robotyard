@@ -39,6 +39,10 @@ export const COMMAND_POLICY = Object.freeze({
     'robot update*',
     'robot daemon*',
     'robot app restart*',
+    'timon service*',
+    'timon update*',
+    'timon daemon*',
+    'timon app restart*',
     // Another product's service on this machine is not a mission's to touch either.
     'systemctl --user restart timon-orchestrator*',
     'systemctl --user stop timon-orchestrator*',
