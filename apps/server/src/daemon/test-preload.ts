@@ -20,6 +20,8 @@ import { join } from 'node:path';
 import { setupScratch } from './test-tmp.js';
 
 process.env.NODE_TEST_CONTEXT ??= 'bun-test';
+// The command-line helpers accept this suite's unmarked homes under their own variable (`bin/robot-home.mjs`).
+process.env.ROBOTYARD_TEST_SEAM = '1';
 
 const { dir, cleanup } = setupScratch({ realTmp: process.env.TIMON_TEST_REAL_TMPDIR || undefined });
 // Some tests import the database indirectly before creating their own home.

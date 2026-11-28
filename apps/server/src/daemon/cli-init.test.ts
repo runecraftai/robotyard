@@ -65,7 +65,7 @@ function homeFor(port: number): string {
 function runInit(home: string, args: string[], stdin: string): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [TIMON, 'init', ...args], {
-      env: { PATH: process.env.PATH, HOME: home, TIMON_HOME: home, NODE_ENV: 'test', NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT },
+      env: { PATH: process.env.PATH, HOME: home, TIMON_HOME: home, NODE_ENV: 'test', ROBOTYARD_TEST_SEAM: process.env.ROBOTYARD_TEST_SEAM },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = '';

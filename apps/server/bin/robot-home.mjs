@@ -9,6 +9,12 @@ import { join, resolve, sep } from 'node:path';
 /** The port a RobotYard daemon listens on by default (`packages/contracts`). */
 export const ROBOTYARD_DEFAULT_PORT = 4310;
 
+/**
+ * This repository's suite, which uses homes with no marker. A variable of its
+ * own: test runners set `NODE_TEST_CONTEXT` in missions' own processes too.
+ */
+export const underTestSeam = (env = process.env) => env.ROBOTYARD_TEST_SEAM === '1';
+
 const inside = (path, parent) => path === parent || path.startsWith(`${parent}${sep}`);
 
 /** The path with the links of its existing part followed. */
@@ -34,7 +40,7 @@ export function refuseLegacyHome(home) {
  * daemon wrote it (`inheritedAllowed`).
  */
 export function robotYardCliHome(env = process.env, { inheritedAllowed = Boolean(env.TIMON_MISSION_ID) } = {}) {
-  const testing = Boolean(env.NODE_TEST_CONTEXT);
+  const testing = underTestSeam(env);
   const own = env.ROBOTYARD_HOME;
   const inherited = env.TIMON_HOME;
   if (!testing && !inheritedAllowed && inherited !== undefined && inherited !== own) {
@@ -51,7 +57,7 @@ export function robotYardCliHome(env = process.env, { inheritedAllowed = Boolean
  * home holds one this product wrote. Test homes predate the marker.
  */
 export function ownsDaemonToken(home, env = process.env) {
-  if (env.NODE_TEST_CONTEXT) return true;
+  if (underTestSeam(env)) return true;
   try {
     const file = join(home, 'robotyard-home.json');
     return lstatSync(file).isFile() && JSON.parse(readFileSync(file, 'utf8')).product === 'RobotYard';

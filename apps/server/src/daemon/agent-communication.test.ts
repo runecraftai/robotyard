@@ -64,7 +64,7 @@ const systemRoot = process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot
 type Reply = { result?: { isError?: boolean; content: Array<{ text: string }> }; error?: { message: string } };
 async function tool(name: string, args: unknown, caller = main): Promise<Reply> {
   const child = spawn(process.execPath, [script('../../bin/timon-mcp.mjs')], {
-    env: { ...systemRoot, PATH: '', TIMON_HOME: process.env.TIMON_HOME, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT, TIMON_API_TOKEN: caller.bearer, TIMON_ORCH_URL: base, TIMON_MISSION_ID: caller.id, TIMON_AGENT: dbApi.getMission(caller.id)!.agent_name }, stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...systemRoot, PATH: '', TIMON_HOME: process.env.TIMON_HOME, ROBOTYARD_TEST_SEAM: process.env.ROBOTYARD_TEST_SEAM, TIMON_API_TOKEN: caller.bearer, TIMON_ORCH_URL: base, TIMON_MISSION_ID: caller.id, TIMON_AGENT: dbApi.getMission(caller.id)!.agent_name }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   return new Promise((resolve, reject) => {
     // A cold Node start of the MCP server takes seconds on a loaded Windows machine.
@@ -78,7 +78,7 @@ async function tool(name: string, args: unknown, caller = main): Promise<Reply> 
 /** One `timon spawn` CLI process, in a mission: the CLI's own spawn path (not the MCP). */
 async function cliSpawn(args: string[], caller = main): Promise<{ code: number; out: string }> {
   const child = spawn(process.execPath, [script('../../bin/timon'), 'spawn', ...args], {
-    env: { ...systemRoot, PATH: '', TIMON_HOME: process.env.TIMON_HOME, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT, TIMON_API: base, TIMON_API_TOKEN: caller.bearer, TIMON_MISSION_ID: caller.id, TIMON_AGENT: dbApi.getMission(caller.id)!.agent_name }, stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...systemRoot, PATH: '', TIMON_HOME: process.env.TIMON_HOME, ROBOTYARD_TEST_SEAM: process.env.ROBOTYARD_TEST_SEAM, TIMON_API: base, TIMON_API_TOKEN: caller.bearer, TIMON_MISSION_ID: caller.id, TIMON_AGENT: dbApi.getMission(caller.id)!.agent_name }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let out = '';
   let err = '';

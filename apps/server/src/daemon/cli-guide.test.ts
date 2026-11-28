@@ -81,7 +81,7 @@ test('the CLI prints the guidance instead of a bare "fetch failed"', () => {
   const home = mkdtempSync(join(tmpdir(), 'timon-cli-guide-'));
   // Nothing listens on port 9 (discard) on a test machine.
   writeFileSync(join(home, 'timon.config.json'), JSON.stringify({ daemon: { listen: { host: '127.0.0.1', port: 9 } } }));
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, TIMON_HOME: home, NODE_ENV: 'test', NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT };
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, TIMON_HOME: home, NODE_ENV: 'test', ROBOTYARD_TEST_SEAM: process.env.ROBOTYARD_TEST_SEAM };
 
   const list = spawnSync(process.execPath, [TIMON, 'list'], { env, encoding: 'utf8', timeout: 30_000 });
   assert.equal(list.status, 1);

@@ -96,7 +96,7 @@ test('timon docs search|read answers from an export, with no daemon', () => {
   writeFileSync(join(dir, 'index.json'), JSON.stringify({ site: 'https://docs.timon-ai.com', pages: [{ route: '/usage/agents', file: 'usage/agents.md', title: 'Agents', description: '', section: 'Using Timon' }] }));
   const cli = fileURLToPath(new URL('../bin/timon', import.meta.url));
   // An unreachable API proves the command never calls the daemon.
-  const env = { PATH: process.env.PATH, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT, TIMON_HOME: mkdtempSync(join(tmpdir(), 'docs-cli-home-')), TIMON_DOCS_DIR: dir, TIMON_API: 'http://127.0.0.1:1' };
+  const env = { PATH: process.env.PATH, ROBOTYARD_TEST_SEAM: process.env.ROBOTYARD_TEST_SEAM, TIMON_HOME: mkdtempSync(join(tmpdir(), 'docs-cli-home-')), TIMON_DOCS_DIR: dir, TIMON_API: 'http://127.0.0.1:1' };
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, 'docs', ...args], { env, encoding: 'utf8', timeout: 20_000 });
 
   const found = run('search', 'permission', 'mode', '--json');

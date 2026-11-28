@@ -12,7 +12,7 @@ const boot = "await import('./src/daemon/home-permissions-boot.ts')";
 function probe(args: string[], home: string, vars: Record<string, string | undefined> = {}) {
   return spawnSync(process.execPath, args, {
     cwd: server, encoding: 'utf8',
-    env: { ...process.env, HOME: home, USERPROFILE: home, NODE_TEST_CONTEXT: undefined, ROBOTYARD_HOME: undefined, TIMON_HOME: undefined, ...vars },
+    env: { ...process.env, HOME: home, USERPROFILE: home, NODE_TEST_CONTEXT: undefined, ROBOTYARD_TEST_SEAM: undefined, ROBOTYARD_HOME: undefined, TIMON_HOME: undefined, ...vars },
   });
 }
 

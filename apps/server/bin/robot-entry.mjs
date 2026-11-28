@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { robotYardCliHome } from './robot-home.mjs';
+import { robotYardCliHome, underTestSeam } from './robot-home.mjs';
 
 let robotYardHome;
 try {
@@ -20,7 +20,7 @@ if (!process.versions.bun) {
 const { checkRobotYardHome } = await import('../dist/home-identity.js');
 try {
   // Test homes predate the marker; the legacy refusal above holds for them too.
-  if (!process.env.NODE_TEST_CONTEXT) checkRobotYardHome(robotYardHome);
+  if (!underTestSeam()) checkRobotYardHome(robotYardHome);
 } catch (error) {
   // A fenced mission may not list the home: it then reads nothing of it, and talks to its daemon.
   if (!(process.env.TIMON_MISSION_ID && ['EACCES', 'EPERM'].includes(error.code))) {
