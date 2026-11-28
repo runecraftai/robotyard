@@ -10,6 +10,7 @@ import { createTestAccount, grantTestPermissions } from '../../../tests/helpers/
 import '../test-home.js';
 import '../../../tests/helpers/paid-license.js';
 import assert from 'node:assert/strict';
+import { caseHome, testWithOwnHome } from '../../../tests/helpers/own-home.js';
 import { afterEach, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -83,7 +84,7 @@ const HERMES_LABEL = WINDOWS ? '%USERPROFILE%\\AppData\\Local\\hermes' : '~/.her
 
 /** A fake HOME with `~/.hermes`: the default profile, two named ones, and what must be ignored. */
 function fakeHome(): string {
-  const home = mkdtempSync(join(tmpdir(), 'agent-import-hermes-'));
+  const home = caseHome() ?? mkdtempSync(join(tmpdir(), 'agent-import-hermes-'));
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   const hermes = hermesDir(home);
   write(hermes, {
@@ -445,7 +446,7 @@ test('the Hermes routes refuse an anonymous caller and an account that may not c
   }
 });
 
-test('detect names the profiles without a path; stage takes names only, never a path', async () => {
+testWithOwnHome(import.meta.filename, 'detect names the profiles without a path; stage takes names only, never a path', async () => {
   const home = fakeHome();
   useHome(home);
   const base = await loaded();
@@ -469,12 +470,15 @@ test('detect names the profiles without a path; stage takes names only, never a 
   assert.equal(unknown.status, 404);
   assert.equal((await call(base, 'POST', 'hermes/stage', ada, { profiles: ['gone'] })).status, 404, 'a deleted profile is not readable');
 
-  useHome(mkdtempSync(join(tmpdir(), 'agent-import-nohermes-')));
+  // No Hermes under the account's home. Where the home is fixed (Bun), its Hermes folder goes instead.
+  const own = caseHome();
+  if (own) rmSync(hermesDir(own), { recursive: true, force: true });
+  else useHome(mkdtempSync(join(tmpdir(), 'agent-import-nohermes-')));
   assert.deepEqual((await call(base, 'GET', 'hermes', ada)).body, { found: false, profiles: [] });
   assert.equal((await call(base, 'POST', 'hermes/stage', ada, {})).status, 404);
 });
 
-test('stage → preview → apply imports the profiles; a Hermes Gateway agent sends them under import.', async () => {
+testWithOwnHome(import.meta.filename, 'stage → preview → apply imports the profiles; a Hermes Gateway agent sends them under import.', async () => {
   useHome(fakeHome());
   const base = await loaded();
   const ada = account('ada', ['agents:manage', 'skills:manage', 'mcp:manage', 'triggers:manage', 'kanban:write']);
@@ -543,8 +547,8 @@ async function previewAndApply(base: string, user: string, token: string): Promi
   };
 }
 
-test('a named profile keeps one identity: the direct card and the zip of the skill run from it update the same agent', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'agent-import-hermes-named-'));
+testWithOwnHome(import.meta.filename, 'a named profile keeps one identity: the direct card and the zip of the skill run from it update the same agent', async () => {
+  const home = caseHome() ?? mkdtempSync(join(tmpdir(), 'agent-import-hermes-named-'));
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   const hermes = hermesDir(home);
   write(hermes, {

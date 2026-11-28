@@ -8,6 +8,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { replaceBuiltin } from '../../../../tests/helpers/replace-builtin.js';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
@@ -347,27 +348,23 @@ test('a config file the daemon cannot write: pin_write_failed, the errno alone i
 });
 
 test('a temporary file written but not renamed: pin_write_failed, the errno alone, the temporary file removed', async () => {
-  const fs = (await import('node:fs')).default;
-  const { syncBuiltinESMExports } = await import('node:module');
+  const { renameSync: realRename } = await import('node:fs');
   const before = readFileSync(CONFIG_FILE, 'utf8');
   // No chmod: the rename alone refuses, the way a locked config does on Windows. Node's own message quotes both files.
-  const realRename = fs.renameSync;
   const renamed: string[] = [];
-  fs.renameSync = (from: Parameters<typeof realRename>[0], to: Parameters<typeof realRename>[1]): void => {
+  const restore = await replaceBuiltin('node:fs', 'renameSync', (from: Parameters<typeof realRename>[0], to: Parameters<typeof realRename>[1]): void => {
     if (String(to) !== CONFIG_FILE) { realRename(from, to); return; }
     renamed.push(String(from));
     throw Object.assign(new Error(`EBUSY: resource busy or locked, rename '${String(from)}' -> '${String(to)}'`), {
       code: 'EBUSY', errno: -16, syscall: 'rename', path: String(from), dest: String(to),
     });
-  };
-  syncBuiltinESMExports();
+  });
   let res: Awaited<ReturnType<typeof call>>;
   let logs: string;
   try {
     ({ out: res, logs } = await capturingLogs(() => call('PUT', `/api/host/binaries/${CMD}`, { cookie: adminCookie, body: { path: EXECUTABLE } })));
   } finally {
-    fs.renameSync = realRename;
-    syncBuiltinESMExports();
+    restore();
   }
   assert.equal(renamed.length, 1, 'the temporary file was written, then its rename refused');
   assert.equal(res.status, 500, res.text);

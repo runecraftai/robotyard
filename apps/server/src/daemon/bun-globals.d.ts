@@ -64,4 +64,7 @@ declare namespace NodeJS {
 /** The one hook the test preload takes from Bun's runner. */
 declare module 'bun:test' {
   export function afterEach(hook: () => void | Promise<void>): void;
+  export function spyOn(target: object, name: string): {
+    mockImplementation(replacement: (...args: never[]) => unknown): { mockRestore(): void };
+  };
 }

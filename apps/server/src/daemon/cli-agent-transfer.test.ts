@@ -9,6 +9,7 @@ import { createTestAccount, grantTestPermissions } from '../../tests/helpers/acc
 import './test-home.js';
 import '../../tests/helpers/paid-license.js';
 import assert from 'node:assert/strict';
+import { caseHome, testWithOwnHome } from '../../tests/helpers/own-home.js';
 import { after, test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -162,8 +163,8 @@ test('import --hermes: no Hermes on the daemon\'s machine is said, and nothing i
   assert.match(r.err, /Hermes cannot be imported .*not_found/);
 });
 
-test('import --hermes <profile>: only the named profile, the same preview, question and --yes', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'timon-cli-hermes-'));
+testWithOwnHome(import.meta.filename, 'import --hermes <profile>: only the named profile, the same preview, question and --yes', async () => {
+  const home = caseHome() ?? mkdtempSync(join(tmpdir(), 'timon-cli-hermes-'));
   const profile = (rel: string, text: string) => {
     const path = join(hermesDir(home), rel);
     mkdirSync(dirname(path), { recursive: true });

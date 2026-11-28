@@ -17,7 +17,7 @@ import './test-home.js';
 import { test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
-import { syncBuiltinESMExports } from 'node:module';
+import { replaceBuiltin } from '../../tests/helpers/replace-builtin.js';
 import Database from './db/sqlite-compat.js';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -216,18 +216,16 @@ test('a second daemon cannot put the placeholder back after the rename', async (
 });
 
 
-test('a locked Windows directory leaves setup pending and can be retried', (t) => {
+test('a locked Windows directory leaves setup pending and can be retried', async () => {
   reset();
-  t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('locked'), { code: 'EPERM' }); });
-  syncBuiltinESMExports();
+  const restore = await replaceBuiltin('node:fs', 'renameSync', () => { throw Object.assign(new Error('locked'), { code: 'EPERM' }); });
   try {
     assert.throws(() => applyMainAgent({ name: 'Nova' }), /rename_failed/);
     assert.equal(mainAgentName(), '_main');
     assert.equal(existsSync(agentDir('Nova')), false);
     assert.equal(mainAgentOnboardingPending(), true);
   } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
+    restore();
   }
   assert.equal(applyMainAgent({ name: 'Nova' }).name, 'Nova');
 });
@@ -301,37 +299,34 @@ test('an invalid workspace does not rename or complete the step', () => {
 });
 
 
-test('renaming holds the same lock and records the new identity before releasing it', (t) => {
+test('renaming holds the same lock and records the new identity before releasing it', async () => {
   reset();
   const second = new Database(DB_PATH, { timeout: 0 });
   const move = fs.renameSync;
   let locked = false;
-  t.mock.method(fs, 'renameSync', (...args: Parameters<typeof fs.renameSync>) => {
+  const restore = await replaceBuiltin('node:fs', 'renameSync', (...args: Parameters<typeof fs.renameSync>) => {
     try {
       second.exec('BEGIN IMMEDIATE');
       second.exec('ROLLBACK');
     } catch (error) { locked = (error as { code?: string }).code === 'SQLITE_BUSY'; }
     return move(...args);
   });
-  syncBuiltinESMExports();
   try {
     applyMainAgent({ name: 'Nova' });
     assert.equal(locked, true);
     const row = second.prepare('SELECT value FROM settings WHERE key = ?').get(MAIN_AGENT_KEY) as { value: string };
     assert.equal(row.value, 'Nova');
   } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
+    restore();
     second.close();
   }
 });
 
 
-test('setup expands home workspace paths inside an isolated home', (t) => {
+test('setup expands home workspace paths inside an isolated home', async () => {
   reset();
   const home = join(TIMON_HOME, 'user-home');
-  t.mock.method(os, 'homedir', () => home);
-  syncBuiltinESMExports();
+  const restore = await replaceBuiltin('node:os', 'homedir', () => home);
   try {
     for (const root of ['~', '~/nested']) {
       reset();
@@ -340,8 +335,7 @@ test('setup expands home workspace paths inside an isolated home', (t) => {
       assert.equal(getAgent('Nova')?.cwd, fs.realpathSync(root === '~' ? home : join(home, 'nested')));
     }
   } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
+    restore();
   }
 });
 

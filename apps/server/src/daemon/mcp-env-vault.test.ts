@@ -10,6 +10,7 @@ import './test-home.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -152,19 +153,20 @@ test('switching the vault module on again moves what the file kept while it was 
   deleteMcp('env-rearm');
 });
 
-/** Runs `fn` as if the account's home were `home`: `os.homedir()` reads these. */
-function underHome<T>(home: string, fn: () => T): T {
-  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-  process.env.HOME = home;
-  process.env.USERPROFILE = home;
-  try {
-    return fn();
-  } finally {
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
+/**
+ * The launch environment as a daemon of the account at `home` reads it. Bun fixes
+ * `os.homedir()` at start, so a process started in that home is asked. It inherits
+ * this file's TIMON_HOME.
+ */
+function launchEnvUnderHome(home: string, id: string): Record<string, string> | undefined {
+  const script = `const { mcpStdioBridgeLaunch } = await import(${JSON.stringify(new URL('./mcp.ts', import.meta.url).href)});
+    console.log('ENV ' + JSON.stringify(mcpStdioBridgeLaunch(${JSON.stringify(id)})?.env)); process.exit(0);`;
+  const run = spawnSync(process.execPath, ['-e', script], {
+    encoding: 'utf8', timeout: 60_000, env: { ...process.env, HOME: home, USERPROFILE: home },
+  });
+  const line = run.stdout.split('\n').find((l) => l.startsWith('ENV '));
+  assert.ok(line, `${run.stdout}${run.stderr}`);
+  return JSON.parse(line.slice('ENV '.length)) as Record<string, string>;
 }
 
 test('a path under the home is sealed as ~/…, so an archive imported under another home finds it there', () => {
@@ -178,7 +180,7 @@ test('a path under the home is sealed as ~/…, so an archive imported under ano
   assert.equal(readSecretValue(refs.DB!.secret_id), '~/mcp-data/db.sqlite');
   assert.equal(mcpStdioBridgeLaunch('env-path')?.env.DB, typed, 'read back where it was typed');
   const elsewhere = mkdtempSync(join(tmpdir(), 'timon-other-home-'));
-  assert.equal(underHome(elsewhere, () => mcpStdioBridgeLaunch('env-path')?.env.DB), join(elsewhere, 'mcp-data', 'db.sqlite'));
+  assert.equal(launchEnvUnderHome(elsewhere, 'env-path')?.DB, join(elsewhere, 'mcp-data', 'db.sqlite'));
   assert.equal(mcpStdioBridgeLaunch('env-path')?.env.TOKEN, 'env-path-secret');
   deleteMcp('env-path');
 });
