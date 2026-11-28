@@ -37,7 +37,7 @@ test('the packaged launcher comes before the build folder of a checkout', () => 
   const root = join(tmpdir(), 'checkout', 'orchestrator');
   assert.deepEqual(fenceBinaryCandidates(root, 'arm64'), [
     join(root, 'native', 'timon-fence'),
-    join(root, '..', 'native', 'timon-fence', 'build', 'linux-arm64', 'timon-fence'),
+    join(root, 'native', 'fence', 'build', 'linux-arm64', 'timon-fence'),
   ]);
 });
 

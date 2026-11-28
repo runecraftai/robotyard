@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { packageRoot } from '../package-root.js';
 import { verifiedRelease, type VerifiedRelease } from '../plugins/builtin.js';
 import type { HostFenceWitness } from './types.js';
 
@@ -56,8 +56,8 @@ export function encodeFencePolicy(policy: FencePolicy): Buffer {
   return Buffer.from(fields.map((field) => `${field}\0`).join(''), 'utf8');
 }
 
-/** The orchestrator folder: `src/host/` in a checkout, `dist/host/` once built. */
-const ORCHESTRATOR_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+/** The server package, the same folder from `src/daemon/host/` and from `dist/host/`. */
+const ORCHESTRATOR_ROOT = packageRoot();
 
 /**
  * Where the launcher may sit, best first: inside the daemon release of a
@@ -67,7 +67,8 @@ const ORCHESTRATOR_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 export function fenceBinaryCandidates(orchestratorRoot = ORCHESTRATOR_ROOT, arch: string = process.arch): string[] {
   return [
     join(orchestratorRoot, 'native', 'timon-fence'),
-    join(orchestratorRoot, '..', 'native', 'timon-fence', 'build', `linux-${arch}`, 'timon-fence'),
+    // Where `native/fence/build.mjs` writes it.
+    join(orchestratorRoot, 'native', 'fence', 'build', `linux-${arch}`, 'timon-fence'),
   ];
 }
 
