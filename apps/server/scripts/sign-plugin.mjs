@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * `timon plugin sign <dir>`: signs the files `npm pack` ships with the key of
- * ~/.timon-signing/plugins.key. The work is in dist/plugins/sign.js, which
+ * ~/.robotyard-signing/plugins.key. The work is in dist/plugins/sign.js, which
  * shares its file lister with `timon plugin check`.
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ function fail(message, code = 1) {
 
 if (!process.argv[2]) fail('usage: timon plugin sign <plugin-dir>', 64);
 const dir = resolve(process.argv[2]);
-const keyFile = join(homedir(), '.timon-signing', 'plugins.key');
+const keyFile = join(homedir(), '.robotyard-signing', 'plugins.key');
 if (!existsSync(keyFile)) {
   fail(`private key missing: ${keyFile} — create an Ed25519 key outside the repository (chmod 0600)`);
 }

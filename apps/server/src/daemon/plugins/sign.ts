@@ -24,7 +24,7 @@ export const DEFAULT_PLUGIN_SIGNING_KEY_ID = 'timon-plugins-2026-11';
 
 /** Outside every repository on purpose; mode 0600. */
 export function pluginSigningKeyFile(home = homedir()): string {
-  return join(home, '.timon-signing', 'plugins.key');
+  return join(home, '.robotyard-signing', 'plugins.key');
 }
 
 /** A refusal meant for the person signing: its message is the whole answer. */

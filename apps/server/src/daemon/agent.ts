@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { loadGlobalInstructions } from './global-instructions.js';
 import { configuredVaultMcpServer, configuredVaultRoot } from './vault-root.js';
 import { externalConnectorsToCut } from './mcp-least-privilege.js';
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { loadavg, cpus, homedir } from 'node:os';
 import { agentTrashEnabled, restoreAgentDir, setTrashedAgentRefs, trashAgentDir, type AgentTrashRefs, type AgentTrashRestore } from './agent-trash.js';
 import {
@@ -121,6 +121,7 @@ import { DEFAULT_BACKEND_CAPABILITIES } from './backends/types.js';
 import { BUILTIN_DECLARATIONS } from './backends/builtin-declarations.js';
 import { checkDaemonNode, chooseLaunchNode, launchInterpreter, NoTrustedNodeError, withLaunchPath, type DaemonNodeCheck } from './host/launch-path.js';
 import { withMissionBin } from './host/mission-bin.js';
+import { refuseLegacyHome } from './home-identity.js';
 import { withNpmNativeEnv } from './host/binary-path.js';
 import { missionProcessDir, trackMissionProcess } from './host/mission-processes.js';
 import { closeLaunchSeal, openLaunchSeal } from './backends/launch-seal.js';
@@ -4311,6 +4312,8 @@ function isRemoteBackend(name: BackendName | undefined | null): boolean {
  * CLI, and the mission died as a `crash` that the dispatcher replayed.
  */
 function refuseUnusableCwd(missionId: string, backendName: string, cwd: string): void {
+  // With or without a fence: no mission works inside another product's home.
+  refuseLegacyHome(resolve(cwd));
   try {
     assertUsableCwd(cwd);
   } catch (err) {

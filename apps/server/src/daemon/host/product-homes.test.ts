@@ -2,7 +2,7 @@
 import '../test-home.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isForeignHome } from '../home-identity.js';
@@ -31,5 +31,22 @@ test('nothing is read from a legacy home, nor from an unmarked folder holding a 
     assert.equal(isForeignHome(dir), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('no grant opens another product home to a mission, whatever asks for it', async () => {
+  const { resolveFence } = await import('./isolation.js');
+  const { TimonConfigSchema } = await import('../config/schema.js');
+  const user = realpathSync(mkdtempSync(join(tmpdir(), 'ry-grant-')));
+  try {
+    const own = join(user, 'ry-home');
+    const theirs = join(user, '.timon', 'workspace', 'task');
+    for (const dir of [own, theirs]) mkdirSync(dir, { recursive: true });
+    const policy = resolveFence(TimonConfigSchema.parse({}), { timonHome: own, home: user, cwd: theirs, missionId: 'probe', platform: 'linux' });
+    const opened = [...policy.ro, ...policy.rw, ...policy.exec].filter((path) => path.startsWith(join(user, '.timon')));
+    assert.deepEqual(opened, []);
+    assert.ok(policy.ignored.some((entry) => /another product's home/.test(entry.reason)), JSON.stringify(policy.ignored));
+  } finally {
+    rmSync(user, { recursive: true, force: true });
   }
 });

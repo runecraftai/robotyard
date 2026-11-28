@@ -64,6 +64,8 @@ export const PROTECTED_HOME_DIRS: readonly string[] = Object.freeze([
   '.timon-dev',
   '.robotyard',
   '.robotyard-dev',
+  '.timon-signing',
+  '.robotyard-signing',
 ]);
 
 /** Folders that only CONTAIN tools' folders: a credential folder needs a segment that is not one of these. */

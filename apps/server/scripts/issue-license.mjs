@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sign } from 'node:crypto';
 
-const keyFile = join(homedir(), '.timon-signing', 'license.key');
+const keyFile = join(homedir(), '.robotyard-signing', 'license.key');
 if (!existsSync(keyFile)) {
   console.error(`licence private key missing: ${keyFile}`);
   process.exit(1);

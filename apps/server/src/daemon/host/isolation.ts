@@ -108,6 +108,9 @@ export const DEFAULT_DENY_HOME_DIRS: readonly string[] = Object.freeze([
   // Another product's homes: no RobotYard mission reads them.
   '.timon',
   '.timon-dev',
+  // Signing keys, of either product.
+  '.timon-signing',
+  '.robotyard-signing',
   ...Object.values(BACKEND_HOME_DIRS).flat(),
 ]);
 
@@ -717,9 +720,15 @@ export function resolveFence(config: TimonConfig, target: FenceTarget): FencePol
     // reopen what the identity checks closed.
     const redirected = (source === 'own' || source === 'own-memory' || source === 'runtime')
       && contains(foldedHome, folded) && folded !== fold(path);
-    const problem = redirected
-      ? 'a link leads it elsewhere in the Timon home'
-      : (handed?.(folded) ?? timonGrantProblem(foldedHome, folded, access, source));
+    // Whatever asks for it (a working folder, a git folder, an extra folder), another product's
+    // home is never opened. The daemon's own home is judged by the rules above.
+    const foreign = !contains(foldedHome, folded) && ['.timon', '.timon-dev', '.pkos'] // public-name-ok: the archive's home, by name
+      .some((dir) => contains(fold(resolveLinks(join(home, dir)) ?? join(home, dir)), folded));
+    const problem = foreign
+      ? "another product's home is never opened to a mission"
+      : redirected
+        ? 'a link leads it elsewhere in the Timon home'
+        : (handed?.(folded) ?? timonGrantProblem(foldedHome, folded, access, source));
     if (problem) {
       ignored.push({ path, reason: resolved === path ? problem : `${problem} (resolves to ${resolved})`, ...fromConfig });
       return null;
