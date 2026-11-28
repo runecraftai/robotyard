@@ -5,8 +5,9 @@ This file is the project's committed base for project-intrinsic agent knowledge:
 ## Commands
 
 - Full gate: `bun run typecheck && bun run lint && bun run test && bun run build`. Boundary proof alone: `bun run boundary` (`tools/boundary-check/run.sh`).
-- Server tests run under Bun (`bun test`, `apps/server/package.json`) because the daemon database uses `bun:sqlite`, which vitest cannot load under Node. The other workspaces stay on vitest.
-- Migrations: `bun run db:migrate` in `apps/server` writes `.data/robotyard.db`; the schema is `apps/server/src/daemon/db/schema.ts` and `bun run db:generate` regenerates SQL via drizzle-kit.
+- Server tests run under Bun (`bun run test` in `apps/server`; its `pretest` builds `dist/` and the fence) because the daemon database uses `bun:sqlite`, which vitest cannot load under Node. The other workspaces stay on vitest. Run the suite with a scratch `HOME` and a `TMPDIR` that has several GB free and no `TIMON_*` inherited.
+- Suite parity with the Node baseline: `apps/server/scripts/s5-suite-compare.mjs` over a JUnit report; every difference has a row in `apps/server/tests/fixtures/bun-residue.tsv`.
+- Migrations: `bun run db:migrate` in `apps/server` writes `.data/robotyard.db` at the repository root; the schema is `apps/server/src/daemon/db/schema.ts` and `bun run db:generate` regenerates SQL via drizzle-kit.
 
 ## Architecture sharp edges
 
@@ -15,6 +16,12 @@ This file is the project's committed base for project-intrinsic agent knowledge:
 - `apps/web` uses a code-based TanStack Router tree in `apps/web/src/router.tsx`; routes live in `apps/web/src/routes`, and the `Register` declaration makes link paths and params typechecked.
 - Both design variants are resolved at load in `packages/ui/src/tokens.ts`; no runtime code reads the active theme.
 - `apps/desktop` is a deliberate stub: `packageDesktop()` throws until the wrapper is decided.
+
+## Bun differences that have bitten
+
+- `readdir` is unsorted; `os.homedir()` is fixed at process start; `node:test` mocks of `node:fs`/`node:os` are not seen by named imports; the global console bypasses a patched `stream.write`.
+- A SQLite database stays open while a statement is live; spawning a script with no shebang fails; terminals need `SIGHUP`, since interactive shells ignore `SIGTERM`.
+- `dist/` is one directory shallower than `src/daemon/`: resolve package files with `packageRoot()`, never by counting `..` from `import.meta.url`.
 
 ## Maintaining this file
 
