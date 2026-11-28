@@ -5,7 +5,7 @@ import readline from 'node:readline';
 import { open, unlink } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 
-const origin = process.env.TIMON_ORCH_URL || 'http://127.0.0.1:3000';
+const origin = process.env.TIMON_ORCH_URL || 'http://127.0.0.1:4310';
 const token = process.env.TIMON_API_TOKEN;
 const schema = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = { type: 'string' };

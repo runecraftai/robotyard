@@ -110,7 +110,7 @@ function killChild(child: ChildProcess): void {
 
 test('API resolution respects overrides, config, bootstrap and legacy fallback', () => {
   const home = freshHome();
-  assert.equal(resolveApiUrl(home), 'http://localhost:3000');
+  assert.equal(resolveApiUrl(home), 'http://localhost:4310');
   writeFileSync(join(home, 'desktop-bootstrap.json'), JSON.stringify({ daemonPort: 3010, appPort: 3110 }));
   assert.equal(resolveApiUrl(home), 'http://127.0.0.1:3010');
   writeFileSync(join(home, 'timon.config.json'), JSON.stringify({ daemon: { listen: { host: 'localhost', port: 3001 } } }));
@@ -118,7 +118,7 @@ test('API resolution respects overrides, config, bootstrap and legacy fallback',
   assert.equal(resolveApiUrl(home, '', 'https://profile.example'), 'https://profile.example');
   assert.equal(resolveApiUrl(home, 'https://env.example', 'https://profile.example'), 'https://profile.example');
   assert.equal(resolveApiUrl(home, 'https://env.example'), 'https://env.example');
-  assert.equal(resolveApiUrl(freshHome()), 'http://localhost:3000');
+  assert.equal(resolveApiUrl(freshHome()), 'http://localhost:4310');
 });
 
 test('a packaged CLI without config or bootstrap reaches the port its service was given', () => {
@@ -127,13 +127,13 @@ test('a packaged CLI without config or bootstrap reaches the port its service wa
   assert.equal(PACKAGED_DAEMON_PORT, PACKAGED_PORTS.daemon);
   const home = freshHome();
   assert.equal(resolveApiUrl(home, undefined, undefined, { packaged: true }), `http://127.0.0.1:${PACKAGED_PORTS.daemon}`);
-  assert.equal(resolveApiUrl(home), 'http://localhost:3000', 'a source checkout keeps the schema default');
+  assert.equal(resolveApiUrl(home), 'http://localhost:4310', 'a source checkout keeps the schema default');
   writeFileSync(join(home, 'desktop-bootstrap.json'), JSON.stringify({ daemonPort: 3020, appPort: 3120 }));
   assert.equal(resolveApiUrl(home, undefined, undefined, { packaged: true }), 'http://127.0.0.1:3020');
   const configured = freshHome();
   // Once a config file exists the service no longer gets first-launch ports.
   writeFileSync(join(configured, 'timon.config.json'), JSON.stringify({ edition: 'expert' }));
-  assert.equal(resolveApiUrl(configured, undefined, undefined, { packaged: true }), 'http://localhost:3000');
+  assert.equal(resolveApiUrl(configured, undefined, undefined, { packaged: true }), 'http://localhost:4310');
   assert.equal(resolveApiUrl(home, 'https://env.example', undefined, { packaged: true }), 'https://env.example');
   // The daemon token follows: the packaged port is this machine's daemon.
   const fresh = freshHome();
@@ -146,11 +146,11 @@ test('API resolution silently skips malformed files and invalid ports', () => {
   for (const raw of ['{', 'null', '[]', '"text"', '{}']) {
     writeFileSync(join(home, 'timon.config.json'), raw);
     writeFileSync(join(home, 'desktop-bootstrap.json'), raw);
-    assert.equal(resolveApiUrl(home), 'http://localhost:3000');
+    assert.equal(resolveApiUrl(home), 'http://localhost:4310');
   }
   for (const port of [0, -1, 1024, 65536, 3010.5, '3010', null]) {
     writeFileSync(join(home, 'desktop-bootstrap.json'), JSON.stringify({ daemonPort: port }));
-    assert.equal(resolveApiUrl(home), 'http://localhost:3000');
+    assert.equal(resolveApiUrl(home), 'http://localhost:4310');
   }
   writeFileSync(join(home, 'desktop-bootstrap.json'), '{"daemonPort":3010}');
   for (const listen of [[], 'bad', { port: 65536 }, { port: '3001' }, { host: 'bad/path', port: 3001 }]) {

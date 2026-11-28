@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { ROBOTYARD_DEFAULT_PORT } from './robot-home.mjs';
 
 function readJson(home, name) {
   try {
@@ -28,7 +29,7 @@ export const PACKAGED_DAEMON_PORT = 3010;
  * `timon service install` gives a packaged service the first-launch port, and
  * a server installed from a terminal has no desktop bootstrap to name it.
  */
-export function resolveApiUrl(home, envUrl, explicitUrl, { packaged = false, defaultPort = 3000 } = {}) {
+export function resolveApiUrl(home, envUrl, explicitUrl, { packaged = false, defaultPort = ROBOTYARD_DEFAULT_PORT } = {}) {
   // Keep an explicit profile URL paired with its selected token.
   if (explicitUrl) return explicitUrl;
   if (envUrl) return envUrl;
@@ -90,7 +91,7 @@ function isOwnLanListener(target, local) {
  * listener: a remote URL, another loopback port or a path behind a proxy must
  * never receive the operator's superadmin credential.
  */
-export function isLocalDaemonUrl(home, url, { packaged = false, defaultPort = 3000 } = {}) {
+export function isLocalDaemonUrl(home, url, { packaged = false, defaultPort = ROBOTYARD_DEFAULT_PORT } = {}) {
   let target;
   let local;
   try {

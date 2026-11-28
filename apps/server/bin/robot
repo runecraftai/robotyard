@@ -1256,7 +1256,7 @@ Remote daemon:
   robot daemon list                       profiles (url only, never the token)
 
 Daemon address: --daemon > TIMON_API > timon.config.json daemon.listen
-                > desktop-bootstrap.json daemonPort > http://localhost:3000
+                > desktop-bootstrap.json daemonPort > http://localhost:4310
                 Files are read under TIMON_HOME (default ~/.robotyard).
 Authentication: named profile token, otherwise TIMON_API_TOKEN or daemon-token.
                 daemon-token is only sent to the local listener, whether the

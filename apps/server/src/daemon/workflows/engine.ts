@@ -494,7 +494,7 @@ async function runNode(runId: string, nodeId: string, definition: WorkflowDefini
         // The system whitelist, never the daemon's own environment: the secrets
         // `loadSecretsAtBoot` puts there would reach any program a workflow names
         // (same rule as a trigger's script, `triggers/script-run.ts`).
-        const result = await getHost().execAsync(cfg.bin, cfg.args ?? [], { cwd, env: { ...systemEnv(), TIMON_HOME, ...env }, timeout: cfg.timeoutMs ?? 30_000, maxBuffer: 1_048_576 });
+        const result = await getHost().execAsync(cfg.bin, cfg.args ?? [], { cwd, env: { ...systemEnv(), ROBOTYARD_HOME: TIMON_HOME, TIMON_HOME, ...env }, timeout: cfg.timeoutMs ?? 30_000, maxBuffer: 1_048_576 });
         if (result.code !== 0) throw new Error(String(redactDeep(`script failed (code ${result.code}): ${result.stderr}`)));
         try { output = JSON.parse(result.stdout); } catch { output = { text: result.stdout }; }
         output = redactDeep(output);

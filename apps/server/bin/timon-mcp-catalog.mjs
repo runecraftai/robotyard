@@ -13,7 +13,6 @@
  * machine it runs on (true only for a local agent, never for a remote one).
  */
 import fs from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { isLocalDaemonUrl } from './cli-api.mjs';
 import { docsIndex, loadDocs, readDoc, searchDocs } from './docs-local.mjs';
@@ -29,8 +28,9 @@ import * as navigateTools from './mcp-tools-navigate.mjs';
 import * as onboardingTools from './mcp-tools-onboarding.mjs';
 import * as setupTools from './mcp-tools-setup.mjs';
 import * as uiDocumentTools from './mcp-tools-ui-documents.mjs';
+import { ownsDaemonToken, robotYardCliHome } from './robot-home.mjs';
 
-const ORCH = process.env.TIMON_ORCH_URL || 'http://localhost:3000';
+const ORCH = process.env.TIMON_ORCH_URL || 'http://localhost:4310';
 
 function resolveApiToken() {
   const env = process.env.TIMON_API_TOKEN;
@@ -39,7 +39,13 @@ function resolveApiToken() {
   // credential, and using it would erase the mission identity that the
   // delegation list (`orchestrates`) is checked against.
   if (process.env.TIMON_MISSION_ID) return undefined;
-  const home = process.env.TIMON_HOME || join(homedir(), '.timon');
+  let home;
+  try {
+    home = robotYardCliHome(process.env, { inheritedAllowed: true });
+  } catch {
+    return undefined;
+  }
+  if (!ownsDaemonToken(home)) return undefined;
   // TIMON_ORCH_URL may name a remote daemon or a proxy: this home's
   // superadmin token only ever goes to this home's own listener.
   if (!isLocalDaemonUrl(home, ORCH)) return undefined;
@@ -1891,7 +1897,7 @@ async function runTool(rawName, args, ctx) {
 const TODO_ATTACHMENT_MAX_BYTES = 15 * 1024 * 1024;
 
 function timonHome() {
-  return process.env.TIMON_HOME || join(homedir(), '.timon');
+  return robotYardCliHome(process.env, { inheritedAllowed: true });
 }
 
 /**

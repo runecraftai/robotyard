@@ -353,7 +353,7 @@ export function startScript(trigger: Trigger, action: ScriptAction, index: numbe
   const missing = (action.env ?? []).filter((name) => !Object.hasOwn(granted, name));
   if (missing.length) { empty(`secret not granted to project ${place.project}: ${missing.join(', ')}`); return runId; }
   const secrets = Object.fromEntries((action.env ?? []).map((name) => [name, granted[name]!]));
-  const env: NodeJS.ProcessEnv = { ...systemEnv(), TIMON_HOME, ...secrets };
+  const env: NodeJS.ProcessEnv = { ...systemEnv(), ROBOTYARD_HOME: TIMON_HOME, TIMON_HOME, ...secrets };
 
   let child: ChildProcess;
   try {

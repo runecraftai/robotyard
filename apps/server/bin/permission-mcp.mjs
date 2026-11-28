@@ -34,7 +34,7 @@ import readline from 'node:readline';
 import http from 'node:http';
 import { URL } from 'node:url';
 
-const ORCH = process.env.TIMON_ORCH_URL || 'http://localhost:3000';
+const ORCH = process.env.TIMON_ORCH_URL || 'http://localhost:4310';
 const MISSION_ID = process.env.TIMON_MISSION_ID || '';
 const AGENT = process.env.TIMON_AGENT || '';
 /**

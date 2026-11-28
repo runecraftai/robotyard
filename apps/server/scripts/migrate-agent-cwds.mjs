@@ -35,6 +35,7 @@
  * neither is available, the script prints the commands you need to
  * run manually and exits.
  */
+import { ownsDaemonToken, robotYardCliHome } from '../bin/robot-home.mjs';
 import {
   existsSync, readFileSync, readdirSync, renameSync, statSync,
   writeFileSync,
@@ -44,7 +45,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const HOME = homedir();
-const TIMON_HOME = process.env.TIMON_HOME || join(HOME, '.timon');
+// This script rewrites the home: only a RobotYard one, never an inherited or legacy path.
+const TIMON_HOME = robotYardCliHome();
+if (!ownsDaemonToken(TIMON_HOME)) throw new Error(`Not a marked RobotYard home: ${TIMON_HOME}`);
 const AGENTS = join(TIMON_HOME, 'agents');
 const HOST_WORKSPACE = process.env.TIMON_HOST_WORKSPACE || join(HOME, 'webdev');
 const CLAUDE_PROJECTS = join(HOME, '.claude', 'projects');

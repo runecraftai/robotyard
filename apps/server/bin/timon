@@ -24,6 +24,9 @@
 // silently breaking --comment-file / --prompt-file / --input-file: a
 // reviewer trying to post a long done_comment via file would die without a
 // verdict, and its task would go BLOCKED (incident 07/30, task afe70839).
+// First: the gate, then the home. Both run before any module below.
+import './timon-gate.mjs';
+import { robotYardHome } from './robot-entry.mjs';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -63,7 +66,7 @@ let API_TOKEN;
 const DAEMON_NAME_RE = /^[A-Za-z0-9._@+-]+$/;
 
 function timonHome() {
-  return process.env.TIMON_HOME || join(homedir(), '.timon');
+  return robotYardHome;
 }
 
 function daemonTokenPath() {
@@ -1254,7 +1257,7 @@ Remote daemon:
   timon daemon list                       profiles (url only, never the token)
 
 Daemon address: --daemon > TIMON_API > timon.config.json daemon.listen
-                > desktop-bootstrap.json daemonPort > http://localhost:3000
+                > desktop-bootstrap.json daemonPort > http://localhost:4310
                 Files are read under TIMON_HOME (default ~/.timon).
 Authentication: named profile token, otherwise TIMON_API_TOKEN or daemon-token.
                 daemon-token is only sent to the local listener, whether the
