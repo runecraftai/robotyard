@@ -171,7 +171,11 @@ async function allScenarios(): Promise<Record<string, Described>> {
 }
 
 test('the official codex provider launches the CLI exactly as the dialect of the core did', async () => {
-  const actual = await allScenarios();
+  // The golden file was captured on Node: under Bun the MCP servers run on the daemon's own executable.
+  const scenarios = await allScenarios();
+  const actual = (process.versions.bun
+    ? JSON.parse(JSON.stringify(scenarios).split(JSON.stringify(process.execPath).slice(1, -1)).join('node'))
+    : scenarios) as typeof scenarios;
   if (process.env.UPDATE_CODEX_GOLDEN === '1') {
     mkdirSync(dirname(GOLDEN), { recursive: true });
     writeFileSync(GOLDEN, `${JSON.stringify(actual, null, 2)}\n`);

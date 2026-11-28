@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import Database from '../db/sqlite-compat';
+import Database from '../db/sqlite-compat.js';
 import {
   LEGACY_ACCOUNT_TABLES,
   legacyAccountTablesPresent,

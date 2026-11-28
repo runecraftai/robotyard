@@ -56,7 +56,7 @@ test('an orphan: started by an intermediate that left, so no process tree of our
   const s = spec(dir);
   const result = await spawnOrphan(s, {
     execPath: process.execPath,
-    execArgv: ['--import', 'tsx'],
+    execArgv: process.versions.bun ? [] : ['--import', 'tsx'],
     runner: fileURLToPath(new URL('./detach-runner.ts', import.meta.url)),
   });
   try {
@@ -73,7 +73,7 @@ test('an orphan whose command cannot start is an error, not a silent success', a
   const dir = mkdtempSync(join(tmpdir(), 'detached-'));
   await assert.rejects(spawnOrphan({ ...spec(dir), cmd: join(dir, 'missing-binary') }, {
     execPath: process.execPath,
-    execArgv: ['--import', 'tsx'],
+    execArgv: process.versions.bun ? [] : ['--import', 'tsx'],
     runner: fileURLToPath(new URL('./detach-runner.ts', import.meta.url)),
   }), /could not start timon-test/);
 });

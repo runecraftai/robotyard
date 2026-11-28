@@ -22,7 +22,7 @@ test('missing file → defaults', () => {
   // Derived from the running OS, so a config-less home never reports Linux on macOS or Windows.
   assert.equal(cfg.profile, profileForPlatform(process.platform));
   assert.equal(cfg.edition, 'expert');
-  assert.equal(cfg.daemon.listen.port, 3000);
+  assert.equal(cfg.daemon.listen.port, 4310);
   assert.equal(cfg.host.traefik, process.platform === 'linux');
   assert.deepEqual(cfg.modules, {});
   // Unset, not `false`: the parsed config carries the operator's wish, and
@@ -174,7 +174,7 @@ test('an empty or unreadable value lets the config decide', () => {
   const cfg = TimonConfigSchema.parse({ daemon: { installDir: '/opt/keep' } });
   applyEnvOverrides(cfg, { TIMON_INSTALL_DIR: '', PORT: 'tcp' });
   assert.equal(cfg.daemon.installDir, '/opt/keep');
-  assert.equal(cfg.daemon.listen.port, 3000);
+  assert.equal(cfg.daemon.listen.port, 4310);
 });
 
 /**

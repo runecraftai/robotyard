@@ -11,7 +11,7 @@ const ok = (stdout = ''): Result => ({ code: 0, stdout, stderr: '' });
 const absent = (): Result => ({ code: 113, stdout: '', stderr: 'not found' });
 function fixture(platform: NodeJS.Platform, execute: ServiceOpts['exec']) {
   const root = mkdtempSync(join(tmpdir(), 'timon-remove-service-test-'));
-  const opts: ServiceOpts = { platform, homeDir: root, timonHome: join(root, '.timon'), installDir: join(root, 'app'),
+  const opts: ServiceOpts = { platform, homeDir: root, timonHome: join(root, '.robotyard'), installDir: join(root, 'app'),
     nodePath: process.execPath, uid: 502, userName: 'test', port: 3010, heapMb: 2048, exec: execute, pause: () => {},
     launchDaemonsDir: join(root, 'LaunchDaemons'), elevation: 'osascript' };
   const file = platform === 'darwin' ? plistPath(root) : unitPath(root);
@@ -25,7 +25,7 @@ test('macOS waits for launchd exit before removing its plist and preserves data'
   const f = fixture('darwin', (cmd, args) => {
     calls.push(`${cmd}:${args[0]}`);
     if (cmd.endsWith('plutil')) return ok(f.opts.timonHome);
-    if (args[0] === 'print') return ++prints <= 3 ? ok(`\tTIMON_HOME => ${f.opts.timonHome}\n`) : absent();
+    if (args[0] === 'print') return ++prints <= 3 ? ok(`\tROBOTYARD_HOME => ${f.opts.timonHome}\n`) : absent();
     assert.equal(existsSync(f.file), true); return ok();
   });
   try {
@@ -39,7 +39,7 @@ test('macOS waits for launchd exit before removing its plist and preserves data'
 for (const failure of ['foreign', 'bootout', 'timeout', 'query']) test(`macOS ${failure} prevents plist deletion`, () => {
   const f = fixture('darwin', (cmd, args) => {
     if (cmd.endsWith('plutil')) return ok(failure === 'foreign' ? '/another/home' : f.opts.timonHome);
-    if (args[0] === 'print') return failure === 'query' ? { code: 5, stdout: '', stderr: 'denied' } : ok(`TIMON_HOME => ${f.opts.timonHome}\n`);
+    if (args[0] === 'print') return failure === 'query' ? { code: 5, stdout: '', stderr: 'denied' } : ok(`ROBOTYARD_HOME => ${f.opts.timonHome}\n`);
     if (args[0] === 'bootout' && failure === 'bootout') return { code: 5, stdout: '', stderr: 'denied' };
     return ok();
   });
@@ -53,7 +53,7 @@ test('macOS: a LaunchDaemon is verified by its TIMON_HOME, then removed under on
     calls.push(`${cmd}:${args[0]}:${args[1] ?? ''}`);
     if (cmd.endsWith('plutil')) return ok(f.opts.timonHome);
     if (cmd === 'osascript') return ok('TIMON-STEP bootout=0\nTIMON-STEP wait=0\nTIMON-STEP remove=0\n');
-    if (args[0] === 'print') return ok(`\tTIMON_HOME => ${f.opts.timonHome}\n`);
+    if (args[0] === 'print') return ok(`\tROBOTYARD_HOME => ${f.opts.timonHome}\n`);
     if (args[0] === 'bootout') return absent();
     return ok();
   });
@@ -62,7 +62,7 @@ test('macOS: a LaunchDaemon is verified by its TIMON_HOME, then removed under on
     const daemon = launchDaemonPath(f.opts.launchDaemonsDir);
     mkdirSync(dirname(daemon), { recursive: true }); writeFileSync(daemon, 'test');
     removeDesktopService(f.opts);
-    assert.ok(calls.includes('launchctl:print:system/com.timon.daemon'));
+    assert.ok(calls.includes('launchctl:print:system/com.robotyard.daemon'));
     assert.equal(calls.filter((c) => c.startsWith('osascript')).length, 1);
     assert.equal(existsSync(join(f.opts.timonHome, 'valuable')), true);
   } finally { f.clean(); }
@@ -82,13 +82,13 @@ for (const failure of [null, 'foreign', 'stop', 'still-running', 'reload']) test
   const f = fixture('linux', (_cmd, args) => {
     calls.push(args.join(' '));
     if (args.includes('--property=LoadState,FragmentPath,Environment,NeedDaemonReload')) return ok(
-      `LoadState=loaded\nFragmentPath=${f.file}\nEnvironment=TIMON_HOME=${failure === 'foreign' ? '/another/home' : f.opts.timonHome}\nNeedDaemonReload=no\n`);
+      `LoadState=loaded\nFragmentPath=${f.file}\nEnvironment=ROBOTYARD_HOME=${failure === 'foreign' ? '/another/home' : f.opts.timonHome}\nNeedDaemonReload=no\n`);
     if (args.includes('disable') && failure === 'stop') return { code: 1, stdout: '', stderr: 'denied' };
     if (args.includes('--property=ActiveState,MainPID')) return ok(failure === 'still-running' ? 'ActiveState=active\nMainPID=123\n' : 'ActiveState=inactive\nMainPID=0\n');
     if (args.includes('daemon-reload') && failure === 'reload') return { code: 1, stdout: '', stderr: 'denied' };
     return ok();
   });
-  writeFileSync(f.file, `Environment="TIMON_HOME=${f.opts.timonHome}"\n`);
+  writeFileSync(f.file, `Environment="ROBOTYARD_HOME=${f.opts.timonHome}"\n`);
   try {
     if (failure) assert.throws(() => removeDesktopService(f.opts)); else removeDesktopService(f.opts);
     assert.equal(existsSync(f.file), Boolean(failure && failure !== 'reload'));
@@ -158,7 +158,7 @@ test('TIM-0115: Windows desktop removal also sweeps the daemon of this installat
     removeDesktopService(f.opts);
     const sweep = calls.at(-1)!;
     assert.match(sweep, /taskkill\.exe \/F \/T/);
-    assert.match(sweep, /dist.boot\.js/);
+    assert.match(sweep, /dist.index\.js/);
     assert.match(sweep, /terminal-host/);
   } finally { f.clean(); }
 });

@@ -5,7 +5,7 @@
  * code, so it starts unconfirmed and is offered the code from its profile.
  */
 import { createTestAccount } from '../../tests/helpers/accounts.js';
-import Database from './db/sqlite-compat';
+import Database from './db/sqlite-compat.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

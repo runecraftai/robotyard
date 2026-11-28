@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import Database from '../db/sqlite-compat';
+import Database from '../db/sqlite-compat.js';
 import {
   hasForeignAce,
   isOwnerOnlyDirDacl,

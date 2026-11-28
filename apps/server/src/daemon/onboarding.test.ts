@@ -307,7 +307,7 @@ test('a real service identity refusal reaches onboarding without a CLI workaroun
     exec: (name, args) => {
       calls.push([name, ...args]);
       return { code: 0, stderr: '', stdout:
-        `LoadState=loaded\nNeedDaemonReload=no\nActiveState=active\nEnvironment=TIMON_HOME=${homeDir}/dev-data\nWorkingDirectory=${homeDir}/dev/orchestrator` };
+        `LoadState=loaded\nNeedDaemonReload=no\nActiveState=active\nEnvironment=ROBOTYARD_HOME=${homeDir}/dev-data\nWorkingDirectory=${homeDir}/dev/orchestrator` };
     },
   });
   assert.equal(result.ok, false);
@@ -472,14 +472,14 @@ test('the install button of a package refuses a clone unit on its home, and only
   const clone = unitPath(homeDir);
   mkdirSync(dirname(clone), { recursive: true });
 
-  writeFileSync(clone, `[Service]\nWorkingDirectory=/srv/clone/orchestrator\nEnvironment="TIMON_HOME=${join(homeDir, 'real-home')}"\n`);
+  writeFileSync(clone, `[Service]\nWorkingDirectory=/srv/clone/orchestrator\nEnvironment="ROBOTYARD_HOME=${join(homeDir, 'real-home')}"\n`);
   assert.equal(foreignServiceRefusal(opts, installDir), null, 'first launch beside a clone on another home');
 
-  writeFileSync(clone, `[Service]\nWorkingDirectory=/srv/clone/orchestrator\nEnvironment="TIMON_HOME=${timonHome}"\n`);
+  writeFileSync(clone, `[Service]\nWorkingDirectory=/srv/clone/orchestrator\nEnvironment="ROBOTYARD_HOME=${timonHome}"\n`);
   const refused = foreignServiceRefusal(opts, installDir);
   assert.equal(refused?.ok, false);
   assert.equal(refused?.command, null);
-  assert.match(refused?.reason ?? '', /timon-orchestrator already runs on this data directory/);
+  assert.match(refused?.reason ?? '', /robotyard-daemon already runs on this data directory/);
   assert.match(refused?.reason ?? '', /\/srv\/clone\/orchestrator/);
   assert.match(refused?.reason ?? '', /timon service install --force/);
 });

@@ -42,7 +42,9 @@ test('Claude launch preserves arguments, stdin and the system prompt of the old 
     const twice = JSON.stringify(once).slice(1, -1);
     const clean = (s: string) => s.split(twice).join('<HOME>').split(once).join('<HOME>').split(TIMON_HOME).join('<HOME>')
       .replace(/<HOME>((?:(?:\\\\){1,2}[\w.-]+)+)/g, (_m, rest: string) => `<HOME>${rest.replace(/(?:\\\\){1,2}/g, '/')}`)
-      .replace(/[^"\s]*[\\/]+bin[\\/]+(timon-mcp|permission-mcp)\.mjs/g, '<$1>');
+      .replace(/[^"\s]*[\\/]+bin[\\/]+(timon-mcp|permission-mcp)\.mjs/g, '<$1>')
+      // The golden file was captured on Node: under Bun the MCP servers run on the daemon's own executable.
+      .replaceAll(process.versions.bun ? JSON.stringify(process.execPath).slice(1, -1) : 'node', 'node');
     actual[c.name] = JSON.parse(clean(JSON.stringify({ args, systemPrompt, stdin: spawn.initialStdin })));
   }
   if (process.env.UPDATE_CLAUDE_GOLDEN === '1') writeFileSync(golden, JSON.stringify(actual, null, 2) + '\n');

@@ -16,7 +16,7 @@ test('daemonMode: the desktop markers first, then the supervisor traces', () => 
   assert.equal(daemonMode({ TIMON_SERVICE_LOG: 'C:\\t\\daemon.log' }, 'win32', false), 'service');
   assert.equal(daemonMode({}, 'linux', true), 'service');
   assert.equal(daemonMode({ INVOCATION_ID: 'abc' }, 'linux', false), 'process');
-  assert.equal(daemonMode({ XPC_SERVICE_NAME: 'com.timon.daemon' }, 'darwin', false), 'service');
+  assert.equal(daemonMode({ XPC_SERVICE_NAME: 'com.robotyard.daemon' }, 'darwin', false), 'service');
   assert.equal(daemonMode({ XPC_SERVICE_NAME: 'com.apple.Terminal' }, 'darwin', false), 'process');
   assert.equal(daemonMode({}, 'linux', false), 'process');
 });
@@ -31,7 +31,7 @@ test('stdoutIsJournal: the variable must name the very stream stdout is', () => 
 });
 
 test('daemonLog: the file each supervisor writes, the journal under systemd, nothing invented otherwise', () => {
-  const home = join('h', '.timon');
+  const home = join('h', '.robotyard');
   assert.deepEqual(daemonLog({ mode: 'embedded', platform: 'win32', env: {}, journal: false, home, unit: 'u' }), { kind: 'console' });
   assert.deepEqual(daemonLog({ mode: 'process', platform: 'linux', env: {}, journal: true, home, unit: 'u' }), { kind: 'console' });
   assert.deepEqual(
@@ -39,8 +39,8 @@ test('daemonLog: the file each supervisor writes, the journal under systemd, not
     { kind: 'file', path: 'C:\\x\\daemon.log' },
   );
   assert.deepEqual(
-    daemonLog({ mode: 'service', platform: 'linux', env: {}, journal: true, home, unit: 'timon-orchestrator' }),
-    { kind: 'journal', command: 'journalctl --user -u timon-orchestrator' },
+    daemonLog({ mode: 'service', platform: 'linux', env: {}, journal: true, home, unit: 'robotyard-daemon' }),
+    { kind: 'journal', command: 'journalctl --user -u robotyard-daemon' },
   );
   assert.deepEqual(
     daemonLog({ mode: 'service', platform: 'darwin', env: {}, journal: false, home, unit: 'u' }),

@@ -163,7 +163,7 @@ function serviceFixture(
   opts: { installed?: boolean; elevation?: number; transcript?: string } = {},
 ): ServiceOpts {
   const homeDir = mkdtempSync(join(tmpdir(), 'timon-cooperative-service-'));
-  const timonHome = join(homeDir, '.timon');
+  const timonHome = join(homeDir, '.robotyard');
   mkdirSync(timonHome, { recursive: true });
   return {
     platform, homeDir, timonHome,
@@ -243,7 +243,7 @@ test('windows: elevation refused after the daemon left says what is true', async
   const opts = serviceFixture('win32', net.events, { elevation: 1223 });
   const res = await withCooperativeStop(opts, stopService, asking(net));
   assert.equal(res.ok, false);
-  assert.match(res.reason ?? '', /elevation refused: the daemon stopped, but the TimonOrchestrator task was not changed/);
+  assert.match(res.reason ?? '', /elevation refused: the daemon stopped, but the RobotYardDaemon task was not changed/);
   // Nothing asked, nothing changed: the usual refusal stands.
   const quiet = network({ unreachable: true });
   const kept = await withCooperativeStop(serviceFixture('win32', quiet.events, { elevation: 1223 }), stopService, asking(quiet));

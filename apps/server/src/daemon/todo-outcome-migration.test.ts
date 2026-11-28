@@ -2,7 +2,7 @@
  *  the table of the plugin's former name is renamed. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import Database from './db/sqlite-compat';
+import Database from './db/sqlite-compat.js';
 import { migrateTodoOutcomeColumns, TODO_OUTCOME_DDL } from './todo-outcome-migration.js';
 
 function oldSchema(): Database.Database {

@@ -79,7 +79,11 @@ export async function stubCliBinaries(...names: string[]): Promise<string> {
   const { tmpdir } = await import('node:os');
   const { delimiter } = await import('node:path');
   const dir = mkdtempSync(join(tmpdir(), 'timon-stub-cli-'));
-  for (const name of names) writeFileSync(join(dir, process.platform === 'win32' ? `${name}.cmd` : name), '', { mode: 0o755 });
+  // A shebang on POSIX: Node's spawn hands an unrecognised file to `/bin/sh` (execvp on ENOEXEC), Bun's does not.
+  for (const name of names) {
+    if (process.platform === 'win32') writeFileSync(join(dir, `${name}.cmd`), '', { mode: 0o755 });
+    else writeFileSync(join(dir, name), '#!/bin/sh\n', { mode: 0o755 });
+  }
   process.env.PATH = `${dir}${delimiter}${process.env.PATH ?? ''}`;
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
   await assumeStandInIdentities();

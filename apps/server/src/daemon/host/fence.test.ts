@@ -344,7 +344,10 @@ function runFenced(policyFile: string, args: string[], env: NodeJS.ProcessEnv): 
 
 async function scenario(unixSockets: 'deny' | 'allow') {
   const where = layout();
-  const script = join(where.root, 'probe.cjs');
+  // Its own folder: Bun lists the folder of the script it loads, and the fence grants no listing of
+  // the scenario root, which holds masked entries.
+  mkdirSync(join(where.root, 'probe'));
+  const script = join(where.root, 'probe', 'probe.cjs');
   writeFileSync(script, PROBE_SCRIPT);
   const policyFile = join(where.root, 'policy');
   writeFileSync(policyFile, encodeFencePolicy(policyFor(where, unixSockets)));

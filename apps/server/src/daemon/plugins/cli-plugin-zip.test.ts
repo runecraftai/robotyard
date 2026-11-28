@@ -18,8 +18,8 @@ import { buildZip } from '../providers/acp-registry/archive-fixtures.js';
 const ORCH = fileURLToPath(new URL('../../../', import.meta.url));
 const TIMON = join(ORCH, 'bin', 'timon');
 const IMPORTS = [
-  'tsx',
-  pathToFileURL(join(ORCH, 'tests', 'helpers', 'dist-from-src.mjs')).href,
+  // Under Bun the CLI loads the `dist/` the suite's `pretest` builds: `--import` takes no loader there.
+  ...(process.versions.bun ? [] : ['tsx', pathToFileURL(join(ORCH, 'tests', 'helpers', 'dist-from-src.mjs')).href]),
   // A fresh home has no licence, and a fixed composition refuses any install.
   pathToFileURL(join(ORCH, 'tests', 'helpers', 'paid-license.ts')).href,
 ];

@@ -68,7 +68,7 @@ test('missionEnv sets TIMON_API_TOKEN (first-run: mission token), not the parent
     });
     assert.equal(env.TIMON_MISSION_ID, 'mission-temoin');
     assert.equal(env.TIMON_AGENT, 'env-temoin');
-    assert.equal(env.TIMON_API, 'http://localhost:3000');
+    assert.equal(env.TIMON_API, 'http://localhost:4310');
     assert.equal(env.FOO, 'bar');
     assertMissionToken(env.TIMON_API_TOKEN, 'mission-temoin');
     assert.notEqual(env.TIMON_API_TOKEN, 'token-du-parent');

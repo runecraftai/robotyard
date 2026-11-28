@@ -40,12 +40,12 @@ test('a service without the app marker is named (TIM-0087), only on the app runt
 
 test('#464: each service whose home is gone is named, with how to remove it', () => {
   const orphan = {
-    name: 'timon-desktop-abc', definition: '/home/t/.config/systemd/user/timon-desktop-abc.service', home: '/tmp/tmp.rc',
-    removal: 'systemctl --user disable --now timon-desktop-abc',
+    name: 'robotyard-desktop-abc', definition: '/home/t/.config/systemd/user/robotyard-desktop-abc.service', home: '/tmp/tmp.rc',
+    removal: 'systemctl --user disable --now robotyard-desktop-abc',
   };
   const found = diagnosticFindings(facts({ orphanServices: [orphan] }));
-  assert.deepEqual(found.map((finding) => finding.id), ['orphan-service-timon-desktop-abc']);
-  assert.match(found[0]!.text, /\/tmp\/tmp\.rc, which no longer exists.*systemctl --user disable --now timon-desktop-abc/);
+  assert.deepEqual(found.map((finding) => finding.id), ['orphan-service-robotyard-desktop-abc']);
+  assert.match(found[0]!.text, /\/tmp\/tmp\.rc, which no longer exists.*systemctl --user disable --now robotyard-desktop-abc/);
 });
 
 test('a Windows task that never ran is named, with the Entra ID join (#342)', () => {
@@ -299,7 +299,7 @@ test('the service marker is read from the definition each supervisor runs', () =
   const root = mkdtempSync(join(tmpdir(), 'timon-diag-marker-'));
   try {
     const home = join(root, 'home');
-    const timonHome = join(home, '.timon');
+    const timonHome = join(home, '.robotyard');
     mkdirSync(join(timonHome, 'run'), { recursive: true });
     const base = {
       homeDir: home, timonHome, installDir: root, userName: 't', uid: 501, heapMb: 1024, port: 3010,
@@ -329,16 +329,16 @@ test('the service marker is read from the definition each supervisor runs', () =
 
     const mac = { ...base, platform: 'darwin' as const };
     mkdirSync(join(home, 'Library', 'LaunchAgents'), { recursive: true });
-    writeFileSync(join(home, 'Library', 'LaunchAgents', 'com.timon.daemon.plist'), '<key>TIMON_DESKTOP_SERVICE</key><string>1</string>');
+    writeFileSync(join(home, 'Library', 'LaunchAgents', 'com.robotyard.daemon.plist'), '<key>TIMON_DESKTOP_SERVICE</key><string>1</string>');
     assert.equal(serviceDiagnostics(mac).marked, true);
     mkdirSync(base.launchDaemonsDir, { recursive: true });
-    writeFileSync(join(base.launchDaemonsDir, 'com.timon.daemon.plist'), '<plist/>');
-    writeFileSync(join(timonHome, 'run', 'timon-service.sh'), "#!/bin/sh\nexport TIMON_HOME='/x'\n");
+    writeFileSync(join(base.launchDaemonsDir, 'com.robotyard.daemon.plist'), '<plist/>');
+    writeFileSync(join(timonHome, 'run', 'timon-service.sh'), "#!/bin/sh\nexport ROBOTYARD_HOME='/x'\n");
     assert.equal(serviceDiagnostics(mac).marked, false, 'the LaunchDaemon is read through its launcher');
 
-    const linux = { ...base, platform: 'linux' as const, unitName: 'timon-desktop-abc' };
+    const linux = { ...base, platform: 'linux' as const, unitName: 'robotyard-desktop-abc' };
     mkdirSync(join(home, '.config', 'systemd', 'user'), { recursive: true });
-    writeFileSync(join(home, '.config', 'systemd', 'user', 'timon-desktop-abc.service'), '[Service]\nEnvironment="TIMON_DESKTOP_SERVICE=1"\n');
+    writeFileSync(join(home, '.config', 'systemd', 'user', 'robotyard-desktop-abc.service'), '[Service]\nEnvironment="TIMON_DESKTOP_SERVICE=1"\n');
     assert.equal(serviceDiagnostics(linux).marked, true);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -224,7 +224,7 @@ test('the session declares Timon\'s two MCP servers over stdio', async () => {
     await s.driver.prompt('mcp');
     const servers = JSON.parse(said(s.events)) as Array<{ name: string; command: string; type?: string }>;
     assert.deepEqual(servers.map((x) => x.name), ['timon', 'timon_ask']);
-    for (const server of servers) assert.equal(server.command, 'node', server.name);
+    for (const server of servers) assert.equal(server.command, (process.versions.bun ? process.execPath : 'node'), server.name);
   } finally {
     s.close();
   }

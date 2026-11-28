@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import Database from '../db/sqlite-compat';
+import Database from '../db/sqlite-compat.js';
 import express from 'express';
 import { z } from 'zod';
 import { dbApi } from '../db.js';

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config, setConfig } from './config/load.js';
 import { findFenceBinary, probeFence } from './host/fence.js';
@@ -41,8 +41,9 @@ function launcher(): string | null {
 
 /** `npx` next to the `node` running the tests: the one a user's MCP line names. */
 function npx(): string | null {
-  const beside = join(dirname(process.execPath), 'npx');
-  return existsSync(beside) ? beside : null;
+  // Under Bun the tests' own executable is not a `node`: take the first `npx` on the PATH.
+  const dirs = process.versions.bun ? (process.env.PATH ?? '').split(delimiter) : [dirname(process.execPath)];
+  return dirs.map((dir) => join(dir, 'npx')).find((file) => existsSync(file)) ?? null;
 }
 
 async function registryAnswers(): Promise<boolean> {

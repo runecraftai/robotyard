@@ -18,7 +18,7 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import Database from './db/sqlite-compat';
+import Database from './db/sqlite-compat.js';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

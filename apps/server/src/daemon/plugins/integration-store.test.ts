@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import Database from '../db/sqlite-compat';
+import Database from '../db/sqlite-compat.js';
 import { IntegrationQueueError, IntegrationStore, RECEIPT_MAX_ATTEMPTS } from './integration-store.js';
 import { pruneIntegrationReceipts } from './integration-runtime.js';
 

@@ -42,7 +42,7 @@ function host(platform: Platform): Host {
   mkdirSync(join(installDir, 'scripts'), { recursive: true });
   writeFileSync(
     join(installDir, 'scripts', `${LINUX_UNIT}.service.template`),
-    '[Service]\nWorkingDirectory=@REPO@/orchestrator\nExecStart=/usr/bin/env node --max-old-space-size=@HEAP@ dist/index.js\nEnvironment=PORT=@PORT@\n',
+    '[Service]\nWorkingDirectory=@INSTALL@\nExecStart=@RUNTIME@ dist/index.js\nEnvironment=PORT=@PORT@\n',
   );
   const calls: string[][] = [];
   const task = { xml: null as string | null, registered: false };
@@ -81,7 +81,7 @@ function host(platform: Platform): Host {
         const dropIns = `${file}.d`;
         const text = [file, ...(existsSync(dropIns) ? readdirSync(dropIns).sort().map((f) => join(dropIns, f)) : [])]
           .map((f) => readFileSync(f, 'utf8')).join('\n').replaceAll('%t', '/run/user/501');
-        const environment = [...text.matchAll(/^Environment=("?TIMON_HOME=.*)$/gm)].at(-1)?.[1] ?? '';
+        const environment = [...text.matchAll(/^Environment=("?ROBOTYARD_HOME=.*)$/gm)].at(-1)?.[1] ?? '';
         const directory = [...text.matchAll(/^WorkingDirectory=(.*)$/gm)].at(-1)?.[1] ?? '';
         return { code: 0, stdout: `LoadState=loaded\nNeedDaemonReload=no\nActiveState=active\nUnitFileState=enabled\nWorkingDirectory=${directory}\nEnvironment=${environment}\n`, stderr: '' };
       }
@@ -201,7 +201,7 @@ for (const platform of ['linux', 'darwin', 'win32'] as const) {
     const res = installService({ ...installable(h), replacing: guard.replacing });
     assert.equal(res.ok, true, res.lines.join('\n'));
     if (platform === 'linux') {
-      assert.ok(readFileSync(unitPath(h.o.homeDir), 'utf8').includes(`Environment="TIMON_HOME=${h.o.timonHome}"`));
+      assert.ok(readFileSync(unitPath(h.o.homeDir), 'utf8').includes(`Environment="ROBOTYARD_HOME=${h.o.timonHome}"`));
       // `enable --now` would leave the other daemon running.
       assert.ok(h.calls.some((c) => c.join(' ') === `systemctl --user restart ${LINUX_UNIT}`), JSON.stringify(h.calls));
     }
@@ -259,19 +259,19 @@ test('linux: the real template and the live hand-written form both read back', {
   writeFileSync(file, renderUnit({ ...h.o, installDir: shipped, timonHome: '/srv/timon data' }));
   const rendered = readInstalledService(h.o)!;
   assert.equal(rendered.home, '/srv/timon data');
-  assert.equal(rendered.installDir, join(dirname(shipped), 'orchestrator'));
+  assert.equal(rendered.installDir, shipped);
   assert.match(rendered.executable!, /dist\/index\.js/);
 
-  writeFileSync(file, `[Service]\nWorkingDirectory=%h/clone/orchestrator\nEnvironment=TIMON_HOME=%h/scratch-home\nExecStart=/usr/bin/env node dist/index.js\n`);
+  writeFileSync(file, `[Service]\nWorkingDirectory=%h/clone/orchestrator\nEnvironment=ROBOTYARD_HOME=%h/scratch-home\nExecStart=/usr/bin/env node dist/index.js\n`);
   assert.equal(foreignService(h.o), null, '%h resolves to the same home and install');
 
   // No `TIMON_HOME` at all: the daemon runs on the default home.
   writeFileSync(file, '[Service]\nWorkingDirectory=/srv/x\nExecStart=/usr/bin/env node dist/index.js\n');
-  assert.equal(readInstalledService(h.o)!.home, join(h.o.homeDir, '.timon'));
+  assert.equal(readInstalledService(h.o)!.home, join(h.o.homeDir, '.robotyard'));
   assert.equal(foreignService(h.o)?.why, 'home');
 
   // A specifier we cannot resolve is not judged on a guess.
-  writeFileSync(file, '[Service]\nEnvironment=TIMON_HOME=%t/timon\n');
+  writeFileSync(file, '[Service]\nEnvironment=ROBOTYARD_HOME=%t/timon\n');
   assert.equal(foreignService(h.o)?.why, 'unreadable');
   assert.ok(guardServiceGesture(h.o, 'install').refusal);
   assert.equal(guardServiceGesture(h.o, 'stop').refusal, null, 'an unreadable service can still be stopped');
@@ -410,7 +410,7 @@ const UNPROVEN: Record<Platform, (h: Host) => void> = {
   linux: (h) => {
     const file = unitPath(h.o.homeDir);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, `[Service]\nEnvironment="TIMON_HOME=${h.o.timonHome}"\nExecStart=/opt/other/node /opt/other/dist/index.js\n`);
+    writeFileSync(file, `[Service]\nEnvironment="ROBOTYARD_HOME=${h.o.timonHome}"\nExecStart=/opt/other/node /opt/other/dist/index.js\n`);
   },
   darwin: (h) => {
     const file = plistPath(h.o.homeDir);
@@ -689,8 +689,8 @@ test('the CLI checks ownership before the temporary-home check, the preflight an
 });
 
 /**
- * Linux names a unit after its installation: `timon-orchestrator` for a clone,
- * `timon-desktop-<hash of the home>` for a package. Each gesture only reads its
+ * Linux names a unit after its installation: `robotyard-daemon` for a clone,
+ * `robotyard-desktop-<hash of the home>` for a package. Each gesture only reads its
  * own, so neither saw the other on the same data (TODO #736).
  */
 function registerPackaged(h: Host, timonHome = h.o.timonHome, version = '0.2.0'): ServiceOpts {
@@ -775,20 +775,20 @@ test('linux: only a unit proven to run on this home counts', { skip: SYSTEMD_IDE
   const dir = dirname(unitPath(h.o.homeDir));
   mkdirSync(dir, { recursive: true });
   // No data directory at all: a helper of the same family, not a daemon.
-  writeFileSync(join(dir, 'timon-helper.service'), '[Service]\nExecStart=/usr/bin/true\n');
+  writeFileSync(join(dir, 'robotyard-helper.service'), '[Service]\nExecStart=/usr/bin/true\n');
   // Systemd answers with its specifiers resolved: this one is simply another home.
-  writeFileSync(join(dir, 'timon-odd.service'), '[Service]\nEnvironment=TIMON_HOME=%t/timon\nWorkingDirectory=/srv/x\n');
-  writeFileSync(join(dir, 'timon-gone.service.bak'), `[Service]\nEnvironment="TIMON_HOME=${h.o.timonHome}"\n`);
-  mkdirSync(join(dir, 'timon-drop.service.d'));
+  writeFileSync(join(dir, 'robotyard-odd.service'), '[Service]\nEnvironment=ROBOTYARD_HOME=%t/timon\nWorkingDirectory=/srv/x\n');
+  writeFileSync(join(dir, 'timon-gone.service.bak'), `[Service]\nEnvironment="ROBOTYARD_HOME=${h.o.timonHome}"\n`);
+  mkdirSync(join(dir, 'robotyard-drop.service.d'));
   assert.deepEqual(servicesSharingHome(h.o), []);
   assert.deepEqual(guardServiceGesture(h.o, 'install'), { refusal: null, replacing: null, notice: null });
   // The default home is where a unit naming none would be read as running.
-  assert.deepEqual(servicesSharingHome({ ...h.o, timonHome: join(h.o.homeDir, '.timon') }), []);
+  assert.deepEqual(servicesSharingHome({ ...h.o, timonHome: join(h.o.homeDir, '.robotyard') }), []);
 });
 
 test('linux: a no-TIMON_HOME clone unit runs on the default home, so it shares that one', { skip: SYSTEMD_IDENTITY }, () => {
   const h = host('linux');
-  const defaultHome = join(h.o.homeDir, '.timon');
+  const defaultHome = join(h.o.homeDir, '.robotyard');
   const file = unitPath(h.o.homeDir);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, '[Service]\nWorkingDirectory=/srv/x\nExecStart=/usr/bin/env node dist/index.js\n');
@@ -807,7 +807,7 @@ function dropIn(h: Host, unit: string, content: string): void {
 test('linux: a drop-in that brings another unit onto this home is refused, and --force takes it down', { skip: SYSTEMD_IDENTITY }, () => {
   const h = host('linux');
   const packaged = registerPackaged(h, join(h.o.homeDir, 'other-home'));
-  dropIn(h, packaged.unitName, `[Service]\nEnvironment="TIMON_HOME=${h.o.timonHome}"\n`);
+  dropIn(h, packaged.unitName, `[Service]\nEnvironment="ROBOTYARD_HOME=${h.o.timonHome}"\n`);
 
   for (const gesture of ['install', 'start'] as const) {
     const { refusal } = guardServiceGesture(h.o, gesture);
@@ -821,7 +821,7 @@ test('linux: a drop-in that brings another unit onto this home is refused, and -
 test('linux: a drop-in that takes another unit off this home leaves it alone, even with --force', { skip: SYSTEMD_IDENTITY }, () => {
   const h = host('linux');
   const packaged = registerPackaged(h);
-  dropIn(h, packaged.unitName, `[Service]\nEnvironment="TIMON_HOME=${join(h.o.homeDir, 'other-home')}"\n`);
+  dropIn(h, packaged.unitName, `[Service]\nEnvironment="ROBOTYARD_HOME=${join(h.o.homeDir, 'other-home')}"\n`);
   const passes = { refusal: null, replacing: null, notice: null };
 
   assert.deepEqual(servicesSharingHome(h.o), []);
@@ -848,7 +848,7 @@ test('linux: the home is read out of the whole environment, as systemctl seriali
   h.systemd.set(packaged.unitName, () => ({
     code: 0,
     stderr: '',
-    stdout: `LoadState=loaded\nNeedDaemonReload=no\nWorkingDirectory=/srv/x\nEnvironment=PATH=/usr/bin "TIMON_HOME=${h.o.timonHome}" PORT=3010\n`,
+    stdout: `LoadState=loaded\nNeedDaemonReload=no\nWorkingDirectory=/srv/x\nEnvironment=PATH=/usr/bin "ROBOTYARD_HOME=${h.o.timonHome}" PORT=3010\n`,
   }));
   assert.equal(servicesSharingHome(h.o)[0]?.why, 'shared');
 });
@@ -860,8 +860,8 @@ const UNVERIFIED: Record<string, () => ExecResult> = {
   'the file is there, systemd does not see it': () => ({ code: 0, stderr: '', stdout: 'LoadState=not-found\nNeedDaemonReload=no\n' }),
   'systemd does not answer': () => ({ code: 1, stderr: 'Failed to connect to bus', stdout: '' }),
   'systemctl cannot run': () => { throw new Error('ENOENT'); },
-  'a home that is not a path': () => ({ code: 0, stderr: '', stdout: 'LoadState=loaded\nNeedDaemonReload=no\nWorkingDirectory=/srv/x\nEnvironment=TIMON_HOME=relative/home\n' }),
-  'a home written in a form not understood': () => ({ code: 0, stderr: '', stdout: `LoadState=loaded\nNeedDaemonReload=no\nWorkingDirectory=/srv/x\nEnvironment="TIMON_HOME=/a"b\n` }),
+  'a home that is not a path': () => ({ code: 0, stderr: '', stdout: 'LoadState=loaded\nNeedDaemonReload=no\nWorkingDirectory=/srv/x\nEnvironment=ROBOTYARD_HOME=relative/home\n' }),
+  'a home written in a form not understood': () => ({ code: 0, stderr: '', stdout: `LoadState=loaded\nNeedDaemonReload=no\nWorkingDirectory=/srv/x\nEnvironment="ROBOTYARD_HOME=/a"b\n` }),
 };
 
 for (const [why, answer] of Object.entries(UNVERIFIED)) {
@@ -900,14 +900,14 @@ test('linux: one unit proven and one that cannot be checked: --force touches nei
   const h = host('linux');
   const packaged = registerPackaged(h);
   const dir = dirname(unitPath(h.o.homeDir));
-  writeFileSync(join(dir, 'timon-stale.service'), '[Service]\nExecStart=/usr/bin/true\n');
-  h.systemd.set('timon-stale', UNVERIFIED['changed on disk, not reloaded']!);
+  writeFileSync(join(dir, 'robotyard-stale.service'), '[Service]\nExecStart=/usr/bin/true\n');
+  h.systemd.set('robotyard-stale', UNVERIFIED['changed on disk, not reloaded']!);
 
   const { refusal, replacing } = guardServiceGesture(h.o, 'install', { force: true });
 
   assert.ok(refusal);
   assert.equal(replacing, null);
-  assert.match(refusal.lines[0]!, /the service timon-stale could not be checked/);
+  assert.match(refusal.lines[0]!, /the service robotyard-stale could not be checked/);
   const text = refusal.lines.join('\n');
   assert.ok(text.includes(packaged.unitName), 'the proven one is named too');
   assert.doesNotMatch(text, /install --force/);
@@ -969,7 +969,7 @@ test('linux: --force takes the other unit down before starting its own', { skip:
 
   assert.equal(res.ok, true, res.lines.join('\n'));
   assert.equal(existsSync(unitPath(h.o.homeDir, packaged.unitName)), false);
-  assert.ok(readFileSync(unitPath(h.o.homeDir), 'utf8').includes(`Environment="TIMON_HOME=${h.o.timonHome}"`));
+  assert.ok(readFileSync(unitPath(h.o.homeDir), 'utf8').includes(`Environment="ROBOTYARD_HOME=${h.o.timonHome}"`));
   const steps = h.calls.map((c) => c.join(' '));
   const down = steps.indexOf(`systemctl --user disable --now ${packaged.unitName}`);
   assert.ok(down >= 0, JSON.stringify(steps));
@@ -1060,7 +1060,7 @@ test('macOS and Windows have one service name per account: nothing else to read'
     const h = host(platform);
     const dir = dirname(unitPath(h.o.homeDir));
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'timon-desktop-x.service'), `[Service]\nEnvironment="TIMON_HOME=${h.o.timonHome}"\n`);
+    writeFileSync(join(dir, 'robotyard-desktop-x.service'), `[Service]\nEnvironment="ROBOTYARD_HOME=${h.o.timonHome}"\n`);
     assert.deepEqual(servicesSharingHome(h.o), [], platform);
   }
 });

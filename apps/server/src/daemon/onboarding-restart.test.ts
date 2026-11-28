@@ -131,10 +131,10 @@ test('the restart never jumps over a step the wizard still owes', () => {
 });
 
 test('each supervisor has a command a human can paste, and portable mode has none', () => {
-  assert.equal(restartCommand('systemd-user', false, {}), 'systemctl --user restart timon-orchestrator');
-  assert.match(restartCommand('launchd', false)!, /^launchctl kickstart -k gui\/\$\(id -u\)\/com\.timon\.daemon$/);
-  assert.equal(restartCommand('launchd', true), 'sudo launchctl kickstart -k system/com.timon.daemon');
-  assert.match(restartCommand('windows')!, /^schtasks \/End \/TN TimonOrchestrator && schtasks \/Run \/TN TimonOrchestrator$/);
+  assert.equal(restartCommand('systemd-user', false, {}), 'systemctl --user restart robotyard-daemon');
+  assert.match(restartCommand('launchd', false)!, /^launchctl kickstart -k gui\/\$\(id -u\)\/com\.robotyard\.daemon$/);
+  assert.equal(restartCommand('launchd', true), 'sudo launchctl kickstart -k system/com.robotyard.daemon');
+  assert.match(restartCommand('windows')!, /^schtasks \/End \/TN RobotYardDaemon && schtasks \/Run \/TN RobotYardDaemon$/);
   // No supervisor: nothing will restart on its own, and the step says so rather
   // than offering a command that does not exist.
   assert.equal(restartCommand(null), null);
@@ -142,10 +142,10 @@ test('each supervisor has a command a human can paste, and portable mode has non
 
 test('a packaged Linux service is restarted under its own unit, not the source checkout\'s', () => {
   const unit = packagedUnit(TIMON_HOME);
-  assert.match(unit, /^timon-desktop-[0-9a-f]{24}$/);
+  assert.match(unit, /^robotyard-desktop-[0-9a-f]{24}$/);
   assert.equal(restartCommand('systemd-user', false, { TIMON_DESKTOP_SERVICE: '1' }), `systemctl --user restart ${unit}`);
-  assert.equal(ownLinuxUnit('timon-orchestrator', TIMON_HOME, { TIMON_DESKTOP_SERVICE: '1' }), unit);
-  assert.equal(ownLinuxUnit('timon-orchestrator', TIMON_HOME, {}), 'timon-orchestrator');
+  assert.equal(ownLinuxUnit('robotyard-daemon', TIMON_HOME, { TIMON_DESKTOP_SERVICE: '1' }), unit);
+  assert.equal(ownLinuxUnit('robotyard-daemon', TIMON_HOME, {}), 'robotyard-daemon');
 });
 
 test('the desktop\'s embedded daemon has no command: the app is quit and reopened', () => {
@@ -252,7 +252,7 @@ test('the routes close once the step is answered: no restart of a live daemon', 
     assert.equal(unavailable.status, 409);
     assert.deepEqual(await unavailable.json(), {
       restarting: false, error: 'Timon cannot restart itself on this machine.', code: 'setup_restart_unavailable',
-      command: 'systemctl --user restart timon-orchestrator',
+      command: 'systemctl --user restart robotyard-daemon',
     });
     assert.equal(restarts, 1);
   } finally {

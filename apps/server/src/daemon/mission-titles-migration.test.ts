@@ -7,7 +7,7 @@
  *
  * `npm test -- src/mission-titles-migration.test.ts`
  */
-import Database from './db/sqlite-compat';
+import Database from './db/sqlite-compat.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

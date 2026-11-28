@@ -15,7 +15,8 @@ import assert from 'node:assert/strict';
 
 const ORCH = fileURLToPath(new URL('../../../', import.meta.url));
 const TIMON = join(ORCH, 'bin', 'timon');
-const IMPORTS = ['tsx', pathToFileURL(join(ORCH, 'tests', 'helpers', 'dist-from-src.mjs')).href];
+// Under Bun the CLI loads the `dist/` the suite's `pretest` builds: `--import` takes no loader there.
+const IMPORTS = process.versions.bun ? [] : ['tsx', pathToFileURL(join(ORCH, 'tests', 'helpers', 'dist-from-src.mjs')).href];
 const HOME = mkdtempSync(join(tmpdir(), 'timon-cli-check-home-'));
 const WORK = mkdtempSync(join(tmpdir(), 'timon-cli-check-'));
 let serial = 0;

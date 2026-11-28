@@ -364,7 +364,7 @@ test('MCP servers: timon and timon_ask carry the mission identity, the token the
     assert.deepEqual(servers.map((x) => x.name), ['timon', 'timon_ask']);
     const timon = servers.find((x) => x.name === 'timon')!;
     const perm = servers.find((x) => x.name === 'timon_ask')!;
-    assert.equal(timon.command, 'node');
+    assert.equal(timon.command, (process.versions.bun ? process.execPath : 'node'));
     assert.deepEqual(timon.args, [TIMON_MCP_PATH]);
     assert.deepEqual(perm.args, [PERMISSION_MCP_PATH]);
     const env = Object.fromEntries(perm.env.map((e) => [e.name, e.value]));

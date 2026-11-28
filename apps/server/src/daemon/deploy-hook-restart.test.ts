@@ -1,8 +1,8 @@
 /**
  * The "restart required" notice of a merge that touched `apps/server/` names
  * the restart of THIS install. It used to print the source checkout's
- * `systemctl --user restart timon-orchestrator` everywhere: on a Linux package
- * the unit is `timon-desktop-<id>`, and macOS and Windows have no systemd.
+ * `systemctl --user restart robotyard-daemon` everywhere: on a Linux package
+ * the unit is `robotyard-desktop-<id>`, and macOS and Windows have no systemd.
  * The supervisor is injected (`setSelfRestartPortForTests`): nothing restarts.
  */
 import './test-home.js';
@@ -31,13 +31,13 @@ function noticeOn(supervisor: 'systemd-user' | 'launchd' | 'windows' | null, pac
 test('a packaged Linux service is named by its own unit', () => {
   const body = noticeOn('systemd-user', true);
   assert.ok(body.includes(`systemctl --user restart ${packagedUnit(TIMON_HOME)}`), body);
-  assert.equal(body.includes('timon-orchestrator'), false, body);
+  assert.equal(body.includes('robotyard-daemon'), false, body);
 });
 
 test('a source checkout keeps its unit, and other systems get their own line', () => {
-  assert.ok(noticeOn('systemd-user', false).includes('systemctl --user restart timon-orchestrator'));
+  assert.ok(noticeOn('systemd-user', false).includes('systemctl --user restart robotyard-daemon'));
   assert.match(noticeOn('launchd', true), /launchctl kickstart -k/);
-  assert.match(noticeOn('windows', true), /schtasks \/End \/TN TimonOrchestrator/);
+  assert.match(noticeOn('windows', true), /schtasks \/End \/TN RobotYardDaemon/);
   const portable = noticeOn(null, false);
   assert.equal(portable.includes('systemctl'), false, portable);
   assert.match(portable, /quit and reopen Timon/);

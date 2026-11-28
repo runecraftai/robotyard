@@ -63,7 +63,7 @@ test('real installer isolates dev, stages a durable runtime, and hands over only
       nodePath: f.executable, exec: (name, args) => {
         calls.push([name, ...args]);
         if (args.includes('show')) return { code: 0, stderr: '', stdout: loaded
-          ? `LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=no\nEnvironment=TIMON_HOME=${f.home}\nWorkingDirectory=${opts.installDir}`
+          ? `LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nNeedDaemonReload=no\nEnvironment=ROBOTYARD_HOME=${f.home}\nWorkingDirectory=${opts.installDir}`
           : 'LoadState=not-found' };
         if (args.includes('daemon-reload')) loaded = true;
         return { code: 0, stdout: '', stderr: '' };
@@ -85,7 +85,7 @@ test('real installer isolates dev, stages a durable runtime, and hands over only
       'the packaged timon CLI must be on PATH');
     assert.ok(opts.environment?.PATH?.split(':').includes(join(f.root, '.local', 'bin')),
       'user-scoped Node and backend CLIs must be on PATH');
-    assert.ok(calls.every(call => !call.includes('timon-orchestrator')));
+    assert.ok(calls.every(call => !call.includes('robotyard-daemon')));
     assert.equal(await readFile(dev, 'utf8'), 'development service — leave intact');
     assert.ok((await stat(opts.nodePath)).mode & 0o100);
 

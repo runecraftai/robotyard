@@ -123,7 +123,9 @@ test('a real daemon start goes through the proxy for the outside and stays direc
     assert.equal(result.loopFetch, 'direct');
     assert.equal(result.loopHttp, 'direct');
     assert.equal(result.outsideHttp, 'via-proxy');
-    assert.ok(proxied.includes('CONNECT timon.invalid:80'), `fetch reached the proxy: ${proxied.join(', ')}`);
+    // Plain http through a proxy: Node's `fetch` tunnels it, Bun's sends the absolute URL.
+    const throughFetch = process.versions.bun ? 'GET http://timon.invalid/x' : 'CONNECT timon.invalid:80';
+    assert.ok(proxied.includes(throughFetch), `fetch reached the proxy: ${proxied.join(', ')}`);
     assert.ok(!proxied.some((line) => line.includes(String(localPort))), 'the loopback never reaches the proxy');
   } finally {
     proxy.close();

@@ -135,7 +135,8 @@ test('the fake CLI is a real executable that prints its lines and exits with its
 });
 
 test('hostile inputs are shipped as data: every non-JSON line is really not JSON', () => {
-  for (const line of kit.NOT_JSON_LINES) assert.throws(() => JSON.parse(line), line);
+  // Quoted: Bun's `assert.throws` rejects an empty string as the message, Node takes it.
+  for (const line of kit.NOT_JSON_LINES) assert.throws(() => JSON.parse(line), JSON.stringify(line));
   for (const line of kit.MALFORMED_JSON_LINES) {
     // Valid JSON of the wrong shape — except the one that is too deep to parse, which is the point of it.
     try { JSON.parse(line); } catch { assert.ok(line.startsWith('[['), line.slice(0, 40)); }

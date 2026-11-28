@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, delimiter } from 'node:path';
 import { test } from 'node:test';
 
 process.env.TIMON_HOME = mkdtempSync(join(tmpdir(), 'timon-host-test-'));
@@ -169,9 +169,13 @@ test('generic (win32): an npm shim starts its script as a direct child, argument
     '  SET PATHEXT=%PATHEXT:;.JS;=;%', ')', '',
     'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\acme\\cli.js" %*', '',
   ].join('\r\n'));
+  // The shim names `node`: beside the tests' own executable on Node, on the PATH under Bun.
+  const nodeDir = process.versions.bun
+    ? (process.env.PATH ?? '').split(delimiter).find((entry) => existsSync(join(entry, 'node'))) ?? ''
+    : dirname(process.execPath);
   const win = createGenericHost(TimonConfigSchema.parse({}), {
     platform: 'win32', homeDir: '', env: {},
-    path: `${dir};${dirname(process.execPath)}`,
+    path: `${dir};${nodeDir}`,
     installedBinariesFile: join(dir, 'absent.json'),
   });
   const args = ['-p', 'a b', '^caret', '100%', 'say "hi"', '', 'trailing\\', '&calc'];

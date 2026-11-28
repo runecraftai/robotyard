@@ -144,7 +144,7 @@ test('app enabled and built: spawn through the host, the disposer kills the chil
   const fork = await applyWith(host);
 
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].name, 'node', 'the child goes through the host, never through child_process');
+  assert.equal(calls[0].name, (process.versions.bun ? process.execPath : 'node'), 'the child goes through the host, never through child_process');
   assert.deepEqual(calls[0].args, [join(appDir, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/server.ts']);
   assert.equal(calls[0].opts.cwd, appDir);
   const env = calls[0].opts.env as Record<string, string>;
@@ -349,7 +349,7 @@ test("the daemon's PORT does not contaminate the Next app", () => {
   const cfg = configFor(root, { enabled: true, listen: { host: '127.0.0.1', port: 3110 } });
   const childEnv = { ...process.env, PORT: '3010', ...webApp.envOf(cfg) };
   assert.equal(childEnv['PORT'], '3110', 'the app listens on its own port, not the daemon one');
-  assert.equal(childEnv['ORCHESTRATOR_URL'], 'http://127.0.0.1:3000');
+  assert.equal(childEnv['ORCHESTRATOR_URL'], 'http://127.0.0.1:4310');
 });
 
 /**

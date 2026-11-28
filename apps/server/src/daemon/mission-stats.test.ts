@@ -20,7 +20,7 @@ process.env.TIMON_HOME = home;
 
 // A home from before the table: the original missions/events schema, filled.
 const require = createRequire(import.meta.url);
-const Database = require('./db/sqlite-compat').default as typeof import('./db/sqlite-compat').default;
+const Database = require('./db/sqlite-compat.js').default as typeof import('./db/sqlite-compat.js').default;
 const BIG = 12_345; // > 2 chunks of the backfill
 const legacy = { big: randomUUID(), small: randomUUID(), empty: randomUUID() };
 {

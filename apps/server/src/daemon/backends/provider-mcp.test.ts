@@ -61,7 +61,7 @@ test('packaged: the runtime reaches what claude and codex are handed', async () 
 test('from sources: the servers keep running on `node`, with no Electron flag', async () => {
   const plan = await providerMcpPlan({ spawn, seal: undefined });
   for (const s of own(plan.servers)) {
-    assert.equal(s.command, 'node', s.name);
+    assert.equal(s.command, (process.versions.bun ? process.execPath : 'node'), s.name);
     assert.equal('ELECTRON_RUN_AS_NODE' in s.env, false, s.name);
   }
 });

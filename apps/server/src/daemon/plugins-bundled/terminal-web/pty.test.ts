@@ -1,5 +1,5 @@
 /**
- * The real spawner end to end: node-pty starts the resolved shell in a
+ * The real spawner end to end: the platform's PTY starts the resolved shell in a
  * cleaned environment, and what the shell prints reaches an attached client.
  * Skipped where the native module does not load.
  */
@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { TerminalSessions } = await import('../../terminal-host/sessions.js');
-const { ensureSpawnHelperExecutable, loadNodePty, nodePtySpawner, ptySpawnOptions } = await import('../../terminal-host/pty.js');
+const { ensureSpawnHelperExecutable, defaultSpawner, loadNodePty, ptySpawnOptions } = await import('../../terminal-host/pty.js');
 const { defaultCwd, resolveShell, shellEnv } = await import('./shell.js');
 const { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } = await import('node:fs');
 const { join } = await import('node:path');
@@ -36,7 +36,7 @@ test('Windows prefers PowerShell 7 when it is installed (TIM-0085)', () => {
 });
 
 test('a real shell runs and streams to the client', { skip: loadNodePty() === null || process.platform === 'win32' }, async () => {
-  const sessions = new TerminalSessions({ spawn: nodePtySpawner, idleMs: () => 60_000 });
+  const sessions = new TerminalSessions({ spawn: defaultSpawner(), idleMs: () => 60_000 });
   try {
     const info = sessions.create('alice', { shell: '/bin/sh', args: [], cwd: defaultCwd(), env: shellEnv() });
     let out = '';

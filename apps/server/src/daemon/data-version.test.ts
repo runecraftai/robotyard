@@ -174,7 +174,8 @@ test('without a copy, additive migrations still start, with a warning and a retr
   const failure = readSnapshotFailure(files.home);
   assert.equal(failure?.blocking, false);
   assert.equal(failure?.at, 3);
-  assert.deepEqual(readdirSync(backupsDir(files.home)), ['snapshot-failure.json', 'snapshot-progress.json']);
+  // Sorted: Node's `readdir` returns names in order, Bun's in the filesystem's.
+  assert.deepEqual(readdirSync(backupsDir(files.home)).sort(), ['snapshot-failure.json', 'snapshot-progress.json']);
   // Next start: the copy works, the warning goes away.
   rmSync(files.configPath, { recursive: true });
   assert.equal(protectDataBeforeOpen(files, '0.1.1', { ...quiet, destructive: [dropLegacy] }), 'snapshot');

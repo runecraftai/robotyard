@@ -4,7 +4,7 @@
  * onboarding, so they are flagged `signin`; an account made afterwards is not.
  */
 import { createTestAccount } from '../../tests/helpers/accounts.js';
-import Database from './db/sqlite-compat';
+import Database from './db/sqlite-compat.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

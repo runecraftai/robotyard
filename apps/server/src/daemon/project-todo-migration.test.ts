@@ -22,7 +22,7 @@ process.env.TIMON_HOME = home;
 // "Before" database: the old table, populated, with its index and a permission
 // already granted on the old domain name.
 {
-  const { default: Database } = await import('./db/sqlite-compat');
+  const { default: Database } = await import('./db/sqlite-compat.js');
   const old = new Database(join(home, 'timon.db'));
   old.exec(`
     CREATE TABLE todo_later (

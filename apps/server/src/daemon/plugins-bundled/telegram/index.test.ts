@@ -135,7 +135,7 @@ test('both workers go through the host, with the real repository paths', () => {
   const stop = telegram.superviseWorkers(host as never, cfg, appDir);
 
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls.map((c) => c.name), ['node', 'node']);
+  assert.deepEqual(calls.map((c) => c.name), [(process.versions.bun ? process.execPath : 'node'), (process.versions.bun ? process.execPath : 'node')]);
   assert.deepEqual(calls[0].args, [join(appDir, 'node_modules', 'tsx', 'dist', 'cli.mjs'), join('src', 'workers', 'telegram-poll.ts')]);
   // The compose service is called `reply-worker` but runs `mission-watcher.ts`:
   // that is the real file, and the worker is not renamed here.

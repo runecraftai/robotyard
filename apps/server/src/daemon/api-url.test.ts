@@ -36,7 +36,7 @@ test('no PORT set falls back to the config default, not a hardcoded value', () =
   try {
     delete process.env.PORT;
     resetConfig();
-    assert.equal(apiPort(), 3000);
+    assert.equal(apiPort(), 4310);
   } finally {
     if (previous !== undefined) process.env.PORT = previous;
     resetConfig();
