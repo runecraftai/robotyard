@@ -5,7 +5,7 @@ This file is the project's committed base for project-intrinsic agent knowledge:
 ## Commands
 
 - Full gate: `bun run typecheck && bun run lint && bun run test && bun run build`. Boundary proof alone: `bun run boundary` (`tools/boundary-check/run.sh`).
-- Server tests run under Bun (`bun run test` in `apps/server`; its `pretest` builds `dist/` and the fence) because the daemon database uses `bun:sqlite`, which vitest cannot load under Node. The other workspaces stay on vitest. Run the suite with a scratch `HOME` and a `TMPDIR` that has several GB free and no `TIMON_*` inherited.
+- Server tests run under Bun because the daemon database uses `bun:sqlite`. In `apps/server`, `bun run test` builds `dist/` and the fence, then checks the raw suite against the ten named inherited D1 failures in `scripts/s5-regression-gate.mjs`. Use `bun run test:raw` after those builds for the unadjusted exit code, and `scripts/s5-suite-compare.mjs` for the separate fixture-free U2 comparison. Run with a scratch `HOME`, several GB free in `TMPDIR`, and no inherited `TIMON_*`.
 - Suite parity with the Node baseline: `apps/server/scripts/s5-suite-compare.mjs` over a JUnit report; every difference has a row in `apps/server/tests/fixtures/bun-residue.tsv`.
 - Migrations: `bun run db:migrate` in `apps/server` writes `.data/robotyard.db` at the repository root; the schema is `apps/server/src/daemon/db/schema.ts` and `bun run db:generate` regenerates SQL via drizzle-kit.
 
