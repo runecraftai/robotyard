@@ -34,20 +34,27 @@ const SEP = '\u0000';
 const SDK_SUITE = 'packages/sdk/src/testing/index.ts';
 const SDK_CALLERS = /^apps\/server\/src\/daemon\/(?:backends\/contract|official-providers\/(?:acp|claude|copilot|grok|kimi|zai))\.test\.ts$/;
 
-/** `<testsuite name="…" file="…">` and its `<testcase>` children. */
+/**
+ * Every `<testcase>`, under the file of the outermost `<testsuite>` around it.
+ * A `describe` group nests a suite inside the file's: a case that follows the
+ * group's closing tag still belongs to the file.
+ */
 export function parseJunit(text) {
   const cases = [];
-  const suiteOpen = /<testsuite\b([^>]*)>([\s\S]*?)<\/testsuite>/g;
-  for (const suite of text.matchAll(suiteOpen)) {
-    const suiteAttrs = attributes(suite[1]);
-    const file = normaliseFile(suiteAttrs.file ?? suiteAttrs.name ?? '');
-    const body = suite[2];
-    for (const testcase of body.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
-      const attrs = attributes(testcase[1]);
-      const inner = testcase[3] ?? '';
+  const open = [];
+  const token = /<testsuite\b([^>]*?)(\/?)>|<\/testsuite>|<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g;
+  for (const [tag, suite, selfClosed, testcase, inner = ''] of text.matchAll(token)) {
+    if (suite !== undefined) {
+      if (!selfClosed) open.push(attributes(suite));
+    } else if (tag === '</testsuite>') {
+      open.pop();
+    } else {
+      const attrs = attributes(testcase);
+      const outer = open[0] ?? {};
       const status = /<failure\b/.test(inner) || /<error\b/.test(inner)
         ? 'fail'
         : /<skipped\b/.test(inner) ? 'skipped' : 'pass';
+      const file = normaliseFile(outer.file ?? outer.name ?? '');
       cases.push({ file, depth: 0, title: (attrs.name ?? '').trim(), status });
     }
   }
@@ -235,6 +242,13 @@ function selfTest() {
   if (!missingFile || !renamed || !extra || result.identical !== 3) {
     process.stderr.write(`self-test FAILED: missingFile=${missingFile} renamed=${renamed} extra=${extra}\n`);
     for (const p of problems) process.stderr.write(`  ${p}\n`);
+    return 1;
+  }
+  const nestedXml = '<testsuites><testsuite name="a" file="a.test.ts"><testsuite name="group" file="a.test.ts">'
+    + '<testcase name="inside" /></testsuite><testcase name="after the group"><failure /></testcase></testsuite></testsuites>';
+  const parsed = parseJunit(nestedXml).map((c) => `${c.file} ${c.status} ${c.title}`).join('|');
+  if (parsed !== 'apps/server/a.test.ts pass inside|apps/server/a.test.ts fail after the group') {
+    process.stderr.write(`self-test FAILED: nested suites parsed as ${parsed}\n`);
     return 1;
   }
   process.stdout.write('self-test: a missing case, a renamed case and a new case each show up as a difference\n');
