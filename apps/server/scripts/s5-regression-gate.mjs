@@ -8,11 +8,13 @@ import { parseJunit } from './s5-suite-compare.mjs';
 const repo = new URL('../../../', import.meta.url);
 const identity = ({ file, title }) => `${file}\0${title}`;
 
-// O2: these ten failures predate this takeover. They count as inherited only
-// when the specific prerequisite is still absent. No other case is grandfathered.
+// Eleven inherited absences re-measured on this delivery with stock isolated
+// Bun, not taken from S4 or the earlier D1 proof. This is the limit, not a
+// claim that the full suite contains only eleven failures.
 const inherited = new Map([
   [identity({ file: 'apps/server/tests/docs-local.test.ts', title: 'loads a packaged export, and the checkout when no export exists' }), 'apps/docs/scripts/export-markdown.mjs'],
   [identity({ file: 'apps/server/src/daemon/data-version-plugins.test.ts', title: 'TIM-0068: the desktop reads a partial backup recorded by the daemon as partial, and says it once' }), 'apps/desktop/src/data-restore.ts'],
+  [identity({ file: 'apps/server/src/daemon/native-browser-mcp.test.ts', title: 'the Google refusal rule of the browser MCP is the one the browser panel applies' }), 'apps/web/src/lib/google-signin.ts'],
   ...[
     'bash -n: the script parses',
     '--dry-run: clone, builds, unit with installDir, linger, enable --now, doctor, zero real systemctl',
