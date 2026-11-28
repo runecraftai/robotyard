@@ -31,6 +31,12 @@ import process from 'node:process';
 
 const CLASSES = new Set(['runner-shape', 'runtime-api', 'cross-root', 'fixed', 'identity']);
 const SEP = '\u0000';
+const CROSS_ROOT_SKIP_EXCEPTIONS = new Set([
+  // D1 omits the desktop Electron runtime; electron/path.txt is absent.
+  `apps/server/src/daemon/host/packaged-service.test.ts${SEP}Electron stages ASAR archives as files and cleans up a failed copy`,
+  // D1 omits apps/docs/docs/plugins; the case passed with that S4 proof tree present.
+  `apps/server/src/daemon/skills-bundled.test.ts${SEP}every docs page it names exists in public-docs/docs/plugins`,
+]);
 const SDK_SUITE = 'packages/sdk/src/testing/index.ts';
 const SDK_CALLERS = /^apps\/server\/src\/daemon\/(?:backends\/contract|official-providers\/(?:acp|claude|copilot|grok|kimi|zai))\.test\.ts$/;
 
@@ -202,18 +208,21 @@ export function compare(baseline, bunCases, residue) {
 
 /**
  * The acceptance rule U2 states: no baseline `pass` becomes a `fail`, except a
- * `cross-root` case (one that reads a root S5 does not import), and no new skip
- * is added by editing a test.
+ * `cross-root` case (one that reads a root S5 does not import). Only the two
+ * measured D1 cross-root skips are accepted; other new skips fail.
  */
 export function acceptanceFailures(differences, residue) {
   const failures = [];
   for (const diff of differences) {
-    const row = residue.get(looseKey(diff));
+    const id = looseKey(diff);
+    const row = residue.get(id);
     if (!row) continue;
     if (diff.status === 'pass' && diff.bunStatus === 'fail' && row.class !== 'cross-root') {
       failures.push(`${diff.file} :: ${diff.title} — baseline pass, Bun fail, class ${row.class}`);
     }
-    if (diff.status !== 'skipped' && diff.bunStatus === 'skipped') {
+    const acceptedSkip = diff.status === 'pass' && diff.depth === 0 && row.class === 'cross-root'
+      && CROSS_ROOT_SKIP_EXCEPTIONS.has(id);
+    if (diff.status !== 'skipped' && diff.bunStatus === 'skipped' && !acceptedSkip) {
       failures.push(`${diff.file} :: ${diff.title} — a new skip (baseline ${diff.status})`);
     }
   }
@@ -251,7 +260,22 @@ function selfTest() {
     process.stderr.write(`self-test FAILED: nested suites parsed as ${parsed}\n`);
     return 1;
   }
-  process.stdout.write('self-test: a missing case, a renamed case and a new case each show up as a difference\n');
+  const skipCases = [
+    ['apps/server/src/daemon/host/packaged-service.test.ts', 'Electron stages ASAR archives as files and cleans up a failed copy'],
+    ['apps/server/src/daemon/skills-bundled.test.ts', 'every docs page it names exists in public-docs/docs/plugins'],
+  ];
+  const rejects = (diff, cls) => acceptanceFailures([diff], new Map([[looseKey(diff), { class: cls }]])).length > 0;
+  for (const [file, title] of skipCases) {
+    const skip = { file, title, depth: 0, status: 'pass', bunStatus: 'skipped' };
+    if (rejects(skip, 'cross-root') || !rejects(skip, 'runtime-api')
+      || !rejects({ ...skip, file: 'apps/server/a.test.ts' }, 'cross-root')
+      || !rejects({ ...skip, title: `${title} (new)` }, 'cross-root')
+      || !rejects({ ...skip, depth: 1 }, 'cross-root')) {
+      process.stderr.write(`self-test FAILED: skip exception did not match exact case ${file} :: ${title}\n`);
+      return 1;
+    }
+  }
+  process.stdout.write('self-test: case differences detected; only the two named cross-root skips accepted\n');
   return 0;
 }
 
