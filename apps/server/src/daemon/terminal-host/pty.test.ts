@@ -22,7 +22,8 @@ test('Linux Bun PTY accepts input, resizes, and returns the shell exit code', { 
   const timeout = AbortSignal.timeout(10_000);
   try {
     pty.resize(100, 30);
-    pty.write('echo "fini-$((6*7))"; stty size\r');
+    // Some shells print their prompt on the same line as the first output.
+    pty.write('printf "\\nfini-%s\\n" "$((6*7))"; stty size\r');
     await Promise.race([match, exit.then((code) => assert.fail(`shell exited ${code}: ${output}`)),
       new Promise<never>((_, reject) => timeout.addEventListener('abort', () => reject(new Error(output)), { once: true }))]);
     pty.write('exit 7\r');
