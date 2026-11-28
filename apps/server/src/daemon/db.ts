@@ -3,7 +3,7 @@ import { landingRankSql, TODO_LANDING_RANK, type TodoIntegrationRow, type TodoLa
 import { permissionsFromSource } from './users/permission-source.js';
 import { emitAccountChange } from './users/account-changes.js';
 import { migrateDatabase } from './db/migrate.js';
-import Database from './db/sqlite-compat';
+import Database from './db/sqlite-compat.js';
 import { mutationLicenseState } from './license/runtime.js';
 import { assertAccountWrite } from './license/capabilities.js';
 import { randomUUID } from 'node:crypto';
@@ -33,6 +33,7 @@ export { OWNED_TABLES, ownerSql, rowVisible, viewerSeesAll } from './users/owned
 export type { DbViewer, OwnedTable } from './users/owned.js';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { checkRobotYardHome } from './home-identity.js';
 import { DB_PATH, LEGACY_ACCOUNT_TABLES_FILE, TIMON_HOME } from './paths.js';
 import {
   LEGACY_ACCOUNT_TABLES,
@@ -81,6 +82,9 @@ import {
 } from './secrets/redact.js';
 import { daemonMessage, encodeDaemonMessage, type DaemonMessage } from './daemon-message.js';
 
+// A RobotYard home is marked before its first database file, whichever process gets here first:
+// a CLI command that left a database in an unmarked home would have every later one refuse it.
+if (!process.env.NODE_TEST_CONTEXT) checkRobotYardHome(TIMON_HOME, true);
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 // Before the first migration below: the copy is what an older version can go back to.
@@ -3767,7 +3771,7 @@ const listEventsStmt = db.prepare(`SELECT * FROM events WHERE mission_id = ? ORD
 const listChatEventsStmt = db.prepare(
   `SELECT * FROM events WHERE mission_id = ? AND ${CHAT_VIEW_SQL} ORDER BY id ASC`,
 );
-let listChatEventsUnionStmt: import('./db/sqlite-compat').Statement | null = null;
+let listChatEventsUnionStmt: import('./db/sqlite-compat.js').Statement | null = null;
 // Tail of ONE mission's chat view (SSE replay): newest N rows, returned oldest
 // first. Filtered BEFORE the limit: a mission streaming thinking tokens writes
 // hundreds of noise rows a minute, which otherwise filled the whole window and
@@ -3775,7 +3779,7 @@ let listChatEventsUnionStmt: import('./db/sqlite-compat').Statement | null = nul
 const listEventsTailStmt = db.prepare(
   `SELECT * FROM (SELECT * FROM events WHERE mission_id = ? AND ${CHAT_VIEW_SQL} ORDER BY id DESC LIMIT ?) ORDER BY id ASC`,
 );
-let listEventsTailUnionStmt: import('./db/sqlite-compat').Statement | null = null;
+let listEventsTailUnionStmt: import('./db/sqlite-compat.js').Statement | null = null;
 
 /* ── Cold archive of events ──────────────────────────────────────────────
    The `events` table is the bulk of the database weight (1.8 GB on the maintainer's install),
@@ -3783,7 +3787,7 @@ let listEventsTailUnionStmt: import('./db/sqlite-compat').Statement | null = nul
    every read of ONE mission must therefore cover both tables, otherwise an
    archived mission displays empty. */
 
-let listEventsUnionStmt: import('./db/sqlite-compat').Statement | null = null;
+let listEventsUnionStmt: import('./db/sqlite-compat.js').Statement | null = null;
 
 /** Attach `<file>` under the name `archive` and create the `events` table there
  *  if it is missing. Idempotent: a second call does nothing. */
@@ -3841,7 +3845,7 @@ export interface MissionEventScan {
 }
 
 // Keyed by SQL text: the conditions are constants, so the cache stays bounded.
-const missionScanStmts = new Map<string, import('./db/sqlite-compat').Statement>();
+const missionScanStmts = new Map<string, import('./db/sqlite-compat.js').Statement>();
 
 /** Hot and archived rows alike, like every other read of one mission: an
  *  archived mission must not page through an empty journal. */

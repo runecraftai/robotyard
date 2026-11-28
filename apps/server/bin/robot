@@ -1,23 +1,23 @@
 #!/usr/bin/env node
 /**
- * `timon` — tiny CLI exposed to every agent running inside the orchestrator
+ * `robot` — tiny CLI exposed to every agent running inside the orchestrator
  * container. Lets agents discover their peers, spawn sub-missions, exchange
  * messages, and watch the result. Uses the selected daemon over HTTP.
  *
- *   robotyard list                          → JSON array of agents (with project)
- *   robotyard spawn <agent> <input...>      → JSON {mission_id, …}
- *   robotyard send <mission_id> <input...>  → JSON {ok:true}
- *   robotyard steer <mission_id> <input...> → redirects the running turn
- *   robotyard wait <mission_id> [--timeout=120]  → final assistant text (blocks until end of turn)
- *   robotyard status <mission_id>           → JSON mission detail
- *   robotyard kill <mission_id>             → JSON {ok:true}
+ *   robot list                          → JSON array of agents (with project)
+ *   robot spawn <agent> <input...>      → JSON {mission_id, …}
+ *   robot send <mission_id> <input...>  → JSON {ok:true}
+ *   robot steer <mission_id> <input...> → redirects the running turn
+ *   robot wait <mission_id> [--timeout=120]  → final assistant text (blocks until end of turn)
+ *   robot status <mission_id>           → JSON mission detail
+ *   robot kill <mission_id>             → JSON {ok:true}
  *
  * Use --json to force machine-readable output. Default: pretty for humans
  * (still single-line JSON for spawn/send/kill, which is parseable enough).
  */
 'use strict';
 
-import { checkRobotYardHome, robotYardHome, DAEMON_DEFAULT_PORT } from './robotyard-entry.mjs';
+import { checkRobotYardHome, robotYardHome, DAEMON_DEFAULT_PORT } from './robot-entry.mjs';
 
 // Static import required: `orchestrator/package.json` declares
 // `"type": "module"`, and this file is resolved via its real path (symlink
@@ -105,13 +105,13 @@ function packagedCli() {
   return Boolean(process.versions.electron) || isBundledNode(process.execPath);
 }
 
-/** `robotyard service install` and the onboarding leave this marker once a service is registered. */
+/** `robot service install` and the onboarding leave this marker once a service is registered. */
 function serviceInstalledMarker() {
   return fs.existsSync(join(timonHome(), 'desktop-runtime', 'installed'));
 }
 
 /**
- * `timon` alone: where this installation stands and the one command to type
+ * `robot` alone: where this installation stands and the one command to type
  * next, instead of the whole help. Every probe is short and optional: a
  * missing daemon is a state to describe, not an error.
  */
@@ -138,7 +138,7 @@ async function localWebInterface(version) {
   const found = { appUrl: null, appLocalOnly: true, ssh: null };
   try {
     // The packaged first-launch ports reach the config through the
-    // environment, as for `robotyard service`.
+    // environment, as for `robot service`.
     const { markPackagedCli } = await loadDist('host/service-environment');
     const { TIMON_HOME } = await loadDist('paths');
     markPackagedCli(process.env, process.versions, version ?? 'current', TIMON_HOME);
@@ -178,7 +178,7 @@ async function askLine(question) {
 }
 
 /**
- * `robotyard init` — finish an installation from the terminal: the background
+ * `robot init` — finish an installation from the terminal: the background
  * service if it is missing, the first account, the AI tools. For a server
  * reached over SSH, where the web form would need a tunnel first.
  *
@@ -189,20 +189,20 @@ async function askLine(question) {
  * an argument, which any process could read.
  */
 async function cmdInit(argv, remote) {
-  const usage = 'usage: robotyard init [--email ADDRESS] [--name NAME] [--password-stdin] [--yes]\n';
+  const usage = 'usage: robot init [--email ADDRESS] [--name NAME] [--password-stdin] [--yes]\n';
   const email0 = takeFlag(argv, 'email');
   const name0 = takeFlag(argv, 'name');
   const passwordStdin = argv.includes('--password-stdin');
   const yes = argv.includes('--yes') || argv.includes('-y');
   const unknown = argv.filter((a) => !['--password-stdin', '--yes', '-y'].includes(a));
-  if (unknown.length) { process.stderr.write(`robotyard init: unknown argument ${unknown[0]}\n${usage}`); process.exit(64); }
+  if (unknown.length) { process.stderr.write(`robot init: unknown argument ${unknown[0]}\n${usage}`); process.exit(64); }
   const interactive = Boolean(process.stdin.isTTY) && !passwordStdin;
   if (remote || !isLocalDaemonUrl(timonHome(), API, { packaged: packagedCli(), defaultPort: DAEMON_DEFAULT_PORT })) {
-    process.stderr.write('timon init: run it on the machine where Timon is installed, without --daemon.\n');
+    process.stderr.write('robot init: run it on the machine where Timon is installed, without --daemon.\n');
     process.exit(64);
   }
   if (process.env.TIMON_MISSION_ID) {
-    process.stderr.write('timon init: it is for a person at a terminal, not for an agent mission.\n');
+    process.stderr.write('robot init: it is for a person at a terminal, not for an agent mission.\n');
     process.exit(64);
   }
 
@@ -214,13 +214,13 @@ async function cmdInit(argv, remote) {
     if (!yes) {
       if (!interactive) {
         process.stderr.write(unreachableLines({ api: API, local: true, serviceInstalled: false }).join('\n') + '\n');
-        process.stderr.write('  Or run timon init --yes to install it now.\n');
+        process.stderr.write('  Or run robot init --yes to install it now.\n');
         process.exit(1);
       }
       process.stderr.write('Timon does not run in the background yet.\n');
       const answer = (await askLine('Install the background service now (starts at boot, keeps running after you log out)? [Y/n] ')).toLowerCase();
       if (answer && answer !== 'y' && answer !== 'yes') {
-        process.stderr.write('Nothing installed. When you are ready: timon service install, then timon init.\n');
+        process.stderr.write('Nothing installed. When you are ready: robot service install, then robot init.\n');
         process.exit(1);
       }
     }
@@ -243,12 +243,12 @@ async function cmdInit(argv, remote) {
 
   // The daemon token: only the account that owns this home holds it.
   if (!API_TOKEN) {
-    process.stderr.write(`robotyard init: cannot read ${daemonTokenPath()}. Run it as the account that owns Timon's data.\n`);
+    process.stderr.write(`robot init: cannot read ${daemonTokenPath()}. Run it as the account that owns Timon's data.\n`);
     process.exit(1);
   }
   const me = await httpRaw('GET', '/api/auth/me', undefined, 5000);
   if (!me.ok) {
-    process.stderr.write(`robotyard init: the daemon refused to describe its accounts (${me.status}).\n`);
+    process.stderr.write(`robot init: the daemon refused to describe its accounts (${me.status}).\n`);
     process.exit(1);
   }
   const web = await localWebInterface(null);
@@ -265,9 +265,9 @@ async function cmdInit(argv, remote) {
   let licenseKey = '';
   if (passwordStdin) {
     password = (await readAllStdin()).replace(/\r?\n$/, '');
-    if (!email) { process.stderr.write(`robotyard init: --password-stdin needs --email\n${usage}`); process.exit(64); }
+    if (!email) { process.stderr.write(`robot init: --password-stdin needs --email\n${usage}`); process.exit(64); }
   } else if (!interactive) {
-    process.stderr.write(`robotyard init: no terminal to type the account in. Pipe the password with --password-stdin and give --email.\n${usage}`);
+    process.stderr.write(`robot init: no terminal to type the account in. Pipe the password with --password-stdin and give --email.\n${usage}`);
     process.exit(64);
   }
   if (interactive) {
@@ -284,13 +284,13 @@ async function cmdInit(argv, remote) {
       if (again !== first) { process.stderr.write('  The two passwords differ.\n'); continue; }
       password = first;
     }
-    if (!password) { process.stderr.write('timon init: no password set; nothing was created.\n'); process.exit(1); }
+    if (!password) { process.stderr.write('robot init: no password set; nothing was created.\n'); process.exit(1); }
     if (me.body?.setupRequiresLicense === true) licenseKey = (await readHiddenLine('Licence key: ')).trim();
   }
-  if (!EMAIL_SHAPE.test(email)) { process.stderr.write('timon init: that is not an email address.\n'); process.exit(64); }
-  if (password.length < MIN_PASSWORD) { process.stderr.write(`robotyard init: the password needs at least ${MIN_PASSWORD} characters.\n`); process.exit(64); }
+  if (!EMAIL_SHAPE.test(email)) { process.stderr.write('robot init: that is not an email address.\n'); process.exit(64); }
+  if (password.length < MIN_PASSWORD) { process.stderr.write(`robot init: the password needs at least ${MIN_PASSWORD} characters.\n`); process.exit(64); }
   if (me.body?.setupRequiresLicense === true && !licenseKey) {
-    process.stderr.write('timon init: this build needs a licence key to create the first account; run timon init in a terminal.\n');
+    process.stderr.write('robot init: this build needs a licence key to create the first account; run robot init in a terminal.\n');
     process.exit(64);
   }
   // The form's first name is optional too; the account needs a display name.
@@ -312,7 +312,7 @@ async function cmdInit(argv, remote) {
       license_invalid: 'the licence key was refused.',
       license_required: 'this build needs a licence key.',
     }[answer?.error] ?? (typeof answer?.error === 'string' ? answer.error : `the daemon answered ${r.status}.`);
-    process.stderr.write(`robotyard init: the account was not created: ${why}\n`);
+    process.stderr.write(`robot init: the account was not created: ${why}\n`);
     process.exit(1);
   }
   process.stdout.write(`\nAccount created for ${email}.\n\n`);
@@ -360,14 +360,14 @@ function loadCliDaemons() {
     const raw = fs.readFileSync(cliDaemonsPath(), 'utf8');
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      process.stderr.write('timon: cli-daemons.json malformed (expected object { name: { url, token } })\n');
+      process.stderr.write('robot: cli-daemons.json malformed (expected object { name: { url, token } })\n');
       process.exit(1);
     }
     return parsed;
   } catch (e) {
     if (e && e.code === 'ENOENT') return {};
     if (e instanceof SyntaxError) {
-      process.stderr.write("timon: cli-daemons.json is not valid JSON\n");
+      process.stderr.write("robot: cli-daemons.json is not valid JSON\n");
       process.exit(1);
     }
     throw e;
@@ -387,7 +387,7 @@ function applyDaemonTarget(spec) {
     return;
   }
   if (!validDaemonName(spec)) {
-    process.stderr.write(`timon: invalid daemon name '${spec}' (A-Za-z0-9._@+- only)\n`);
+    process.stderr.write(`robot: invalid daemon name '${spec}' (A-Za-z0-9._@+- only)\n`);
     process.exit(64);
   }
   const daemons = loadCliDaemons();
@@ -397,11 +397,11 @@ function applyDaemonTarget(spec) {
     || typeof profile.url !== 'string' || typeof profile.token !== 'string'
     || profile.token.length === 0
   ) {
-    process.stderr.write(`timon: unknown daemon '${spec}' — timon daemon add ${spec} <url> <token>\n`);
+    process.stderr.write(`robot: unknown daemon '${spec}' — robot daemon add ${spec} <url> <token>\n`);
     process.exit(64);
   }
   if (!isHttpUrl(profile.url)) {
-    process.stderr.write(`timon: invalid url for profile '${spec}'\n`);
+    process.stderr.write(`robot: invalid url for profile '${spec}'\n`);
     process.exit(64);
   }
   API = stripTrailingSlash(profile.url);
@@ -448,7 +448,7 @@ async function http(method, path, body) {
   const r = await fetch(API + path, init);
   const text = await r.text();
   if (!r.ok) {
-    process.stderr.write(`robotyard ${method} ${path} → ${r.status}\n`);
+    process.stderr.write(`robot ${method} ${path} → ${r.status}\n`);
     const line = refusalText(text);
     // The composed line is for a human (or agent) to act on; the raw body
     // stays right after it so a script that parses stderr as JSON keeps working.
@@ -506,7 +506,7 @@ async function assertBackend(cmd, backend) {
   if (!ids || ids.length === 0) return;
   if (ids.includes(backend)) return;
   process.stderr.write(
-    `robotyard ${cmd}: unknown backend '${backend}'. Available: ${ids.join(', ')}\n`
+    `robot ${cmd}: unknown backend '${backend}'. Available: ${ids.join(', ')}\n`
     + "(a third-party profile only appears if its credentials were present "
     + "when the orchestrator started — see docs/BACKEND_PROFILES.md)\n",
   );
@@ -566,7 +566,7 @@ async function cmdSpawn(argv) {
   const input = joinRest(argv, 1).trim();
   if (!agent || !input) {
     process.stderr.write(
-      'usage: robotyard spawn <agent> <input...> [--idempotency-key <hash>]\n' +
+      'usage: robot spawn <agent> <input...> [--idempotency-key <hash>]\n' +
       '       [--model SLUG] [--backend NAME] [--title "Short name"]\n' +
       '       [--extra-skills skill1,skill2] [--extra-mcp mcp1,mcp2]\n' +
       '       [--allow "Bash(timon:*),Read(/tmp/*)"]\n',
@@ -613,12 +613,12 @@ async function cmdSend(argv) {
   const id = argv[0];
   const input = joinRest(argv, 1).trim();
   if (!id || !input) {
-    process.stderr.write('usage: robotyard send <mission_id> <input...>\n');
+    process.stderr.write('usage: robot send <mission_id> <input...>\n');
     process.exit(64);
   }
   // Real route: /api/agents/:missionId/send (index.ts). The param really is
   // a mission_id despite the /agents prefix — /api/missions/:id/send never
-  // existed and returned a 404 HTML page, making `robotyard send` unusable to
+  // existed and returned a 404 HTML page, making `robot send` unusable to
   // steer a mission in flight.
   const j = await http('POST', `/api/agents/${encodeURIComponent(id)}/send`, {
     input: input + '\n',
@@ -636,7 +636,7 @@ async function cmdSteer(argv) {
   const id = argv[0];
   const input = joinRest(argv, 1).trim();
   if (!id || !input) {
-    process.stderr.write('usage: robotyard steer <mission_id> <input...> [--json]\n');
+    process.stderr.write('usage: robot steer <mission_id> <input...> [--json]\n');
     process.exit(64);
   }
   const j = await http('POST', `/api/missions/${encodeURIComponent(id)}/steer`, { input });
@@ -647,7 +647,7 @@ async function cmdSteer(argv) {
 async function cmdStatus(argv) {
   const id = argv[0];
   if (!id) {
-    process.stderr.write('usage: robotyard status <mission_id>\n');
+    process.stderr.write('usage: robot status <mission_id>\n');
     process.exit(64);
   }
   const j = await http('GET', `/api/missions/${encodeURIComponent(id)}`);
@@ -680,7 +680,7 @@ function notePendingPermission(p) {
 async function cmdKill(argv) {
   const id = argv[0];
   if (!id) {
-    process.stderr.write('usage: robotyard kill <mission_id>\n');
+    process.stderr.write('usage: robot kill <mission_id>\n');
     process.exit(64);
   }
   const j = await http('DELETE', `/api/missions/${encodeURIComponent(id)}`);
@@ -691,7 +691,7 @@ async function cmdStop(argv) {
   const asJson = takeSwitch(argv, 'json');
   const [kind, name] = argv;
   if ((kind !== 'agent' && kind !== 'project') || !name || argv.length > 2) {
-    process.stderr.write('usage: robotyard stop agent <name> | timon stop project <slug> [--json]\n');
+    process.stderr.write('usage: robot stop agent <name> | robot stop project <slug> [--json]\n');
     process.exit(64);
   }
   const j = await http('POST', '/api/stop', { [kind]: name });
@@ -720,7 +720,7 @@ async function cmdWait(argv) {
     else if (a === '--json') asJson = true;
   }
   if (!id) {
-    process.stderr.write('usage: robotyard wait <mission_id> [--timeout=120] [--json]\n');
+    process.stderr.write('usage: robot wait <mission_id> [--timeout=120] [--json]\n');
     process.exit(64);
   }
   const deadline = Date.now() + timeout * 1000;
@@ -742,7 +742,7 @@ async function cmdWait(argv) {
     await new Promise((r) => setTimeout(r, 1500));
   }
   if (!turnEnded && (!last || last.status === 'running' || last.status === 'queued')) {
-    process.stderr.write(`robotyard wait: timed out after ${timeout}s (still ${last?.status})\n`);
+    process.stderr.write(`robot wait: timed out after ${timeout}s (still ${last?.status})\n`);
     process.exit(3);
   }
   // The transcript is fetched ONCE, at the end, so `--json` keeps returning
@@ -760,44 +760,44 @@ async function cmdWait(argv) {
 
 function help() {
   process.stdout.write(
-    `robotyard — Timon control plane CLI
+    `robot — Timon control plane CLI
 
 Getting started:
-  robotyard                                   where this installation stands, and the next command
-  robotyard init [--email A] [--name N]       finish the setup from the terminal: background service,
+  robot                                   where this installation stands, and the next command
+  robot init [--email A] [--name N]       finish the setup from the terminal: background service,
              [--password-stdin] [--yes]   first account, AI tools (the password is typed hidden)
 
 Updates (run on the daemon host):
-  robotyard update check [--json]            ask timon-ai.com whether a newer Timon is published
-  robotyard update status                    inspect a pending packaged update
-  robotyard update apply                     move the service onto the installed package
-  robotyard update approve <daemon-version>   approve backup and data migration
+  robot update check [--json]            ask timon-ai.com whether a newer Timon is published
+  robot update status                    inspect a pending packaged update
+  robot update apply                     move the service onto the installed package
+  robot update approve <daemon-version>   approve backup and data migration
 
 Agents & missions:
-  robotyard list                              list agents (json)
-  robotyard spawn <agent> <input...>          start a mission, returns {mission_id}
+  robot list                              list agents (json)
+  robot spawn <agent> <input...>          start a mission, returns {mission_id}
              [--extra-skills s1,s2]       inject skills for this spawn only
              [--extra-mcp mcp1,mcp2]      inject MCP servers for this spawn only
              [--allow "Bash(timon:*)"]     pre-allow tool patterns for this spawn
              [--title "Short name"]        name the mission in the missions list
-  robotyard send <mission_id> <input...>      send a follow-up to a running mission, without stopping its turn
-  robotyard steer <mission_id> <input...> [--json]
+  robot send <mission_id> <input...>      send a follow-up to a running mission, without stopping its turn
+  robot steer <mission_id> <input...> [--json]
                                          redirect the turn running now: the agent changes course
                                          without waiting for its end
-  robotyard wait <mission_id> [--timeout=120] block until the turn ends, print assistant text
-  robotyard status <mission_id>               full mission detail
-  robotyard kill <mission_id>                 terminate a running mission
-  robotyard stop agent <name> | project <slug> [--json]
+  robot wait <mission_id> [--timeout=120] block until the turn ends, print assistant text
+  robot status <mission_id>               full mission detail
+  robot kill <mission_id>                 terminate a running mission
+  robot stop agent <name> | project <slug> [--json]
                                          technical stop of a scope: kills its running missions,
                                          empties its inbox, settles its open requests without a reply,
                                          blocks its PENDING/IN_PROGRESS tasks, switches off its triggers,
                                          cancels the workflow runs it takes part in and switches off
                                          the workflows that would start new ones
-  robotyard trace <traceId|missionId> [--json]
-  robotyard trace backfill [--days N]         explicitly replay cold events into spans
+  robot trace <traceId|missionId> [--json]
+  robot trace backfill [--days N]         explicitly replay cold events into spans
 
-  robotyard agent create <name> [flags]       new agent (prompt via --prompt-file or stdin)
-  robotyard agent update <name> [flags]       partial update (omit prompt to leave unchanged)
+  robot agent create <name> [flags]       new agent (prompt via --prompt-file or stdin)
+  robot agent update <name> [flags]       partial update (omit prompt to leave unchanged)
     flags: --backend NAME          --model SLUG   --permission-mode MODE
            --cwd PATH               --project SLUG
            --skills a,b,c           --mcp-servers a,b   (repeatable or comma-sep)
@@ -808,432 +808,432 @@ Agents & missions:
     (--allowed-tools Bash pre-allows every shell command, Bash(git:*) only those starting
      with git; in auto mode the claude CLI ignores Bash and Bash(*): use acceptEdits)
     (--skills is the whole checked set, stored as the agent's skill attachments:
-     unlisted ones are detached; import mode / exclusion: timon skill attach)
+     unlisted ones are detached; import mode / exclusion: robot skill attach)
     (deletion: the app or the agent_delete tool; the agent waits in the trash)
-  robotyard agent trash list [--json]         deleted agents, newest first, with their trash id
-  robotyard agent trash restore <id>          puts one back under its name (refused if the name is taken)
-  robotyard agent trash purge <id>            deletes one for good (a person's gesture, refused to a mission)
-  robotyard agent set-scope <name> <scope>   set memory scope (NONE|SESSION|AGENT|GLOBAL)
-  robotyard agent set-avatar <name> <image>  set the profile picture (png/jpg/webp/gif, ≤ 2 MB, inside the cwd)
-  robotyard agent set-avatar <name> --clear  remove it
-  robotyard agent rename <old> <new>          rename an agent and its references (refused if <new>
+  robot agent trash list [--json]         deleted agents, newest first, with their trash id
+  robot agent trash restore <id>          puts one back under its name (refused if the name is taken)
+  robot agent trash purge <id>            deletes one for good (a person's gesture, refused to a mission)
+  robot agent set-scope <name> <scope>   set memory scope (NONE|SESSION|AGENT|GLOBAL)
+  robot agent set-avatar <name> <image>  set the profile picture (png/jpg/webp/gif, ≤ 2 MB, inside the cwd)
+  robot agent set-avatar <name> --clear  remove it
+  robot agent rename <old> <new>          rename an agent and its references (refused if <new>
                                          exists or a mission of <old> is running)
-  robotyard agent set-main <name>             make <name> the main orchestrator: it receives the recaps
+  robot agent set-main <name>             make <name> the main orchestrator: it receives the recaps
                                          and notifications (a project-less orchestrator; never from a mission)
-  robotyard agent doc list <agent>            list the identity docs (*.md at ~/.robotyard/agents/<agent>/)
-  robotyard agent doc get <agent> <file>      print one (SOUL.md, system-prompt.md…)
-  robotyard agent doc put <agent> <file> [--file PATH]
+  robot agent doc list <agent>            list the identity docs (*.md at ~/.robotyard/agents/<agent>/)
+  robot agent doc get <agent> <file>      print one (SOUL.md, system-prompt.md…)
+  robot agent doc put <agent> <file> [--file PATH]
                                          write one; content from --file or stdin (≤ 2 MB). From a
                                          mission: its own agent, or one it orchestrates
-  robotyard agent doc rm <agent> <file>       delete one (system-prompt.md cannot be deleted)
-  robotyard agent extra-dirs list <agent>     the folders outside its working directory its missions may reach
-  robotyard agent extra-dirs add <agent> <path> [--write] [--restart]
+  robot agent doc rm <agent> <file>       delete one (system-prompt.md cannot be deleted)
+  robot agent extra-dirs list <agent>     the folders outside its working directory its missions may reach
+  robot agent extra-dirs add <agent> <path> [--write] [--restart]
                                          give it a folder, read only (or read and write with --write);
                                          a folder already listed changes access
-  robotyard agent extra-dirs rm <agent> <path> [--restart]
+  robot agent extra-dirs rm <agent> <path> [--restart]
                                          take one back. Changes need agents:privileged-config, never on
                                          your own agent; they apply from its next mission (--restart
                                          stops its running processes)
-  robotyard agent export <name…> | --all [--out FILE] [--force]
+  robot agent export <name…> | --all [--out FILE] [--force]
                                          chosen agents (or all) to a zip another Timon imports:
                                          prompt, identity docs, rules, skills, MCP servers, routines,
                                          picture, team; secrets by NAME only
-  robotyard agent import <FILE> [--yes] [--accept-cwd] [--prefix P] [--json]
+  robot agent import <FILE> [--yes] [--accept-cwd] [--prefix P] [--json]
                                          shows what would be created, asks, then imports
                                          (--accept-cwd takes the proposed working directories)
                                          routines on at the source arrive off: --keep-routines
                                          keeps them on, --keep-routines-for NAME[,NAME…] for some
-  robotyard agent import --hermes [PROFILE…] [--yes] [--accept-cwd] [--prefix P] [--json]
+  robot agent import --hermes [PROFILE…] [--yes] [--accept-cwd] [--prefix P] [--json]
                                          the same, read from Hermes on the machine running
                                          Timon (all its profiles, or those named); no zip
-  robotyard agent export-skill [--out FILE] [--force]
+  robot agent export-skill [--out FILE] [--force]
                                          prints the timon-export skill: give it to Hermes, Grok Bot
                                          or another agent, which then writes a zip to import
 
-  robotyard mission summarize <id> [--force]  compress the mission transcript for cross-LLM continuation
-  robotyard mission fork <id> --to <agent> [--message "..."]
+  robot mission summarize <id> [--force]  compress the mission transcript for cross-LLM continuation
+  robot mission fork <id> --to <agent> [--message "..."]
                                          spawn a continuation on another agent, seeded with summary
-  robotyard mission search <text…>           full-text search in mission history
+  robot mission search <text…>           full-text search in mission history
              [--agent NAME] [--project SLUG] [--since 7d|ISO] [--until …] [--limit N] [--json]
-  robotyard mission reindex [--batch N]       rebuild the mission search index
-  robotyard mission permission-mode get <id>  permission level of a mission, its source and the levels you may pick
-  robotyard mission permission-mode set <id> <mode>
+  robot mission reindex [--batch N]       rebuild the mission search index
+  robot mission permission-mode get <id>  permission level of a mission, its source and the levels you may pick
+  robot mission permission-mode set <id> <mode>
                                          change it from the next message (plan, default, acceptEdits, auto…;
                                          never above your own level, others need agents:privileged-config)
-  robotyard mission egress <id> [--limit N] [--before ID]
+  robot mission egress <id> [--limit N] [--before ID]
                                          outbound connections the mission made through the egress proxy (off by default)
 
 Skills (~/.robotyard/skills/<id>/SKILL.md):
-  robotyard skill list                        list installed skills
-  robotyard skill get <id> [--file PATH]      print the SKILL.md body, or a file next to it
-  robotyard skill put <id> [--file PATH]      upsert; content from --file or stdin
+  robot skill list                        list installed skills
+  robot skill get <id> [--file PATH]      print the SKILL.md body, or a file next to it
+  robot skill put <id> [--file PATH]      upsert; content from --file or stdin
          [--create-only]                  never replace: 409 when <id> already exists
-  robotyard skill rm <id>                     delete
-  robotyard skill attach <id> --scope global|project|role|agent [--target T]
+  robot skill rm <id>                     delete
+  robot skill attach <id> --scope global|project|role|agent [--target T]
          [--mode include|import] [--exclude]
                                           attach a skill: include = one catalogue line (body read
                                           with skill get), import = whole body in the prompt;
                                           --exclude removes a skill inherited from a wider scope
-  robotyard skill detach <attachment-id>      remove an attachment
-  robotyard skill attachments [--scope S] [--target T] [--skill ID]
+  robot skill detach <attachment-id>      remove an attachment
+  robot skill attachments [--scope S] [--target T] [--skill ID]
                                           list attachments (json)
-  robotyard skill resolve <agent>             skills the agent spawns with, mode and origin (json)
-  robotyard skill reads <agent> [--json]      skill_get reads by the agent's missions over 30 days
+  robot skill resolve <agent>             skills the agent spawns with, mode and origin (json)
+  robot skill reads <agent> [--json]      skill_get reads by the agent's missions over 30 days
                                           (a skill never read is absent: compare with resolve)
 
 MCP servers (~/.robotyard/mcp/<id>.json):
-  robotyard mcp list                          list installed MCP servers
-  robotyard mcp get <id>                      print the full config (json)
-  robotyard mcp put <id> [--file PATH]        upsert; JSON from --file or stdin
+  robot mcp list                          list installed MCP servers
+  robot mcp get <id>                      print the full config (json)
+  robot mcp put <id> [--file PATH]        upsert; JSON from --file or stdin
                                          (shape: {name?, description?, transport})
-  robotyard mcp rm <id>                       delete
+  robot mcp rm <id>                       delete
 
 Tasks (Kanban backlog):
-  robotyard task list [--status PENDING|IN_PROGRESS|DONE|BLOCKED]   (TODO = deprecated alias of PENDING)
-  robotyard task get <id>
-  robotyard task create --title TEXT --agent NAME [--type code|review|merge|research|doc|chore] [--project SLUG] [--description D] [--priority 1-5]
+  robot task list [--status PENDING|IN_PROGRESS|DONE|BLOCKED]   (TODO = deprecated alias of PENDING)
+  robot task get <id>
+  robot task create --title TEXT --agent NAME [--type code|review|merge|research|doc|chore] [--project SLUG] [--description D] [--priority 1-5]
                    [--base BRANCH] [--todo TODO_ID] [--plan-group NAME] [--landing pr|local]
                    [--model SLUG] [--permission-mode default|acceptEdits|bypassPermissions]
                    [--fallback-backend NAME|none] [--fallback-model SLUG]
                    [--deps id1,id2] [--scheduled ISO8601]
                    [--extra-skills s1,s2] [--extra-mcp mcp1,mcp2]
                    [--allow "Bash(timon:*),Read(/tmp/*)"]
-  robotyard task done <id> [--comment TEXT | --comment-file PATH | --comment-stdin] [--merged-sha SHA] [--summary TEXT]
-  robotyard task block <id> --reason TEXT
-  robotyard task mark-as-done [id] --comment TEXT|--comment-file PATH|--comment-stdin [--verdict pass|changes_requested] [--merged-sha SHA] [--summary TEXT]
+  robot task done <id> [--comment TEXT | --comment-file PATH | --comment-stdin] [--merged-sha SHA] [--summary TEXT]
+  robot task block <id> --reason TEXT
+  robot task mark-as-done [id] --comment TEXT|--comment-file PATH|--comment-stdin [--verdict pass|changes_requested] [--merged-sha SHA] [--summary TEXT]
                                                closes THE current mission's task (no id to copy)
-  robotyard task mark-merged <id> --sha SHA [--comment TEXT]
+  robot task mark-merged <id> --sha SHA [--comment TEXT]
                                                branch merged outside Timon: records its merge commit
-  robotyard task mark-as-failed [id] --reason TEXT closes it as BLOCKED
-  robotyard task attach <id> --series ID|current   attaches the task's chain (root, reviews, merge, doc)
+  robot task mark-as-failed [id] --reason TEXT closes it as BLOCKED
+  robot task attach <id> --series ID|current   attaches the task's chain (root, reviews, merge, doc)
                                                to a series and its pilot; current = this mission
-  robotyard task update <id> [--status ...] [--priority N] [--title ...] [--agent ...] [--type ...]
-  robotyard task delete <id> [--chain]           --chain: also the verification chain it heads
+  robot task update <id> [--status ...] [--priority N] [--title ...] [--agent ...] [--type ...]
+  robot task delete <id> [--chain]           --chain: also the verification chain it heads
 
-  robotyard backends [--json]                      backends and models actually available
+  robot backends [--json]                      backends and models actually available
 
 Series fallback plan (quota exhausted mid-chantier):
-  robotyard series fallback list [--series ID]     rules in effect (default: THIS mission's series)
-  robotyard series fallback set --scope orchestrator|code|review|merge|doc|chore|*
+  robot series fallback list [--series ID]     rules in effect (default: THIS mission's series)
+  robot series fallback set --scope orchestrator|code|review|merge|doc|chore|*
                            --backend NAME [--model SLUG] [--group NAME] [--series ID] [--no-apply]
                            --backend none    → this scope does not fall back
                            --group NAME      → for ONE group of volets of the plan (read before
                                                the series rule; never with orchestrator)
                            applied at once to the pending tasks of that scope;
                            --no-apply records the rule without moving anything
-  robotyard series fallback clear --scope SCOPE [--group NAME] [--series ID]
+  robot series fallback clear --scope SCOPE [--group NAME] [--series ID]
 
 Series role choices (who runs, for THIS series only — roles.json untouched):
-  robotyard series role list [--series ID]         choices in effect for the series
-  robotyard series role set --scope code|review|merge|research|doc|chore
+  robot series role list [--series ID]         choices in effect for the series
+  robot series role set --scope code|review|merge|research|doc|chore
                         [--backend NAME] [--model SLUG] [--group NAME] [--series ID]
                         task override > group choice > series role > project role > agent config
                         --group NAME → for ONE group of volets of the plan (tasks created
                                        with --plan-group NAME, and their chain)
-  robotyard series role clear --scope SCOPE [--group NAME] [--series ID]
+  robot series role clear --scope SCOPE [--group NAME] [--series ID]
 
 Worktrees (git isolation per code task):
-  robotyard worktree info <task-id>                show path/branch/base/merged-sha
-  robotyard worktree create <task-id> [--base B]   force-create (dispatcher does it automatically for type=code)
-  robotyard worktree dispose <task-id>             removes worktree + local branch of a DONE task, once clean and merged
+  robot worktree info <task-id>                show path/branch/base/merged-sha
+  robot worktree create <task-id> [--base B]   force-create (dispatcher does it automatically for type=code)
+  robot worktree dispose <task-id>             removes worktree + local branch of a DONE task, once clean and merged
 
 Pull requests (projects whose jobs land through one, see set-integration):
-  robotyard pr open <task-id|series-id> --title TEXT [--body TEXT | --body-file PATH]
+  robot pr open <task-id|series-id> --title TEXT [--body TEXT | --body-file PATH]
                                              checks the job's integration branch (account, remote URL,
                                              identity, messages, ignored files, public tree), pushes it
                                              without force and opens its pull request; sec/ is refused
-  robotyard pr branch <branch> [--series ID]       sequential job: cuts its integration branch from the remote's
+  robot pr branch <branch> [--series ID]       sequential job: cuts its integration branch from the remote's
                                              target and gives the pilot a worktree on it (default: THIS
                                              mission's series)
-  robotyard job branch <branch> [--series ID]      the same, under a name for any project: in one that merges
+  robot job branch <branch> [--series ID]      the same, under a name for any project: in one that merges
                                              locally, the branch is cut from the local target (or taken
                                              as it is when the planner chose an existing one)
-  robotyard pr land <job-id|series-id> [--title TEXT] [--body TEXT | --body-file PATH]
+  robot pr land <job-id|series-id> [--title TEXT] [--body TEXT | --body-file PATH]
                                              lands a job kept on its branch: merged into the local target
                                              (fast-forward or merge commit, refused on a conflict or a dirty
                                              checkout of the target), or its pull request opened (title needed;
                                              a new one when the previous one was closed without a merge)
 
 Projects (agent roles per project):
-  robotyard project list                           lists configured projects
-  robotyard project roles <slug>                   shows the role→agent mapping
-  robotyard project set-role <slug> <role> <agent> [--model SLUG] [--permission-mode MODE]
+  robot project list                           lists configured projects
+  robot project roles <slug>                   shows the role→agent mapping
+  robot project set-role <slug> <role> <agent> [--model SLUG] [--permission-mode MODE]
                                              sets the agent + model/permission for a role
-  robotyard project get-integration <slug> [--check]
+  robot project get-integration <slug> [--check]
                                              how the project's Kanban jobs land (local merge or pull request);
                                              --check asks gh which account the configured folder signs in as
-  robotyard project set-integration <slug> [--mode local|pr] [--remote NAME] [--target BRANCH] [--forge github]
+  robot project set-integration <slug> [--mode local|pr] [--remote NAME] [--target BRANCH] [--forge github]
                        [--account LOGIN] [--gh-config-dir ABSOLUTE_PATH] [--branch-prefix PREFIX/]
                        [--remote-url PUSH_URL] | --reset
                                              changes what you pass (needs projects:manage); an empty
                                              --account, --gh-config-dir or --remote-url clears it
-  robotyard project create <slug> [--name TEXT] [--cwd PATH] [--workspace NAME] [--create-workspace]
+  robot project create <slug> [--name TEXT] [--cwd PATH] [--workspace NAME] [--create-workspace]
                        [--color #RRGGBB] [--icon TEXT] [--speech TEXT] [--kind TEXT] [--status TEXT]
                                              registers a project; the cwd must already exist on the host
-  robotyard project update <slug> [--name TEXT] [--cwd PATH] [--workspace NAME] [--create-workspace]
+  robot project update <slug> [--name TEXT] [--cwd PATH] [--workspace NAME] [--create-workspace]
                        [--color #RRGGBB] [--icon TEXT] [--speech TEXT] [--kind TEXT] [--status TEXT]
                                              edits what you pass; an empty value clears workspace, speech, icon, kind
-  robotyard workspace list [--json]                workspaces (poles) with their lead agent and projects
-  robotyard project demo                           creates the demo project (a small sample repository)
+  robot workspace list [--json]                workspaces (poles) with their lead agent and projects
+  robot project demo                           creates the demo project (a small sample repository)
 
 Routines (cron → creates a Kanban task on each due tick):
-  robotyard routine list
-  robotyard routine create --name TEXT --agent NAME --cron EXPR --prompt TEXT [--type ...] [--project SLUG]
+  robot routine list
+  robot routine create --name TEXT --agent NAME --cron EXPR --prompt TEXT [--type ...] [--project SLUG]
                        [--extra-mcp m1,m2] [--extra-skills s1,s2] [--allow t1,t2]   copied onto every task it opens
-  robotyard routine update <id> [--cron ...] [--enabled true|false] ...
-  robotyard routine delete <id>
+  robot routine update <id> [--cron ...] [--enabled true|false] ...
+  robot routine delete <id>
 
 Workflows (graphs of nodes — agents, conditions, waits — run from a published version):
-  robotyard workflow list                          workflows you can see (json)
-  robotyard workflow get <slug>                    one workflow, with its draft
-  robotyard workflow create --file FILE            creates a workflow from a JSON definition
-  robotyard workflow publish <slug>                publishes the draft as the next version
-  robotyard workflow approve-script <slug>         approves its script nodes' files as they are now; a run whose
+  robot workflow list                          workflows you can see (json)
+  robot workflow get <slug>                    one workflow, with its draft
+  robot workflow create --file FILE            creates a workflow from a JSON definition
+  robot workflow publish <slug>                publishes the draft as the next version
+  robot workflow approve-script <slug>         approves its script nodes' files as they are now; a run whose
                                              files changed since the last approval is refused (never from a mission)
-  robotyard workflow run <slug> [--input JSON]     starts a run of the published version
-  robotyard workflow runs <slug>                   the runs of a workflow
-  robotyard workflow status <run_id>               a run with its nodes, definition and spans
-  robotyard workflow cancel <run_id>               stops a run
-  robotyard workflow import pipeline|agent|routine <id>
+  robot workflow run <slug> [--input JSON]     starts a run of the published version
+  robot workflow runs <slug>                   the runs of a workflow
+  robot workflow status <run_id>               a run with its nodes, definition and spans
+  robot workflow cancel <run_id>               stops a run
+  robot workflow import pipeline|agent|routine <id>
                                              turns a pipeline, an agent or a routine into a workflow
-  robotyard workflow node done --output JSON [--route PORT]
+  robot workflow node done --output JSON [--route PORT]
                                              closes the current node of a run from inside its mission
                                              (reads TIMON_WORKFLOW_RUN_ID and TIMON_WORKFLOW_NODE_ID)
 
 Triggers (source → filter → actions, run unattended):
-  robotyard trigger list [--source schedule|webhook|event]
-  robotyard trigger create --source schedule --name TEXT --cron EXPR [--tz ZONE] --action JSON ...
-  robotyard trigger create --source webhook --name TEXT --slug NAME --auth github|gitlab|standard|generic
+  robot trigger list [--source schedule|webhook|event]
+  robot trigger create --source schedule --name TEXT --cron EXPR [--tz ZONE] --action JSON ...
+  robot trigger create --source webhook --name TEXT --slug NAME --auth github|gitlab|standard|generic
                        [--filter JSON] --action JSON ...   prints the secret ONCE
-  robotyard trigger create --source event --name TEXT --event KIND [--filter JSON] --action JSON ...
+  robot trigger create --source event --name TEXT --event KIND [--filter JSON] --action JSON ...
                        shortcuts instead of --action: --todo TEXT [--project SLUG] | --notify TITLE
                        | --task-agent NAME --prompt TEXT
                        | --script BIN [--arg A ...] --cwd DIR [--env SECRET ...] [--timeout SECONDS]
                          [--allow-overlap] [--no-failure-alert]   runs a program, no agent (scripts:run);
                          from an agent's mission it becomes a proposal the user approves
-  robotyard trigger proposals [--status pending|applied|dismissed]
+  robot trigger proposals [--status pending|applied|dismissed]
                                              scripts agents asked for, waiting for you
-  robotyard trigger approve|reject <proposal-id> creates the trigger as yours, or drops it (never from a mission)
-  robotyard trigger approve-script <id|slug>     approves its scripts' files as they are now; a run whose files
+  robot trigger approve|reject <proposal-id> creates the trigger as yours, or drops it (never from a mission)
+  robot trigger approve-script <id|slug>     approves its scripts' files as they are now; a run whose files
                                              changed since the last approval is refused (never from a mission)
-  robotyard trigger test <id|slug> [--payload JSON] [--header Name:Value ...] [--execute]
+  robot trigger test <id|slug> [--payload JSON] [--header Name:Value ...] [--execute]
                                              dry run unless --execute
-  robotyard trigger remove <id|slug>
+  robot trigger remove <id|slug>
 
 Pipelines (multi-agent workflow templates → Kanban tasks):
-  robotyard pipeline list
-  robotyard pipeline get <id>
-  robotyard pipeline create --name TEXT --file pipeline.json [--description D]
-  robotyard pipeline run <id> [--input JSON | --input-file PATH]
-  robotyard pipeline run-status <run_id>
-  robotyard pipeline delete <id>
+  robot pipeline list
+  robot pipeline get <id>
+  robot pipeline create --name TEXT --file pipeline.json [--description D]
+  robot pipeline run <id> [--input JSON | --input-file PATH]
+  robot pipeline run-status <run_id>
+  robot pipeline delete <id>
 
 Agent messages (async inbox — doesn't block the parent's tokens):
-  robotyard msg send <to_agent> <payload...>     fire-and-forget to an agent's inbox
+  robot msg send <to_agent> <payload...>     fire-and-forget to an agent's inbox
                                             [--kind msg|request|response]
                                             [--in-reply-to <msg_id>]
                                             [--to-mission <mid>]
-  robotyard msg recv [--to <agent>] [--from <agent>] [--status pending|picked] [--limit N]
-  robotyard msg pick <message_id>                marks picked + returns the payload (atomic)
-  robotyard msg reply <message_id> <payload...>  sends a response to the message's from_agent
+  robot msg recv [--to <agent>] [--from <agent>] [--status pending|picked] [--limit N]
+  robot msg pick <message_id>                marks picked + returns the payload (atomic)
+  robot msg reply <message_id> <payload...>  sends a response to the message's from_agent
 
 Notifications (human center — sidebar canvas):
-  robotyard notify report  <title…> [--body TEXT] [--task-id ID]    end-of-task report, result
-  robotyard notify alert   <title…> [--body TEXT] [--urgent] [--task-id ID]   blocking alert
-  robotyard notify action_required <title…> [--body TEXT] [--urgent] [--dismiss-on reply,task_done] [--ttl MIN]
+  robot notify report  <title…> [--body TEXT] [--task-id ID]    end-of-task report, result
+  robot notify alert   <title…> [--body TEXT] [--urgent] [--task-id ID]   blocking alert
+  robot notify action_required <title…> [--body TEXT] [--urgent] [--dismiss-on reply,task_done] [--ttl MIN]
                        closes by itself on the human's reply in the mission (default), the task's DONE, or after --ttl (default 24 h with no trigger, 7 days with one)
     --mission-id is auto-injected from TIMON_MISSION_ID if not provided.
 
 PROJECT TO DO (a project's idea notebook — nothing here is ever dispatched):
-  robotyard project-todo list [--status open|done|promoted|all] [--project SLUG] [--limit N] [--json]
-  robotyard project-todo add <text...> [--project SLUG] [--notes TEXT]
-  robotyard project-todo update <id> [<text...>] [--project SLUG] [--notes TEXT] [--status open|done]
-  robotyard project-todo done <id> [--undo]        checks / unchecks the idea
-  robotyard project-todo promote <id> --agent NAME [--type TYPE] [--priority N] [--base REF] [--pipeline P]
+  robot project-todo list [--status open|done|promoted|all] [--project SLUG] [--limit N] [--json]
+  robot project-todo add <text...> [--project SLUG] [--notes TEXT]
+  robot project-todo update <id> [<text...>] [--project SLUG] [--notes TEXT] [--status open|done]
+  robot project-todo done <id> [--undo]        checks / unchecks the idea
+  robot project-todo promote <id> --agent NAME [--type TYPE] [--priority N] [--base REF] [--pipeline P]
                                                the idea becomes a PENDING task, and keeps the link to it
-  robotyard project-todo rm <id>
+  robot project-todo rm <id>
 
 Users (daemon-token — the operator's account recovery; administering accounts is the Multi-user
 plugin's, from its page in the app):
-  robotyard setup-token                          one-time token the first-run form asks for on an exposed install
-  robotyard user list                            accounts (json)
-  robotyard user reset-password <email-or-id>    temporary password, printed once
-  robotyard user create-admin [--email ADDRESS] [--name NAME] [--password-stdin]
+  robot setup-token                          one-time token the first-run form asks for on an exposed install
+  robot user list                            accounts (json)
+  robot user reset-password <email-or-id>    temporary password, printed once
+  robot user create-admin [--email ADDRESS] [--name NAME] [--password-stdin]
                                              the first account, without the emailed code (offline
                                              machine); the password is typed hidden or piped, never
                                              an argument; the email is kept unconfirmed
 
 Paired devices (another Timon that drives this machine — a headless server has no screen to click):
-  robotyard device pair [--user EMAIL-OR-ID] [--json]
+  robot device pair [--user EMAIL-OR-ID] [--json]
                                              one-time pairing code (5 min) + this daemon's tailnet
                                              address; --user: a superadmin issues it for that account
-  robotyard device list [--json]                 devices, their state and last connection
-  robotyard device rename <id> <name>
-  robotyard device revoke <id>                   cut off at once; pair again with a new code
+  robot device list [--json]                 devices, their state and last connection
+  robot device rename <id> <name>
+  robot device revoke <id>                   cut off at once; pair again with a new code
 
 Subscription accounts (superadmin / daemon-token — who may use which account):
-  robotyard backend-account list [--json]        accounts, their state and who they are assigned to
-  robotyard backend-account grant <id> --user EMAIL-OR-ID[,…]
+  robot backend-account list [--json]        accounts, their state and who they are assigned to
+  robot backend-account grant <id> --user EMAIL-OR-ID[,…]
                                              lets these users use the account (adds to the list)
-  robotyard backend-account revoke <id> --user EMAIL-OR-ID[,…]
+  robot backend-account revoke <id> --user EMAIL-OR-ID[,…]
                                              takes it back from them
       <id> is the account id or its instance (claude@<id>); signing in stays in the app.
 
 Backends you add yourself (a person's gesture: a mission's token is refused with operator_only):
-  robotyard backend add <name> --base-url URL --protocol anthropic|openai-responses
+  robot backend add <name> --base-url URL --protocol anthropic|openai-responses
                     [--key-from-stdin | --no-key] [--id ID] [--models A,B]
                     [--default-model SLUG] [--brand KEY] [--icon VALUE] [--json]
       the key is NEVER an argument: a terminal asks for it (input hidden), or pipe it:
-        printf %s "$KEY" | timon backend add DeepSeek --base-url https://api.deepseek.com/anthropic \\
+        printf %s "$KEY" | robot backend add DeepSeek --base-url https://api.deepseek.com/anthropic \\
           --protocol anthropic --key-from-stdin
       it goes to the vault, reserved to this backend, and is never shown again.
-  robotyard backend list [--json]                the backends you added, their state, never a key
-  robotyard backend test <id> [--json]           one call to its model listing, with its saved key;
+  robot backend list [--json]                the backends you added, their state, never a key
+  robot backend test <id> [--json]           one call to its model listing, with its saved key;
                                              exit code 0 only if the endpoint accepts the key
-  robotyard backend test --base-url URL --protocol anthropic|openai-responses
+  robot backend test --base-url URL --protocol anthropic|openai-responses
                     [--key-from-stdin | --no-key] [--json]
                                              the same, before saving anything
-  robotyard backend rm <id> [--json]             removes it; a key added with it leaves the vault
+  robot backend rm <id> [--json]             removes it; a key added with it leaves the vault
 
 Secrets vault (write-only: no command ever prints a stored value):
-  robotyard secret list [--project SLUG] [--agent NAME] [--json]
-  robotyard secret set <NAME> [--scope global|project:<slug>|agent:<name>]
+  robot secret list [--project SLUG] [--agent NAME] [--json]
+  robot secret set <NAME> [--scope global|project:<slug>|agent:<name>]
                           [--mode inject|broker] [--note TEXT] --stdin
       the value is ALWAYS piped on stdin, never an argument:
-        printf %s "$TOKEN" | timon secret set GITHUB_TOKEN --scope global --stdin
+        printf %s "$TOKEN" | robot secret set GITHUB_TOKEN --scope global --stdin
       no --scope at all = the daemon alone, which no agent ever receives.
-  robotyard secret grant <NAME> --scope …        opens it to one more scope
+  robot secret grant <NAME> --scope …        opens it to one more scope
       backend:<id> is a reservation, not an audience: the entry then reaches
       only that backend's own process, for the missions its other grants admit.
-  robotyard secret revoke <NAME> --scope …       closes that scope again
-  robotyard secret rm <NAME>
-  robotyard secret rekey                         new master key, staged then promoted
-  robotyard secret import-env [--delete-source]  imports ~/.robotyard/secrets.env, no grant
+  robot secret revoke <NAME> --scope …       closes that scope again
+  robot secret rm <NAME>
+  robot secret rekey                         new master key, staged then promoted
+  robot secret import-env [--delete-source]  imports ~/.robotyard/secrets.env, no grant
 
 Backend sign-in (write-only: the stored token is never printed):
-  robotyard auth claude-token set      reads the token printed by 'claude setup-token'
+  robot auth claude-token set      reads the token printed by 'claude setup-token'
                                    from stdin, or asks for it (hidden) in a terminal:
         claude setup-token          # then paste the token when asked
-        printf %s "$TOKEN" | timon auth claude-token set
+        printf %s "$TOKEN" | robot auth claude-token set
       every claude mission receives it; needed on macOS for Timon to run with
-      no session open ('timon service session-mode always').
-  robotyard auth claude-token status   configured or not, never the value
-  robotyard auth claude-token clear
+      no session open ('robot service session-mode always').
+  robot auth claude-token status   configured or not, never the value
+  robot auth claude-token clear
 
 Memory (rules injected into agents — DIRECT write to the database):
-  robotyard memory rule add <text…> [--scope agent|project|role|global] [--agent NAME]
+  robot memory rule add <text…> [--scope agent|project|role|global] [--agent NAME]
                                [--project SLUG] [--role ROLE]
                                [--kind pitfall|decision|preference] [--tier normal|core]
                                [--text-file PATH] [--json]
       defaults: --scope agent, --kind pitfall, agent = $TIMON_AGENT, project = $TIMON_PROJECT.
       This is THE way to memorize: writing to pieges.md no longer injects anything.
       An exact duplicate on the same scope is refused (exit 3).
-  robotyard memory rule list [--scope …] [--agent NAME] [--project SLUG] [--json]
-  robotyard memory rule rm <id>
-  robotyard memory search <query…>                 cross-cutting search (rules + facts)
-  robotyard memory overview                        counters + pending proposals
-  robotyard memory show <project|agent> <id> [file]  reads the reference .md files
+  robot memory rule list [--scope …] [--agent NAME] [--project SLUG] [--json]
+  robot memory rule rm <id>
+  robot memory search <query…>                 cross-cutting search (rules + facts)
+  robot memory overview                        counters + pending proposals
+  robot memory show <project|agent> <id> [file]  reads the reference .md files
 
 Project's embedded browser (NEVER a local Chrome — see system prompt):
-  robotyard browser status [<slug>] [--json]     does the project have a browser up?
-  robotyard browser start  [<slug>]              starts it (persistent profile, sessions kept)
-  robotyard browser stop   [<slug>]              stops it (the profile itself survives)
-  robotyard browser list   [--json]              all known sessions
-  robotyard browser recording get <id>           the recording your conversion mission learns (that mission only)
-  robotyard browser annotations get [<id>] [--batch <bab-…>] [--status pending|resolved|dismissed] [--json]
+  robot browser status [<slug>] [--json]     does the project have a browser up?
+  robot browser start  [<slug>]              starts it (persistent profile, sessions kept)
+  robot browser stop   [<slug>]              stops it (the profile itself survives)
+  robot browser list   [--json]              all known sessions
+  robot browser recording get <id>           the recording your conversion mission learns (that mission only)
+  robot browser annotations get [<id>] [--batch <bab-…>] [--status pending|resolved|dismissed] [--json]
                                              annotations the user sent this mission (or its agent)
-  robotyard browser annotations resolve <id> --summary "<what you changed>"
-  robotyard browser annotations dismiss <id> --reason "<why not>"
+  robot browser annotations resolve <id> --summary "<what you changed>"
+  robot browser annotations dismiss <id> --reason "<why not>"
     default slug: $TIMON_PROJECT, otherwise derived from cwd.
 
 Widget arrangement of the user's screen (an agent's mission owner):
-  robotyard widgets get [--view PATH] [--project SLUG]
+  robot widgets get [--view PATH] [--project SLUG]
                                              zones, cards, catalog, chat columns
-  robotyard widgets propose [--view PATH] [--project SLUG] [--note TEXT] [--file F]
+  robot widgets propose [--view PATH] [--project SLUG] [--note TEXT] [--file F]
                                              a card the user applies (JSON on stdin)
-  robotyard widgets preset-save <name> [--view PATH] [--project SLUG] [--replace]
+  robot widgets preset-save <name> [--view PATH] [--project SLUG] [--replace]
                                              current arrangement → Layouts menu
 
 Island workspace of the user's screen (an agent's mission owner):
-  robotyard islands get [--view PATH] [--project SLUG]
+  robot islands get [--view PATH] [--project SLUG]
                                              islands, tabs, focus, content types, limits
-  robotyard islands propose [--view PATH] [--project SLUG] [--note TEXT] [--file F]
+  robot islands propose [--view PATH] [--project SLUG] [--note TEXT] [--file F]
                                              a card the user applies (JSON on stdin:
                                              {open: {...}} or {layout: {...}})
-  robotyard islands propose --arrangement ID [--view PATH] [--project SLUG] [--note TEXT]
+  robot islands propose --arrangement ID [--view PATH] [--project SLUG] [--note TEXT]
                                              a card recalling a named arrangement on the view
-  robotyard setup avatar|soul|team|tim|finish    the main agent's own setup conversation (refused elsewhere)
-  robotyard navigate routes                      pages of the app an agent can send the user to
-  robotyard navigate go <path> [--param k=v]... [--note TEXT]
+  robot setup avatar|soul|team|tim|finish    the main agent's own setup conversation (refused elsewhere)
+  robot navigate routes                      pages of the app an agent can send the user to
+  robot navigate go <path> [--param k=v]... [--note TEXT]
                                              ask the user to go there (a card they follow)
-  robotyard ui-doc render <file.html> [--title TEXT] [--reply]
-  robotyard ui-doc get <id>
+  robot ui-doc render <file.html> [--title TEXT] [--reply]
+  robot ui-doc get <id>
                                              shows an HTML document as a card in this mission's chat
-  robotyard nav get                              pages hidden from the side menu, and its layout
-  robotyard nav propose [--hide <path>]... [--order <p,p,---,p>] [--footer <p,p>] [--note TEXT]
+  robot nav get                              pages hidden from the side menu, and its layout
+  robot nav propose [--hide <path>]... [--order <p,p,---,p>] [--footer <p,p>] [--note TEXT]
                                              proposes the complete list of hidden pages (no flag = show all),
                                              the main list and the bottom of the menu (--- = a separator)
-  robotyard onboarding profile [set <developer|automation|beginner>]
+  robot onboarding profile [set <developer|automation|beginner>]
                                              the onboarding profile of the account
-  robotyard islands preset-save <name> [--view PATH] [--project SLUG] [--replace]
+  robot islands preset-save <name> [--view PATH] [--project SLUG] [--replace]
                                              current view (islands included) → Layouts menu
-  robotyard islands arrangements [--full]        the account's named island arrangements
-  robotyard islands arrangement-save <name> [--view PATH] [--project SLUG] [--file LAYOUT.json] [--replace]
+  robot islands arrangements [--full]        the account's named island arrangements
+  robot islands arrangement-save <name> [--view PATH] [--project SLUG] [--file LAYOUT.json] [--replace]
                                              current islands of a view, or a layout ({root, focus?}),
                                              → Island arrangements menu (never the main menu)
 
 Timon documentation (the pages of the installed version, read offline, no daemon needed):
-  robotyard docs search <words…> [--limit N] [--json]
+  robot docs search <words…> [--limit N] [--json]
                                              pages that match, with an excerpt (same as docs_search)
-  robotyard docs read [<route>] [--heading TEXT]  a page as Markdown, or one section of it; without a
+  robot docs read [<route>] [--heading TEXT]  a page as Markdown, or one section of it; without a
                                              route, the list of every page (same as docs_read)
 
 Resources (anti-saturation guard for the machine):
-  robotyard export [--out F] [--with-archive]    portable archive of ~/.timon (secrets excluded)
-  robotyard import F [--to DIR] [--force] [--no-projects]
+  robot export [--out F] [--with-archive]    portable archive of ~/.robotyard (secrets excluded)
+  robot import F [--to DIR] [--force] [--no-projects]
                                              restores an archive on this machine
-  robotyard backup enable                        nightly routine 03:30, on by default (re-arms it if turned off)
-  robotyard backup status [--json]               state, next run, archives under backups/
-  robotyard doctor [--json]                      binaries, host capabilities, config
-  robotyard doctor --report [--save F]           diagnostic report to paste in a support request
-  robotyard logs [--desktop|--prompts|--supervisor] [-n N]
+  robot backup enable                        nightly routine 03:30, on by default (re-arms it if turned off)
+  robot backup status [--json]               state, next run, archives under backups/
+  robot doctor [--json]                      binaries, host capabilities, config
+  robot doctor --report [--save F]           diagnostic report to paste in a support request
+  robot logs [--desktop|--prompts|--supervisor] [-n N]
                                              newest log lines first (default: daemon, 100)
 
 Third-party plugins (hot-loaded, no daemon restart):
-  robotyard plugin list [--json]                 installed, version, enabled, refused
-  robotyard plugin add <spec> [--yes]            npm install (name, .tgz, .zip or dir)
-  robotyard plugin remove <id>                   npm uninstall (data kept)
-  robotyard plugin enable <id> | disable <id>    toggles in timon.config.json
-  robotyard plugin check <dir> [--json] [--strict] [--deny <word>]…
+  robot plugin list [--json]                 installed, version, enabled, refused
+  robot plugin add <spec> [--yes]            npm install (name, .tgz, .zip or dir)
+  robot plugin remove <id>                   npm uninstall (data kept)
+  robot plugin enable <id> | disable <id>    toggles in timon.config.json
+  robot plugin check <dir> [--json] [--strict] [--deny <word>]…
                                              pre-ship check of a plugin folder: manifest, engines.node,
                                              signature, shipped files, author and machine data; never runs it
-  robotyard plugin sign <dir>                    signs with ~/.timon-signing/plugins.key
-  robotyard plugin verify <id>                   verifies without loading the plugin
+  robot plugin sign <dir>                    signs with ~/.timon-signing/plugins.key
+  robot plugin verify <id>                   verifies without loading the plugin
 
 Web app served by the daemon (NEVER an orchestrator restart):
-  robotyard app status [--json]                  module active? app built? child alive?
-  robotyard app restart                          signals the web-app child (or rearms a supervisor that gave up)
+  robot app status [--json]                  module active? app built? child alive?
+  robot app restart                          signals the web-app child (or rearms a supervisor that gave up)
 
 Daemon service (systemd user unit on Linux, launchd agent on macOS, logon task on Windows;
                 a launchd daemon or a boot task when it keeps running logged out):
-  robotyard service install [--dry-run] [--allow-temp-home] [--force]
+  robot service install [--dry-run] [--allow-temp-home] [--force]
                                              writes the unit/plist and starts it; refuses a TIMON_HOME
                                              under the system temporary folder without the flag, and a
                                              service that belongs to another Timon installation without --force
-  robotyard service uninstall [--force]          stops and removes it, ~/.timon untouched; same refusal
-  robotyard service stop                         ends the daemon and its programs, keeps the service registered (Windows: the task is disabled); the app starts it again at its next launch
-  robotyard service start                        starts a stopped service again
-  robotyard service status [--json]              installed? running?
-  robotyard service repair                       Windows: seals the session witness again when the service waits for a logon that never comes
-  robotyard service session-mode [session|always]
+  robot service uninstall [--force]          stops and removes it, ~/.robotyard untouched; same refusal
+  robot service stop                         ends the daemon and its programs, keeps the service registered (Windows: the task is disabled); the app starts it again at its next launch
+  robot service start                        starts a stopped service again
+  robot service status [--json]              installed? running?
+  robot service repair                       Windows: seals the session witness again when the service waits for a logon that never comes
+  robot service session-mode [session|always]
                                              shows or sets whether Timon keeps running once you log out: 'session'
                                              stops it with your session, 'always' keeps routines and night tasks
                                              running (Linux: loginctl linger; macOS: a launchd daemon; Windows: a
                                              boot task instead of a logon task; both reinstalled)
 
 Bundled modules (writes timon.config.json — effective on next daemon boot):
-  robotyard module list [--json]                 catalog, wanted state, actual state + reason
-  robotyard module enable <name> | disable <name>  toggles in timon.config.json
+  robot module list [--json]                 catalog, wanted state, actual state + reason
+  robot module enable <name> | disable <name>  toggles in timon.config.json
 
 Secrets broker (the daemon acts, you never hold the value):
   git config credential.helper "timon git-credential"
@@ -1242,22 +1242,22 @@ Secrets broker (the daemon acts, you never hold the value):
                                              a command line or the environment
 
 Offline license:
-  robotyard license status                       status, edition and expiration
-  robotyard license deactivate                   release this machine (the seat transfers once its last token lease expires)
-  robotyard license install <file>               validates then installs the JWT
-  robotyard license activate <key>               exchanges the key with the license server, then installs the JWT
+  robot license status                       status, edition and expiration
+  robot license deactivate                   release this machine (the seat transfers once its last token lease expires)
+  robot license install <file>               validates then installs the JWT
+  robot license activate <key>               exchanges the key with the license server, then installs the JWT
 
-  robotyard health [--json]                      day/night profile, Timon cgroups memory
+  robot health [--json]                      day/night profile, Timon cgroups memory
                                             and CPU, live missions, OOM
 
 Remote daemon:
-  robotyard --daemon <url|name> <cmd> …       targets a daemon (URL or profile)
-  robotyard daemon add <name> <url> <token>   profile in ~/.robotyard/cli-daemons.json (0600)
-  robotyard daemon list                       profiles (url only, never the token)
+  robot --daemon <url|name> <cmd> …       targets a daemon (URL or profile)
+  robot daemon add <name> <url> <token>   profile in ~/.robotyard/cli-daemons.json (0600)
+  robot daemon list                       profiles (url only, never the token)
 
 Daemon address: --daemon > TIMON_API > timon.config.json daemon.listen
                 > desktop-bootstrap.json daemonPort > http://localhost:3000
-                Files are read under TIMON_HOME (default ~/.timon).
+                Files are read under TIMON_HOME (default ~/.robotyard).
 Authentication: named profile token, otherwise TIMON_API_TOKEN or daemon-token.
                 daemon-token is only sent to the local listener, whether the
                 target comes from --daemon <url> or TIMON_API.
@@ -1289,7 +1289,7 @@ async function readContent(argv, label) {
     return fs.readFileSync(file, 'utf8');
   }
   if (process.stdin.isTTY) {
-    process.stderr.write(`timon: pipe the ${label} on stdin or pass --file PATH\n`);
+    process.stderr.write(`robot: pipe the ${label} on stdin or pass --file PATH\n`);
     process.exit(64);
   }
   return await readAll(process.stdin);
@@ -1304,7 +1304,7 @@ async function cmdSkillGet(argv) {
   const file = takeFlag(argv, 'file');
   const id = argv[0];
   if (!id) {
-    process.stderr.write('usage: robotyard skill get <id> [--file PATH]\n');
+    process.stderr.write('usage: robot skill get <id> [--file PATH]\n');
     process.exit(64);
   }
   if (file) {
@@ -1316,20 +1316,20 @@ async function cmdSkillGet(argv) {
   process.stdout.write((j.content || '') + '\n');
   // On stderr: the body stays pipeable as it was.
   if (Array.isArray(j.files) && j.files.length > 0) {
-    process.stderr.write(`files next to SKILL.md (timon skill get ${id} --file PATH): ${j.files.map((f) => f.path).join(', ')}\n`);
+    process.stderr.write(`files next to SKILL.md (robot skill get ${id} --file PATH): ${j.files.map((f) => f.path).join(', ')}\n`);
   }
 }
 async function cmdSkillPut(argv) {
   const id = argv.shift();
   if (!id) {
-    process.stderr.write('usage: robotyard skill put <id> [--file PATH] [--create-only]  (or pipe content on stdin)\n');
+    process.stderr.write('usage: robot skill put <id> [--file PATH] [--create-only]  (or pipe content on stdin)\n');
     process.exit(64);
   }
   const createOnly = argv.includes('--create-only');
   if (createOnly) argv.splice(argv.indexOf('--create-only'), 1);
   const content = await readContent(argv, 'SKILL.md body');
   if (!content.trim()) {
-    process.stderr.write('timon: empty content\n');
+    process.stderr.write('robot: empty content\n');
     process.exit(64);
   }
   const body = { id, content };
@@ -1340,7 +1340,7 @@ async function cmdSkillPut(argv) {
 async function cmdSkillRm(argv) {
   const id = argv[0];
   if (!id) {
-    process.stderr.write('usage: robotyard skill rm <id>\n');
+    process.stderr.write('usage: robot skill rm <id>\n');
     process.exit(64);
   }
   const j = await http('DELETE', `/api/skills/${encodeURIComponent(id)}`);
@@ -1355,7 +1355,7 @@ async function cmdSkillAttach(argv) {
   const mode = takeFlag(argv, 'mode');
   const skill = argv[0];
   if (!skill || !scope) {
-    process.stderr.write('usage: robotyard skill attach <id> --scope S [--target T] [--mode M] [--exclude]\n  S: global|project|role|agent   M: include|import\n');
+    process.stderr.write('usage: robot skill attach <id> --scope S [--target T] [--mode M] [--exclude]\n  S: global|project|role|agent   M: include|import\n');
     process.exit(64);
   }
   const body = { skill, scope };
@@ -1368,7 +1368,7 @@ async function cmdSkillAttach(argv) {
 async function cmdSkillDetach(argv) {
   const id = argv[0];
   if (!id) {
-    process.stderr.write('usage: robotyard skill detach <attachment-id>\n');
+    process.stderr.write('usage: robot skill detach <attachment-id>\n');
     process.exit(64);
   }
   const j = await http('DELETE', `/api/skill-attachments/${encodeURIComponent(id)}`);
@@ -1387,7 +1387,7 @@ async function cmdSkillAttachments(argv) {
 async function cmdSkillResolve(argv) {
   const agent = argv[0];
   if (!agent) {
-    process.stderr.write('usage: robotyard skill resolve <agent>\n');
+    process.stderr.write('usage: robot skill resolve <agent>\n');
     process.exit(64);
   }
   const j = await http('GET', `/api/agents/${encodeURIComponent(agent)}/skills`);
@@ -1397,7 +1397,7 @@ async function cmdSkillReads(argv) {
   const json = argv.includes('--json');
   const agent = argv.filter((a) => a !== '--json')[0];
   if (!agent) {
-    process.stderr.write('usage: robotyard skill reads <agent> [--json]\n');
+    process.stderr.write('usage: robot skill reads <agent> [--json]\n');
     process.exit(64);
   }
   const j = await http('GET', `/api/agents/${encodeURIComponent(agent)}/skill-reads`);
@@ -1437,7 +1437,7 @@ async function cmdSkill(argv) {
     case 'delete':
       return cmdSkillRm(rest);
     default:
-      process.stderr.write('usage: robotyard skill <list|get|put|rm|attach|detach|attachments|resolve|reads> …\n');
+      process.stderr.write('usage: robot skill <list|get|put|rm|attach|detach|attachments|resolve|reads> …\n');
       process.exit(64);
   }
 }
@@ -1450,7 +1450,7 @@ async function cmdMcpList() {
 async function cmdMcpGet(argv) {
   const id = argv[0];
   if (!id) {
-    process.stderr.write('usage: robotyard mcp get <id>\n');
+    process.stderr.write('usage: robot mcp get <id>\n');
     process.exit(64);
   }
   const j = await http('GET', `/api/mcp/${encodeURIComponent(id)}`);
@@ -1459,7 +1459,7 @@ async function cmdMcpGet(argv) {
 async function cmdMcpPut(argv) {
   const id = argv.shift();
   if (!id) {
-    process.stderr.write('usage: robotyard mcp put <id> [--file PATH]  (or pipe JSON on stdin)\n');
+    process.stderr.write('usage: robot mcp put <id> [--file PATH]  (or pipe JSON on stdin)\n');
     process.exit(64);
   }
   const raw = await readContent(argv, 'MCP JSON config');
@@ -1467,11 +1467,11 @@ async function cmdMcpPut(argv) {
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    process.stderr.write('timon: invalid JSON — ' + e.message + '\n');
+    process.stderr.write('robot: invalid JSON — ' + e.message + '\n');
     process.exit(64);
   }
   if (!parsed.transport) {
-    process.stderr.write('timon: payload must include "transport" (stdio or http)\n');
+    process.stderr.write('robot: payload must include "transport" (stdio or http)\n');
     process.exit(64);
   }
   const body = { id, ...parsed };
@@ -1481,7 +1481,7 @@ async function cmdMcpPut(argv) {
 async function cmdMcpRm(argv) {
   const id = argv[0];
   if (!id) {
-    process.stderr.write('usage: robotyard mcp rm <id>\n');
+    process.stderr.write('usage: robot mcp rm <id>\n');
     process.exit(64);
   }
   const j = await http('DELETE', `/api/mcp/${encodeURIComponent(id)}`);
@@ -1501,7 +1501,7 @@ async function cmdMcp(argv) {
     case 'delete':
       return cmdMcpRm(rest);
     default:
-      process.stderr.write('usage: robotyard mcp <list|get|put|rm> …\n');
+      process.stderr.write('usage: robot mcp <list|get|put|rm> …\n');
       process.exit(64);
   }
 }
@@ -1560,7 +1560,7 @@ function takeConfigFlags(argv) {
     try {
       cfg.look = JSON.parse(look);
     } catch {
-      process.stderr.write(`timon: --look expects JSON, e.g. '{"shape":"round","color":"#d4a373","eyes":"happy","acc":"none"}' (or null to clear it)\n`);
+      process.stderr.write(`robot: --look expects JSON, e.g. '{"shape":"round","color":"#d4a373","eyes":"happy","acc":"none"}' (or null to clear it)\n`);
       process.exit(64);
     }
   }
@@ -1574,7 +1574,7 @@ async function cmdAgentCreate(argv) {
   const name = argv.shift();
   if (!name) {
     process.stderr.write(
-      'usage: robotyard agent create <name> [--prompt-file PATH] [--backend …] [--model …] …\n' +
+      'usage: robot agent create <name> [--prompt-file PATH] [--backend …] [--model …] …\n' +
       '       (system prompt: pipe on stdin or pass --prompt-file)\n',
     );
     process.exit(64);
@@ -1582,7 +1582,7 @@ async function cmdAgentCreate(argv) {
   // Refuse to clobber an existing agent — `agent update` is the right tool.
   const probe = await httpRaw('GET', `/api/agents/${encodeURIComponent(name)}`);
   if (probe.ok) {
-    process.stderr.write(`timon: agent "${name}" already exists — use \`robotyard agent update\`\n`);
+    process.stderr.write(`robot: agent "${name}" already exists — use \`robot agent update\`\n`);
     process.exit(1);
   }
   const config = takeConfigFlags(argv);
@@ -1591,7 +1591,7 @@ async function cmdAgentCreate(argv) {
   if (promptFile) argv.push('--file', promptFile);
   const system_prompt = (await readContent(argv, 'system prompt')).replace(/\s+$/, '') + '\n';
   if (!system_prompt.trim()) {
-    process.stderr.write('timon: empty system prompt\n');
+    process.stderr.write('robot: empty system prompt\n');
     process.exit(64);
   }
   const j = await http('POST', '/api/agents', {
@@ -1606,21 +1606,21 @@ async function cmdAgentCreate(argv) {
  *  (a shell pre-allow its mode drops): on stderr, so a script reading the JSON
  *  still gets it whole. */
 function printAgentWarnings(j) {
-  for (const w of Array.isArray(j?.warnings) ? j.warnings : []) process.stderr.write(`timon: warning: ${w}\n`);
+  for (const w of Array.isArray(j?.warnings) ? j.warnings : []) process.stderr.write(`robot: warning: ${w}\n`);
 }
 
 async function cmdAgentUpdate(argv) {
   const name = argv.shift();
   if (!name) {
     process.stderr.write(
-      'usage: robotyard agent update <name> [--prompt-file PATH] [--backend …] [--model …] …\n' +
+      'usage: robot agent update <name> [--prompt-file PATH] [--backend …] [--model …] …\n' +
       '       (everything optional; supply only the fields to change)\n',
     );
     process.exit(64);
   }
   const current = await httpRaw('GET', `/api/agents/${encodeURIComponent(name)}`);
   if (!current.ok) {
-    process.stderr.write(`timon: agent "${name}" not found — use \`robotyard agent create\`\n`);
+    process.stderr.write(`robot: agent "${name}" not found — use \`robot agent create\`\n`);
     process.exit(1);
   }
   const cfgPatch = takeConfigFlags(argv);
@@ -1661,7 +1661,7 @@ async function cmdAgentUpdate(argv) {
   }
 
   if (Object.keys(cfgPatch).length === 0) {
-    process.stderr.write('timon: nothing to update — pass --prompt-file/stdin or any --config flag\n');
+    process.stderr.write('robot: nothing to update — pass --prompt-file/stdin or any --config flag\n');
     process.exit(64);
   }
   const j = await http('PATCH', `/api/agents/${encodeURIComponent(name)}/config`, cfgPatch);
@@ -1673,11 +1673,11 @@ async function cmdAgentSetScope(argv) {
   const VALID_SCOPES = ['NONE', 'SESSION', 'AGENT', 'GLOBAL'];
   const [name, scope] = argv;
   if (!name || !scope) {
-    process.stderr.write('usage: robotyard agent set-scope <name> <NONE|SESSION|AGENT|GLOBAL>\n');
+    process.stderr.write('usage: robot agent set-scope <name> <NONE|SESSION|AGENT|GLOBAL>\n');
     process.exit(64);
   }
   if (!VALID_SCOPES.includes(scope.toUpperCase())) {
-    process.stderr.write(`timon: invalid scope "${scope}" — must be one of ${VALID_SCOPES.join(', ')}\n`);
+    process.stderr.write(`robot: invalid scope "${scope}" — must be one of ${VALID_SCOPES.join(', ')}\n`);
     process.exit(64);
   }
   const j = await http('PATCH', `/api/agents/${encodeURIComponent(name)}/config`, {
@@ -1691,14 +1691,14 @@ async function cmdAgentSetAvatar(argv) {
   const rest = argv.filter((a) => a !== '--clear');
   const [name, file] = rest;
   if (!name || rest.length > 2 || (clear ? file !== undefined : !file)) {
-    process.stderr.write('usage: robotyard agent set-avatar <name> <image-file> | timon agent set-avatar <name> --clear\n');
+    process.stderr.write('usage: robot agent set-avatar <name> <image-file> | robot agent set-avatar <name> --clear\n');
     process.exit(64);
   }
   let body;
   try {
     body = clear ? { clear: true } : readAvatarFile(file);
   } catch (err) {
-    process.stderr.write(`timon: ${err.message}\n`);
+    process.stderr.write(`robot: ${err.message}\n`);
     process.exit(1);
   }
   const j = await http('PUT', `/api/agents/${encodeURIComponent(name)}/avatar`, body);
@@ -1708,12 +1708,12 @@ async function cmdAgentSetAvatar(argv) {
 async function cmdAgentRename(argv) {
   const [from, to] = argv;
   if (!from || !to || argv.length > 2) {
-    process.stderr.write('usage: robotyard agent rename <old-name> <new-name>\n');
+    process.stderr.write('usage: robot agent rename <old-name> <new-name>\n');
     process.exit(64);
   }
   const j = await http('POST', `/api/agents/${encodeURIComponent(from)}/rename`, { newName: to });
-  for (const w of j.warnings ?? []) process.stderr.write(`timon: warning: ${w}\n`);
-  for (const t of j.triggers_to_check ?? []) process.stderr.write(`timon: warning: trigger "${t.name}": ${t.reason}\n`);
+  for (const w of j.warnings ?? []) process.stderr.write(`robot: warning: ${w}\n`);
+  for (const t of j.triggers_to_check ?? []) process.stderr.write(`robot: warning: trigger "${t.name}": ${t.reason}\n`);
   process.stdout.write(JSON.stringify(j, null, 2) + '\n');
 }
 
@@ -1722,7 +1722,7 @@ async function cmdAgentRename(argv) {
 async function cmdAgentSetMain(argv) {
   const [name] = argv;
   if (!name || argv.length > 1) {
-    process.stderr.write('usage: robotyard agent set-main <name>\n');
+    process.stderr.write('usage: robot agent set-main <name>\n');
     process.exit(64);
   }
   const r = await httpRaw('PUT', '/api/agents/main', { name });
@@ -1731,16 +1731,16 @@ async function cmdAgentSetMain(argv) {
       ? r.body.error
       : `refused (HTTP ${r.status})`;
     const why = r.body && typeof r.body === 'object' && typeof r.body.reason === 'string' ? ` — ${r.body.reason}` : '';
-    process.stderr.write(`timon: cannot set the main orchestrator: ${error}${why}\n`);
+    process.stderr.write(`robot: cannot set the main orchestrator: ${error}${why}\n`);
     if (/^agent not found/.test(error)) {
-      process.stderr.write('timon: `robotyard list` shows the agents; `robotyard doctor` names the eligible orchestrators\n');
+      process.stderr.write('robot: `robot list` shows the agents; `robot doctor` names the eligible orchestrators\n');
     }
     process.exit(2);
   }
   process.stdout.write(`main orchestrator: ${r.body.main}\n`);
 }
 
-const AGENT_TRASH_USAGE = 'usage: robotyard agent trash <list [--json] | restore <id> | purge <id>>\n';
+const AGENT_TRASH_USAGE = 'usage: robot agent trash <list [--json] | restore <id> | purge <id>>\n';
 
 /** Deleted agents (TODO #476): list them, put one back, or empty one entry for good. */
 async function cmdAgentTrash(argv) {
@@ -1782,7 +1782,7 @@ async function cmdAgentTrash(argv) {
   }
 }
 
-const AGENT_DOC_USAGE = 'usage: robotyard agent doc <list <agent> | get <agent> <file> | put <agent> <file> [--file PATH] | rm <agent> <file>>\n';
+const AGENT_DOC_USAGE = 'usage: robot agent doc <list <agent> | get <agent> <file> | put <agent> <file> [--file PATH] | rm <agent> <file>>\n';
 
 /** Identity docs of an agent (SOUL.md…): the routes of the app's identity editor. */
 async function cmdAgentDoc(argv) {
@@ -1811,11 +1811,11 @@ async function cmdAgentDoc(argv) {
       const content = await readContent(rest, 'doc content');
       if (rest.length > 0) { process.stderr.write(AGENT_DOC_USAGE); process.exit(64); }
       // An empty write would wipe the doc: deleting is `rm`, said explicitly.
-      if (!content.trim()) { process.stderr.write('timon: empty content (to delete the doc: timon agent doc rm)\n'); process.exit(64); }
+      if (!content.trim()) { process.stderr.write('robot: empty content (to delete the doc: robot agent doc rm)\n'); process.exit(64); }
       const j = await http('PUT', docPath(agent, file), { content });
       // A daemon older than the CLI reads a JSON body as an empty doc and says 200.
       if (typeof j?.size === 'number' && j.size !== Buffer.byteLength(content, 'utf8')) {
-        process.stderr.write(`timon: the daemon stored ${j.size} bytes instead of ${Buffer.byteLength(content, 'utf8')}: it is older than this CLI, restart Timon after the update\n`);
+        process.stderr.write(`robot: the daemon stored ${j.size} bytes instead of ${Buffer.byteLength(content, 'utf8')}: it is older than this CLI, restart Timon after the update\n`);
         process.exit(2);
       }
       process.stdout.write(JSON.stringify(j) + '\n');
@@ -1835,7 +1835,7 @@ async function cmdAgentDoc(argv) {
   }
 }
 
-const AGENT_EXTRA_DIRS_USAGE = 'usage: robotyard agent extra-dirs <list <agent> | add <agent> <path> [--write] [--restart] | rm <agent> <path> [--restart]>\n';
+const AGENT_EXTRA_DIRS_USAGE = 'usage: robot agent extra-dirs <list <agent> | add <agent> <path> [--write] [--restart] | rm <agent> <path> [--restart]>\n';
 
 /** An agent's extra folders: the routes of the Workspace tab, and of the agent_extra_dirs tool. */
 async function cmdAgentExtraDirs(argv) {
@@ -1874,7 +1874,7 @@ async function cmdAgentExtraDirs(argv) {
   }
 }
 
-/** What `robotyard agent export|import` needs from this CLI: the daemon, files, a question. */
+/** What `robot agent export|import` needs from this CLI: the daemon, files, a question. */
 function agentTransferIo() {
   return {
     api: () => API,
@@ -1925,7 +1925,7 @@ async function cmdAgent(argv) {
       return cmdAgentExportSkill(rest, agentTransferIo());
     default:
       process.stderr.write(
-        'usage: robotyard agent <create|update|set-scope|set-avatar|rename|set-main|doc|extra-dirs|trash|export|import|export-skill> <name> …\n' +
+        'usage: robot agent <create|update|set-scope|set-avatar|rename|set-main|doc|extra-dirs|trash|export|import|export-skill> <name> …\n' +
         '       (deletion: the app or the agent_delete tool, which move the agent to the trash)\n',
       );
       process.exit(64);
@@ -1941,7 +1941,7 @@ async function cmdAgent(argv) {
 async function cmdMissionSummarize(argv) {
   const id = argv.shift();
   if (!id) {
-    process.stderr.write('usage: robotyard mission summarize <mission_id> [--force]\n');
+    process.stderr.write('usage: robot mission summarize <mission_id> [--force]\n');
     process.exit(64);
   }
   const force = argv.includes('--force');
@@ -1954,14 +1954,14 @@ async function cmdMissionFork(argv) {
   const id = argv.shift();
   if (!id) {
     process.stderr.write(
-      'usage: robotyard mission fork <mission_id> --to <agent> [--message "..."]\n',
+      'usage: robot mission fork <mission_id> --to <agent> [--message "..."]\n',
     );
     process.exit(64);
   }
   const target = takeFlag(argv, 'to');
   const message = takeFlag(argv, 'message');
   if (!target) {
-    process.stderr.write('timon: --to <agent> required\n');
+    process.stderr.write('robot: --to <agent> required\n');
     process.exit(64);
   }
   const j = await http('POST', `/api/missions/${encodeURIComponent(id)}/fork`, {
@@ -1971,7 +1971,7 @@ async function cmdMissionFork(argv) {
   process.stdout.write(JSON.stringify({ mission_id: j.missionId, cached_summary: j.cached }) + '\n');
 }
 
-/** `robotyard mission search <text…>` — find a past conversation.
+/** `robot mission search <text…>` — find a past conversation.
  *
  *  Exists because until 2026-08-23, the only way to search mission
  *  history was to open timon.db in sqlite3 and type a LIKE by hand.
@@ -1988,7 +1988,7 @@ async function cmdMissionSearch(argv) {
   const q = joinRest(argv.filter((a) => a !== '--json'), 0).trim();
   if (!q) {
     process.stderr.write(
-      'usage: robotyard mission search <text…> [--agent NAME] [--project SLUG]\n' +
+      'usage: robot mission search <text…> [--agent NAME] [--project SLUG]\n' +
       '                            [--since 7d|ISO] [--until 7d|ISO] [--limit N] [--json]\n',
     );
     process.exit(64);
@@ -2017,7 +2017,7 @@ async function cmdMissionSearch(argv) {
   process.stdout.write(`\n${j.count || 0} excerpt(s) for "${q}"${partial}\n`);
 }
 
-/** `robotyard mission reindex` — manual catch-up of the search index.
+/** `robot mission reindex` — manual catch-up of the search index.
  *  The orchestrator already does this on its own as a background task at
  *  boot; this command is for forcing it, or watching progress. */
 async function cmdMissionReindex(argv) {
@@ -2033,7 +2033,7 @@ async function cmdMissionReindex(argv) {
   process.stdout.write(`index up to date — ${total} fragment(s) added\n`);
 }
 
-/** `robotyard mission permission-mode get|set` — the permission level of a
+/** `robot mission permission-mode get|set` — the permission level of a
  *  running mission, on the route the composer's selector uses (TODO #569).
  *  The daemon holds the whole guard (owner scope, spawn grid, caller
  *  ceiling, audit of refusals): the CLI only relays, so a refusal comes back
@@ -2041,8 +2041,8 @@ async function cmdMissionReindex(argv) {
 async function cmdMissionPermissionMode(argv) {
   const [sub, id, mode] = argv;
   const usage =
-    'usage: robotyard mission permission-mode get <mission_id>\n' +
-    '       timon mission permission-mode set <mission_id> <mode>\n';
+    'usage: robot mission permission-mode get <mission_id>\n' +
+    '       robot mission permission-mode set <mission_id> <mode>\n';
   if (sub === 'get' && id) {
     const j = await http('GET', `/api/missions/${encodeURIComponent(id)}/permission-mode`);
     process.stdout.write(JSON.stringify(j) + '\n');
@@ -2057,7 +2057,7 @@ async function cmdMissionPermissionMode(argv) {
   process.exit(64);
 }
 
-/** `robotyard mission egress <id>` — the mission's journaled outbound connections
+/** `robot mission egress <id>` — the mission's journaled outbound connections
  *  (TODO #590). The route holds the access rule (owner scope, 404 for someone
  *  else's mission); the CLI only relays and prints the JSON. */
 async function cmdMissionEgress(argv) {
@@ -2065,7 +2065,7 @@ async function cmdMissionEgress(argv) {
   const before = takeFlag(argv, 'before');
   const id = argv[0];
   if (!id) {
-    process.stderr.write('usage: robotyard mission egress <mission_id> [--limit N] [--before ID]\n');
+    process.stderr.write('usage: robot mission egress <mission_id> [--limit N] [--before ID]\n');
     process.exit(64);
   }
   const query = new URLSearchParams();
@@ -2094,7 +2094,7 @@ async function cmdMission(argv) {
     case 'egress':
       return cmdMissionEgress(rest);
     default:
-      process.stderr.write('usage: robotyard mission <summarize|fork|search|reindex|permission-mode|egress> …\n');
+      process.stderr.write('usage: robot mission <summarize|fork|search|reindex|permission-mode|egress> …\n');
       process.exit(64);
   }
 }
@@ -2111,7 +2111,7 @@ async function cmdTaskList(argv) {
 
 async function cmdTaskGet(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard task get <id>\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot task get <id>\n'); process.exit(64); }
   const j = await http('GET', `/api/tasks/${id}`);
   process.stdout.write(JSON.stringify(j.task, null, 2) + '\n');
   notePendingPermission(j.task?.pending_permission);
@@ -2141,7 +2141,7 @@ async function cmdTaskCreate(argv) {
   const groupId = takeFlag(argv, 'group-id');
   // --plan-group: the group of volets of the series plan (`kanban_plan`) the
   // task belongs to. Its review, merge, doc and iterations inherit it, and all
-  // of them resolve on `robotyard series role|fallback set --group NAME` first.
+  // of them resolve on `robot series role|fallback set --group NAME` first.
   const planGroup = takeFlag(argv, 'plan-group');
   const pipeline = takeFlag(argv, 'pipeline');
   // --project: forces the task's project slug instead of letting it derive
@@ -2160,7 +2160,7 @@ async function cmdTaskCreate(argv) {
   const landing = takeFlag(argv, 'landing');
 
   if (!title || !agent) {
-    process.stderr.write('usage: robotyard task create --title TEXT --agent NAME [--description D] [--priority 1-5]\n' +
+    process.stderr.write('usage: robot task create --title TEXT --agent NAME [--description D] [--priority 1-5]\n' +
       '       [--type code|review|merge|research|doc|chore] [--project SLUG] [--base BRANCH]\n' +
       '       [--pipeline full|code-self|code-group] [--group-id ID] [--plan-group NAME] [--todo ID] [--landing pr|local]\n' +
       '       [--backend NAME] [--model SLUG] [--permission-mode default|acceptEdits|bypassPermissions]\n' +
@@ -2171,15 +2171,15 @@ async function cmdTaskCreate(argv) {
   }
   await assertBackend('task create', backend);
   if (pipeline && !['full', 'code-self', 'code-group'].includes(pipeline)) {
-    process.stderr.write(`robotyard task create: --pipeline must be 'full', 'code-self' or 'code-group' (got: ${pipeline})\n`);
+    process.stderr.write(`robot task create: --pipeline must be 'full', 'code-self' or 'code-group' (got: ${pipeline})\n`);
     process.exit(64);
   }
   if (landing && landing !== 'pr' && landing !== 'local') {
-    process.stderr.write(`robotyard task create: --landing must be 'pr' or 'local' (got: ${landing})\n`);
+    process.stderr.write(`robot task create: --landing must be 'pr' or 'local' (got: ${landing})\n`);
     process.exit(64);
   }
   if (todo !== undefined && todo !== null && !/^[1-9]\d*$/.test(todo)) {
-    process.stderr.write(`robotyard task create: --todo must be a TO DO item id (got: ${todo})\n`);
+    process.stderr.write(`robot task create: --todo must be a TO DO item id (got: ${todo})\n`);
     process.exit(64);
   }
 
@@ -2211,13 +2211,13 @@ async function cmdTaskCreate(argv) {
 
   const j = await http('POST', '/api/tasks', body);
   // stderr: stdout stays the task's JSON, which scripts pipe to `jq`.
-  for (const warning of j.warnings ?? []) process.stderr.write(`timon: warning: ${warning}\n`);
+  for (const warning of j.warnings ?? []) process.stderr.write(`robot: warning: ${warning}\n`);
   process.stdout.write(JSON.stringify(j.task, null, 2) + '\n');
 }
 
 async function cmdTaskDone(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard task done <id> [--comment TEXT | --comment-file PATH | --comment-stdin] [--merged-sha SHA] [--summary TEXT]\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot task done <id> [--comment TEXT | --comment-file PATH | --comment-stdin] [--merged-sha SHA] [--summary TEXT]\n'); process.exit(64); }
   // Comment: --comment TEXT (inline, short) OR --comment-file PATH OR
   // --comment-stdin (reads stdin). The last two avoid any shell-quoting
   // truncation when the agent produces a long done_comment (e.g. a verbose
@@ -2231,7 +2231,7 @@ async function cmdTaskDone(argv) {
   if (comment === undefined && commentFile) {
     comment = fs.readFileSync(commentFile, 'utf8');
   } else if (comment === undefined && wantStdin) {
-    if (process.stdin.isTTY) { process.stderr.write('timon: --comment-stdin requires piped input\n'); process.exit(64); }
+    if (process.stdin.isTTY) { process.stderr.write('robot: --comment-stdin requires piped input\n'); process.exit(64); }
     comment = await readAll(process.stdin);
   }
   const mergedSha = takeFlag(argv, 'merged-sha');
@@ -2240,7 +2240,7 @@ async function cmdTaskDone(argv) {
   // DONE. The orchestrator's merge guard refuses a type='merge' task's DONE
   // transition without merged_commit_sha: the reverse order would make the
   // legitimate transition fail (degraded to BLOCKED). The branch can be
-  // cleaned up afterward via `robotyard worktree dispose`, the audit trail
+  // cleaned up afterward via `robot worktree dispose`, the audit trail
   // remains via the sha + DB events.
   if (mergedSha) {
     await http('POST', `/api/tasks/${id}/merged-sha`, { sha: mergedSha });
@@ -2264,7 +2264,7 @@ async function cmdTaskMarkMerged(argv) {
   const sha = takeFlag(argv, 'sha');
   const comment = takeFlag(argv, 'comment');
   if (!id || !sha) {
-    process.stderr.write('usage: robotyard task mark-merged <id> --sha SHA [--comment TEXT]\n');
+    process.stderr.write('usage: robot task mark-merged <id> --sha SHA [--comment TEXT]\n');
     process.exit(64);
   }
   const j = await http('POST', `/api/tasks/${encodeURIComponent(id)}/mark-merged`, { sha, ...(comment ? { comment } : {}) });
@@ -2280,7 +2280,7 @@ async function cmdTaskAttach(argv) {
   const id = argv[0] && !argv[0].startsWith('--') ? argv.shift() : undefined;
   const series = takeFlag(argv, 'series');
   if (!id || !series) {
-    process.stderr.write('usage: robotyard task attach <id> --series ID|current\n');
+    process.stderr.write('usage: robot task attach <id> --series ID|current\n');
     process.exit(64);
   }
   const j = await http('POST', `/api/tasks/${encodeURIComponent(id)}/attach-series`, { series });
@@ -2298,7 +2298,7 @@ async function readClosingComment(argv) {
     : false;
   if (comment === undefined && commentFile) return fs.readFileSync(commentFile, 'utf8');
   if (comment === undefined && wantStdin) {
-    if (process.stdin.isTTY) { process.stderr.write('timon: --comment-stdin requires piped input\n'); process.exit(64); }
+    if (process.stdin.isTTY) { process.stderr.write('robot: --comment-stdin requires piped input\n'); process.exit(64); }
     return await readAll(process.stdin);
   }
   return comment;
@@ -2309,7 +2309,7 @@ async function readClosingComment(argv) {
  * server-side (X-TIMON-Mission, sent on every call by `timonHeaders`), so there
  * is no id to copy from the brief — that was the first cause of a task never
  * being closed. The comment is mandatory: the daemon refuses a mute closure.
- * `robotyard task done` stays valid, it is just the variant that requires an id.
+ * `robot task done` stays valid, it is just the variant that requires an id.
  */
 async function cmdTaskMarkAsDone(argv) {
   const id = argv[0] && !argv[0].startsWith('--') ? argv.shift() : undefined;
@@ -2318,7 +2318,7 @@ async function cmdTaskMarkAsDone(argv) {
   const mergedSha = takeFlag(argv, 'merged-sha');
   const summary = takeFlag(argv, 'summary');
   if (!comment) {
-    process.stderr.write('usage: robotyard task mark-as-done [id] --comment TEXT | --comment-file PATH | --comment-stdin\n' +
+    process.stderr.write('usage: robot task mark-as-done [id] --comment TEXT | --comment-file PATH | --comment-stdin\n' +
       '       [--verdict pass|changes_requested] [--merged-sha SHA] [--summary TEXT]\n');
     process.exit(64);
   }
@@ -2335,7 +2335,7 @@ async function cmdTaskMarkAsDone(argv) {
 async function cmdTaskMarkAsFailed(argv) {
   const id = argv[0] && !argv[0].startsWith('--') ? argv.shift() : undefined;
   const reason = takeFlag(argv, 'reason');
-  if (!reason) { process.stderr.write('usage: robotyard task mark-as-failed [id] --reason TEXT\n'); process.exit(64); }
+  if (!reason) { process.stderr.write('usage: robot task mark-as-failed [id] --reason TEXT\n'); process.exit(64); }
   const body = { outcome: 'failed', reason };
   if (id) body.id = id;
   const j = await http('POST', '/api/tasks/close', body);
@@ -2344,16 +2344,16 @@ async function cmdTaskMarkAsFailed(argv) {
 
 async function cmdTaskBlock(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard task block <id> --reason ...\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot task block <id> --reason ...\n'); process.exit(64); }
   const reason = takeFlag(argv, 'reason');
-  if (!reason) { process.stderr.write('timon task block: --reason is required\n'); process.exit(64); }
+  if (!reason) { process.stderr.write('robot task block: --reason is required\n'); process.exit(64); }
   await http('PUT', `/api/tasks/${id}`, { status: 'BLOCKED', blocked_reason: reason });
   process.stdout.write(`task ${id} → BLOCKED (${reason})\n`);
 }
 
 async function cmdTaskUpdate(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard task update <id> [--status ...] [--priority N] [--title ...] [--scheduled ISO | --clear-scheduled]\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot task update <id> [--status ...] [--priority N] [--title ...] [--scheduled ISO | --clear-scheduled]\n'); process.exit(64); }
   const fields = {};
   const status = takeFlag(argv, 'status');
   const priority = takeFlag(argv, 'priority');
@@ -2402,7 +2402,7 @@ async function cmdTaskUpdate(argv) {
 async function cmdTaskDelete(argv) {
   const chain = argv.includes('--chain');
   const id = argv.find((a) => a !== '--chain');
-  if (!id) { process.stderr.write('usage: robotyard task delete <id> [--chain]\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot task delete <id> [--chain]\n'); process.exit(64); }
   const j = await http('DELETE', `/api/tasks/${encodeURIComponent(id)}${chain ? '?chain=1' : ''}`);
   const count = Array.isArray(j?.deleted) ? j.deleted.length : 1;
   process.stdout.write(count > 1 ? `task ${id} and ${count - 1} chain task(s) deleted\n` : `task ${id} deleted\n`);
@@ -2424,7 +2424,7 @@ async function cmdTask(argv) {
     case 'delete':  return cmdTaskDelete(rest);
     case 'rm':      return cmdTaskDelete(rest);
     default:
-      process.stderr.write('usage: robotyard task <list|get|create|done|block|mark-as-done|mark-as-failed|mark-merged|attach|update|delete> …\n');
+      process.stderr.write('usage: robot task <list|get|create|done|block|mark-as-done|mark-as-failed|mark-merged|attach|update|delete> …\n');
       process.exit(64);
   }
 }
@@ -2450,7 +2450,7 @@ async function cmdBackends(argv) {
 /* ─── series fallback plan ─── */
 
 /**
- * `robotyard series fallback` — which backend takes over, and for WHOM, when
+ * `robot series fallback` — which backend takes over, and for WHOM, when
  * quota runs out mid-chantier.
  *
  * Three scopes suffice in practice:
@@ -2493,7 +2493,7 @@ async function cmdSeriesFallback(argv) {
     const group = takeFlag(rest, 'group');
     if (!scope) {
       process.stderr.write(
-        'usage: robotyard series fallback set --scope orchestrator|code|review|merge|doc|chore|* \n' +
+        'usage: robot series fallback set --scope orchestrator|code|review|merge|doc|chore|* \n' +
         '         --backend NAME [--model SLUG] [--group NAME] [--series ID] [--no-apply]\n' +
         '       --backend none  → this scope does not fall back (failure accepted)\n' +
         '       --group NAME    → rule of ONE group of volets of the plan (never with orchestrator)\n' +
@@ -2528,18 +2528,18 @@ async function cmdSeriesFallback(argv) {
   if (sub === 'clear') {
     const scope = takeFlag(rest, 'scope');
     const group = takeFlag(rest, 'group');
-    if (!scope) { process.stderr.write('usage: robotyard series fallback clear --scope SCOPE [--group NAME] [--series ID]\n'); process.exit(64); }
+    if (!scope) { process.stderr.write('usage: robot series fallback clear --scope SCOPE [--group NAME] [--series ID]\n'); process.exit(64); }
     const query = group ? `?group=${encodeURIComponent(group)}` : '';
     const out = await http('DELETE', `/api/series/${encodeURIComponent(series)}/fallbacks/${encodeURIComponent(scope)}${query}`);
     process.stdout.write(`series ${out.series_id}: rule ${scope}${group ? ` [group ${group}]` : ''} removed\n`);
     return;
   }
-  process.stderr.write('usage: robotyard series fallback <list|set|clear> …\n');
+  process.stderr.write('usage: robot series fallback <list|set|clear> …\n');
   process.exit(64);
 }
 
 /**
- * `robotyard series role` — backend/model of a task type for ONE series.
+ * `robot series role` — backend/model of a task type for ONE series.
  *
  * The series planner's per-role picks land here rather than in `roles.json`:
  * the project default must not change because one chantier wanted another
@@ -2570,7 +2570,7 @@ async function cmdSeriesRole(argv) {
     const group = takeFlag(rest, 'group');
     if (!scope || (!backend && !model)) {
       process.stderr.write(
-        'usage: robotyard series role set --scope code|review|merge|research|doc|chore\n' +
+        'usage: robot series role set --scope code|review|merge|research|doc|chore\n' +
         '         [--backend NAME] [--model SLUG] [--group NAME] [--series ID]   (at least one of backend/model)\n' +
         '       --group NAME → choice of ONE group of volets of the plan (tasks created with --plan-group)\n');
       process.exit(64);
@@ -2585,13 +2585,13 @@ async function cmdSeriesRole(argv) {
   if (sub === 'clear') {
     const scope = takeFlag(rest, 'scope');
     const group = takeFlag(rest, 'group');
-    if (!scope) { process.stderr.write('usage: robotyard series role clear --scope SCOPE [--group NAME] [--series ID]\n'); process.exit(64); }
+    if (!scope) { process.stderr.write('usage: robot series role clear --scope SCOPE [--group NAME] [--series ID]\n'); process.exit(64); }
     const query = group ? `?group=${encodeURIComponent(group)}` : '';
     const out = await http('DELETE', `/api/series/${encodeURIComponent(series)}/roles/${encodeURIComponent(scope)}${query}`);
     process.stdout.write(`series ${out.series_id}: role ${scope}${group ? ` [group ${group}]` : ''} removed${group ? '' : ' (project roles apply)'}\n`);
     return;
   }
-  process.stderr.write('usage: robotyard series role <list|set|clear> …\n');
+  process.stderr.write('usage: robot series role <list|set|clear> …\n');
   process.exit(64);
 }
 
@@ -2601,7 +2601,7 @@ async function cmdSeries(argv) {
     case 'fallback': return cmdSeriesFallback(rest);
     case 'role': return cmdSeriesRole(rest);
     default:
-      process.stderr.write('usage: robotyard series <fallback|role> <list|set|clear> …\n');
+      process.stderr.write('usage: robot series <fallback|role> <list|set|clear> …\n');
       process.exit(64);
   }
 }
@@ -2609,7 +2609,7 @@ async function cmdSeries(argv) {
 /* ─── worktrees ─── */
 async function cmdWorktreeInfo(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard worktree info <task-id>\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot worktree info <task-id>\n'); process.exit(64); }
   const j = await http('GET', `/api/tasks/${id}`);
   const t = j.task;
   if (!t) { process.stderr.write('task not found\n'); process.exit(2); }
@@ -2624,7 +2624,7 @@ async function cmdWorktreeInfo(argv) {
 
 async function cmdWorktreeCreate(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard worktree create <task-id> [--base BRANCH]\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot worktree create <task-id> [--base BRANCH]\n'); process.exit(64); }
   const base = takeFlag(argv, 'base');
   const j = await http('POST', `/api/tasks/${id}/worktree`, base ? { base } : {});
   process.stdout.write(JSON.stringify(j.worktree, null, 2) + '\n');
@@ -2632,7 +2632,7 @@ async function cmdWorktreeCreate(argv) {
 
 async function cmdWorktreeDispose(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard worktree dispose <task-id>\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot worktree dispose <task-id>\n'); process.exit(64); }
   // `--force` is still accepted from older scripts; the daemon never forces a removal.
   const j = await http('DELETE', `/api/tasks/${id}/worktree`);
   process.stdout.write(`worktree for task ${id}: ${j.disposed ? 'disposed' : 'no-op (none attached)'}\n`);
@@ -2646,14 +2646,14 @@ async function cmdWorktree(argv) {
     case 'dispose': return cmdWorktreeDispose(rest);
     case 'rm':      return cmdWorktreeDispose(rest);
     default:
-      process.stderr.write('usage: robotyard worktree <info|create|dispose> <task-id> …\n');
+      process.stderr.write('usage: robot worktree <info|create|dispose> <task-id> …\n');
       process.exit(64);
   }
 }
 
 /* ─── pull requests (a job landing through one) ─── */
 const PR_OPEN_USAGE =
-  'usage: robotyard pr open <task-id|series-id> --title TEXT [--body TEXT | --body-file PATH]\n';
+  'usage: robot pr open <task-id|series-id> --title TEXT [--body TEXT | --body-file PATH]\n';
 
 async function cmdPrOpen(argv) {
   const title = takeFlag(argv, 'title');
@@ -2677,7 +2677,7 @@ async function cmdPrOpen(argv) {
     // Shown like `http` does, without sending the request again: a second
     // call would run every check, and possibly the push, a second time.
     const text = typeof asTask.body === 'string' ? asTask.body : JSON.stringify(asTask.body);
-    process.stderr.write(`robotyard POST ${taskPath} → ${asTask.status}\n`);
+    process.stderr.write(`robot POST ${taskPath} → ${asTask.status}\n`);
     const line = refusalText(text);
     if (line !== text) process.stderr.write(`${line}\n`);
     process.stderr.write(`${text}\n`);
@@ -2687,7 +2687,7 @@ async function cmdPrOpen(argv) {
 }
 
 const PR_LAND_USAGE =
-  'usage: robotyard pr land <job-id|series-id> [--title TEXT] [--body TEXT | --body-file PATH]\n';
+  'usage: robot pr land <job-id|series-id> [--title TEXT] [--body TEXT | --body-file PATH]\n';
 
 /** Lands a job kept on its branch: merged locally, or its pull request opened. */
 async function cmdPrLand(argv) {
@@ -2709,7 +2709,7 @@ async function cmdPrLand(argv) {
 
 /**
  * The integration branch of a sequential job, and the pilot's worktree on it.
- * `robotyard job branch` is the same command under a name that also fits a
+ * `robot job branch` is the same command under a name that also fits a
  * project merging locally, where no pull request is ever opened.
  */
 async function cmdJobBranch(argv, usage) {
@@ -2723,15 +2723,15 @@ async function cmdJobBranch(argv, usage) {
   process.stdout.write(JSON.stringify(j, null, 2) + '\n');
 }
 
-const PR_BRANCH_USAGE = 'usage: robotyard pr branch <branch> [--series ID]\n';
-const JOB_BRANCH_USAGE = 'usage: robotyard job branch <branch> [--series ID]\n';
+const PR_BRANCH_USAGE = 'usage: robot pr branch <branch> [--series ID]\n';
+const JOB_BRANCH_USAGE = 'usage: robot job branch <branch> [--series ID]\n';
 
 async function cmdJob(argv) {
   const [sub, ...rest] = argv;
   switch (sub) {
     case 'branch': return cmdJobBranch(rest, JOB_BRANCH_USAGE);
     default:
-      process.stderr.write('usage: robotyard job branch <branch> [--series ID]\n');
+      process.stderr.write('usage: robot job branch <branch> [--series ID]\n');
       process.exit(64);
   }
 }
@@ -2743,9 +2743,9 @@ async function cmdPr(argv) {
     case 'branch': return cmdJobBranch(rest, PR_BRANCH_USAGE);
     case 'land': return cmdPrLand(rest);
     default:
-      process.stderr.write('usage: robotyard pr open <task-id|series-id> --title TEXT [--body TEXT | --body-file PATH]\n');
-      process.stderr.write('usage: robotyard pr land <job-id|series-id> [--title TEXT] [--body TEXT | --body-file PATH]\n');
-      process.stderr.write('usage: robotyard pr branch <branch> [--series ID]\n');
+      process.stderr.write('usage: robot pr open <task-id|series-id> --title TEXT [--body TEXT | --body-file PATH]\n');
+      process.stderr.write('usage: robot pr land <job-id|series-id> [--title TEXT] [--body TEXT | --body-file PATH]\n');
+      process.stderr.write('usage: robot pr branch <branch> [--series ID]\n');
       process.exit(64);
   }
 }
@@ -2759,7 +2759,7 @@ async function cmdProjectList() {
 
 async function cmdProjectRoles(argv) {
   const slug = argv[0];
-  if (!slug) { process.stderr.write('usage: robotyard project roles <slug>\n'); process.exit(64); }
+  if (!slug) { process.stderr.write('usage: robot project roles <slug>\n'); process.exit(64); }
   const j = await http('GET', `/api/projects/${encodeURIComponent(slug)}/roles`);
   process.stdout.write(JSON.stringify(j.roles, null, 2) + '\n');
 }
@@ -2772,9 +2772,9 @@ async function cmdProjectSetRole(argv) {
   const permission = takeFlag(argv, 'permission-mode');
   const [slug, role, agent] = argv;
   if (!slug || !role || agent === undefined) {
-    process.stderr.write('usage: robotyard project set-role <slug> <code|review|merge|research|doc|chore> <agent-name>\n' +
+    process.stderr.write('usage: robot project set-role <slug> <code|review|merge|research|doc|chore> <agent-name>\n' +
       '       [--backend NAME] [--model SLUG] [--permission-mode default|acceptEdits|bypassPermissions]\n' +
-      '       timon project set-role <slug> <role> ""   (to clear)\n');
+      '       robot project set-role <slug> <role> ""   (to clear)\n');
     process.exit(64);
   }
   await assertBackend('project set-role', backend);
@@ -2795,17 +2795,17 @@ const INTEGRATION_FLAGS = [
 ];
 const INTEGRATION_NULLABLE = new Set(['account', 'gh_config_dir', 'remote_url']);
 const INTEGRATION_USAGE =
-  'usage: robotyard project set-integration <slug> [--mode local|pr] [--remote NAME] [--target BRANCH]\n' +
+  'usage: robot project set-integration <slug> [--mode local|pr] [--remote NAME] [--target BRANCH]\n' +
   '       [--forge github] [--account LOGIN] [--gh-config-dir ABSOLUTE_PATH] [--branch-prefix PREFIX/]\n' +
   '       [--remote-url PUSH_URL]\n' +
-  '       timon project set-integration <slug> --reset   (back to the local merge)\n';
+  '       robot project set-integration <slug> --reset   (back to the local merge)\n';
 
 async function cmdProjectGetIntegration(argv) {
   const check = argv.includes('--check');
   const rest = argv.filter((a) => a !== '--check');
   const slug = rest[0];
   if (!slug || rest.length > 1) {
-    process.stderr.write('usage: robotyard project get-integration <slug> [--check]\n');
+    process.stderr.write('usage: robot project get-integration <slug> [--check]\n');
     process.exit(64);
   }
   const path = `/api/projects/${encodeURIComponent(slug)}/integration`;
@@ -2846,7 +2846,7 @@ async function cmdProjectWrite(verb, argv) {
   }
   const slug = rest[0];
   if (!slug || rest.length > 1) {
-    process.stderr.write(`usage: robotyard project ${verb} <slug> [--name TEXT] [--cwd PATH] [--workspace NAME] [--create-workspace]\n` +
+    process.stderr.write(`usage: robot project ${verb} <slug> [--name TEXT] [--cwd PATH] [--workspace NAME] [--create-workspace]\n` +
       '       [--color #RRGGBB] [--icon TEXT] [--speech TEXT] [--kind TEXT] [--status TEXT]\n');
     process.exit(64);
   }
@@ -2862,7 +2862,7 @@ async function cmdProjectWrite(verb, argv) {
 async function cmdWorkspace(argv) {
   const [sub, ...rest] = argv;
   if (sub !== 'list') {
-    process.stderr.write('usage: robotyard workspace list [--json]\n');
+    process.stderr.write('usage: robot workspace list [--json]\n');
     process.exit(64);
   }
   const j = await http('GET', '/api/workspaces');
@@ -2891,7 +2891,7 @@ async function cmdProject(argv) {
       return;
     }
     default:
-      process.stderr.write('usage: robotyard project <list|roles|set-role|get-integration|set-integration|create|update|demo> …\n');
+      process.stderr.write('usage: robot project <list|roles|set-role|get-integration|set-integration|create|update|demo> …\n');
       process.exit(64);
   }
 }
@@ -2906,13 +2906,13 @@ async function cmdMsgSend(argv) {
   const payload = joinRest(argv, 1).trim();
   if (!to || !payload) {
     process.stderr.write(
-      'usage: robotyard msg send <to_agent> <payload...>\n' +
+      'usage: robot msg send <to_agent> <payload...>\n' +
       '       [--kind msg|request|response] [--in-reply-to <msg_id>] [--to-mission <mid>]\n',
     );
     process.exit(64);
   }
   if (!process.env.TIMON_MISSION_ID) {
-    process.stderr.write('timon msg send: TIMON_MISSION_ID required (must run inside an agent)\n');
+    process.stderr.write('robot msg send: TIMON_MISSION_ID required (must run inside an agent)\n');
     process.exit(64);
   }
   const body = { to_agent: to, payload };
@@ -2930,7 +2930,7 @@ async function cmdMsgRecv(argv) {
   const limit = takeFlag(argv, 'limit');
   const to = takeFlag(argv, 'to') || process.env.TIMON_AGENT;
   if (!to) {
-    process.stderr.write('timon msg recv: --to <agent> required (or set TIMON_AGENT)\n');
+    process.stderr.write('robot msg recv: --to <agent> required (or set TIMON_AGENT)\n');
     process.exit(64);
   }
   const qs = new URLSearchParams({ to, status });
@@ -2943,7 +2943,7 @@ async function cmdMsgRecv(argv) {
 async function cmdMsgPick(argv) {
   const id = argv[0];
   if (!id) {
-    process.stderr.write('usage: robotyard msg pick <message_id>\n');
+    process.stderr.write('usage: robot msg pick <message_id>\n');
     process.exit(64);
   }
   const j = await http('POST', `/api/messages/${encodeURIComponent(id)}/pick`);
@@ -2954,13 +2954,13 @@ async function cmdMsgReply(argv) {
   const id = argv.shift();
   const payload = joinRest(argv, 0).trim();
   if (!id || !payload) {
-    process.stderr.write('usage: robotyard msg reply <message_id> <payload...>\n');
+    process.stderr.write('usage: robot msg reply <message_id> <payload...>\n');
     process.exit(64);
   }
   const ref = await http('GET', `/api/messages/${encodeURIComponent(id)}`);
   const orig = ref.message;
   if (!orig) {
-    process.stderr.write(`robotyard msg reply: message ${id} not found\n`);
+    process.stderr.write(`robot msg reply: message ${id} not found\n`);
     process.exit(2);
   }
   const body = {
@@ -2982,7 +2982,7 @@ async function cmdMsg(argv) {
     case 'pick':  return cmdMsgPick(rest);
     case 'reply': return cmdMsgReply(rest);
     default:
-      process.stderr.write('usage: robotyard msg <send|recv|pick|reply> …\n');
+      process.stderr.write('usage: robot msg <send|recv|pick|reply> …\n');
       process.exit(64);
   }
 }
@@ -2996,7 +2996,7 @@ async function cmdPipelineList() {
 
 async function cmdPipelineGet(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard pipeline get <id>\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot pipeline get <id>\n'); process.exit(64); }
   const j = await http('GET', `/api/pipelines/${encodeURIComponent(id)}`);
   process.stdout.write(JSON.stringify(j.pipeline, null, 2) + '\n');
 }
@@ -3007,7 +3007,7 @@ async function cmdPipelineCreate(argv) {
   const file = takeFlag(argv, 'file');
   if (!name || !file) {
     process.stderr.write(
-      'usage: robotyard pipeline create --name TEXT --file PATH [--description D]\n' +
+      'usage: robot pipeline create --name TEXT --file PATH [--description D]\n' +
       '       (--file points to a JSON file with the pipeline definition: { steps: [...] })\n',
     );
     process.exit(64);
@@ -3025,7 +3025,7 @@ async function cmdPipelineRun(argv) {
   const id = argv.shift();
   const inputRaw = takeFlag(argv, 'input');
   const inputFile = takeFlag(argv, 'input-file');
-  if (!id) { process.stderr.write('usage: robotyard pipeline run <id> [--input JSON | --input-file PATH]\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot pipeline run <id> [--input JSON | --input-file PATH]\n'); process.exit(64); }
   let input = {};
   if (inputFile) input = JSON.parse(fs.readFileSync(inputFile, 'utf8'));
   else if (inputRaw) input = JSON.parse(inputRaw);
@@ -3035,14 +3035,14 @@ async function cmdPipelineRun(argv) {
 
 async function cmdPipelineRunStatus(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard pipeline run-status <run_id>\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot pipeline run-status <run_id>\n'); process.exit(64); }
   const j = await http('GET', `/api/pipelines/runs/${encodeURIComponent(id)}`);
   process.stdout.write(JSON.stringify(j, null, 2) + '\n');
 }
 
 async function cmdPipelineDelete(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard pipeline delete <id>\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot pipeline delete <id>\n'); process.exit(64); }
   await http('DELETE', `/api/pipelines/${encodeURIComponent(id)}`);
   process.stdout.write(`pipeline ${id} deleted\n`);
 }
@@ -3058,7 +3058,7 @@ async function cmdPipeline(argv) {
     case 'delete':
     case 'rm':         return cmdPipelineDelete(rest);
     default:
-      process.stderr.write('usage: robotyard pipeline <list|get|create|run|run-status|delete> …\n');
+      process.stderr.write('usage: robot pipeline <list|get|create|run|run-status|delete> …\n');
       process.exit(64);
   }
 }
@@ -3093,7 +3093,7 @@ async function cmdRoutineCreate(argv) {
   const extras = routineExtras(argv);
   if (!name || !agent || !cron || !prompt) {
     process.stderr.write(
-      'usage: robotyard routine create --name TEXT --agent NAME --cron EXPR --prompt TEXT\n' +
+      'usage: robot routine create --name TEXT --agent NAME --cron EXPR --prompt TEXT\n' +
       '       [--type code|review|merge|research|doc|chore] [--project SLUG] [--enabled true|false]\n' +
       '       [--extra-mcp m1,m2] [--extra-skills s1,s2] [--allow t1,t2]\n',
     );
@@ -3114,7 +3114,7 @@ async function cmdRoutineCreate(argv) {
 
 async function cmdRoutineUpdate(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard routine update <id> [--name ...] [--cron ...] [--enabled true|false] ...\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot routine update <id> [--name ...] [--cron ...] [--enabled true|false] ...\n'); process.exit(64); }
   const fields = {};
   const name = takeFlag(argv, 'name');
   const agent = takeFlag(argv, 'agent');
@@ -3138,7 +3138,7 @@ async function cmdRoutineUpdate(argv) {
 
 async function cmdRoutineDelete(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard routine delete <id>\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot routine delete <id>\n'); process.exit(64); }
   await http('DELETE', `/api/routines/${id}`);
   process.stdout.write(`routine ${id} deleted\n`);
 }
@@ -3152,7 +3152,7 @@ async function cmdRoutine(argv) {
     case 'delete':
     case 'rm':     return cmdRoutineDelete(rest);
     default:
-      process.stderr.write('usage: robotyard routine <list|create|update|delete> …\n');
+      process.stderr.write('usage: robot routine <list|create|update|delete> …\n');
       process.exit(64);
   }
 }
@@ -3194,7 +3194,7 @@ async function cmdTriggerList(argv) {
 }
 
 async function cmdTriggerCreate(argv) {
-  const usage = 'usage: robotyard trigger create --source schedule|webhook|event --name TEXT ' +
+  const usage = 'usage: robot trigger create --source schedule|webhook|event --name TEXT ' +
     '[--cron EXPR [--tz ZONE] | --slug NAME --auth SCHEME | --event KIND] [--filter JSON] ' +
     '(--action JSON ... | --todo TEXT [--project SLUG] | --notify TITLE | --task-agent NAME --prompt TEXT\n' +
     '  | --script BIN [--arg A ...] --cwd DIR [--env SECRET ...] [--timeout SECONDS] [--allow-overlap] [--no-failure-alert])\n';
@@ -3261,7 +3261,7 @@ async function cmdTriggerCreate(argv) {
 
 async function cmdTriggerTest(argv) {
   const ref = argv.shift();
-  if (!ref) { process.stderr.write('usage: robotyard trigger test <id|slug> [--payload JSON] [--header Name:Value ...] [--execute]\n'); process.exit(64); }
+  if (!ref) { process.stderr.write('usage: robot trigger test <id|slug> [--payload JSON] [--header Name:Value ...] [--execute]\n'); process.exit(64); }
   const payload = takeFlag(argv, 'payload');
   const headers = {};
   for (const raw of takeAll(argv, 'header')) {
@@ -3288,7 +3288,7 @@ async function cmdTriggerProposals(argv) {
 
 async function cmdTriggerDecide(decision, argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write(`usage: robotyard trigger ${decision} <proposal-id>\n`); process.exit(64); }
+  if (!id) { process.stderr.write(`usage: robot trigger ${decision} <proposal-id>\n`); process.exit(64); }
   const j = await http('POST', `/api/triggers/proposals/${encodeURIComponent(id)}/${decision}`);
   if (j.trigger) process.stdout.write(`trigger ${j.trigger.id} created (${j.trigger.name})\n`);
   else process.stdout.write(`proposal ${id} ${j.proposal.status}\n`);
@@ -3296,7 +3296,7 @@ async function cmdTriggerDecide(decision, argv) {
 
 async function cmdTriggerApproveScript(argv) {
   const ref = argv[0];
-  if (!ref) { process.stderr.write('usage: robotyard trigger approve-script <id|slug>\n'); process.exit(64); }
+  if (!ref) { process.stderr.write('usage: robot trigger approve-script <id|slug>\n'); process.exit(64); }
   const id = await resolveTriggerId(ref);
   const j = await http('POST', `/api/triggers/${encodeURIComponent(id)}/approve-script`);
   process.stdout.write(`trigger ${id}: scripts approved as they are now\n`);
@@ -3307,7 +3307,7 @@ async function cmdTriggerApproveScript(argv) {
 
 async function cmdTriggerRemove(argv) {
   const ref = argv[0];
-  if (!ref) { process.stderr.write('usage: robotyard trigger remove <id|slug>\n'); process.exit(64); }
+  if (!ref) { process.stderr.write('usage: robot trigger remove <id|slug>\n'); process.exit(64); }
   const id = await resolveTriggerId(ref);
   await http('DELETE', `/api/triggers/${encodeURIComponent(id)}`);
   process.stdout.write(`trigger ${id} removed\n`);
@@ -3326,7 +3326,7 @@ async function cmdTrigger(argv) {
     case 'remove':
     case 'rm':     return cmdTriggerRemove(rest);
     default:
-      process.stderr.write('usage: robotyard trigger <list|create|test|remove|proposals|approve|reject|approve-script> …\n');
+      process.stderr.write('usage: robot trigger <list|create|test|remove|proposals|approve|reject|approve-script> …\n');
       process.exit(64);
   }
 }
@@ -3335,11 +3335,11 @@ async function cmdTrigger(argv) {
 async function cmdWorkflow(argv) {
   const [sub, ...rest] = argv;
   if (sub === 'list') { const j = await http('GET', '/api/workflows'); process.stdout.write(JSON.stringify(j.workflows, null, 2) + '\n'); return; }
-  if (sub === 'get') { if (!rest[0]) throw new Error('usage: robotyard workflow get <slug>'); const j = await http('GET', `/api/workflows/${encodeURIComponent(rest[0])}`); process.stdout.write(JSON.stringify(j.workflow, null, 2) + '\n'); return; }
-  if (sub === 'create') { const file = takeFlag(rest, 'file'); if (!file) throw new Error('usage: robotyard workflow create --file FILE'); const fs = await import('node:fs/promises'); const body = JSON.parse(await fs.readFile(file, 'utf8')); const j = await http('POST', '/api/workflows', body); process.stdout.write(JSON.stringify(j.workflow, null, 2) + '\n'); return; }
-  if (sub === 'publish') { if (!rest[0]) throw new Error('usage: robotyard workflow publish <slug>'); const j = await http('POST', `/api/workflows/${encodeURIComponent(rest[0])}/publish`); process.stdout.write(JSON.stringify(j, null, 2) + '\n'); return; }
+  if (sub === 'get') { if (!rest[0]) throw new Error('usage: robot workflow get <slug>'); const j = await http('GET', `/api/workflows/${encodeURIComponent(rest[0])}`); process.stdout.write(JSON.stringify(j.workflow, null, 2) + '\n'); return; }
+  if (sub === 'create') { const file = takeFlag(rest, 'file'); if (!file) throw new Error('usage: robot workflow create --file FILE'); const fs = await import('node:fs/promises'); const body = JSON.parse(await fs.readFile(file, 'utf8')); const j = await http('POST', '/api/workflows', body); process.stdout.write(JSON.stringify(j.workflow, null, 2) + '\n'); return; }
+  if (sub === 'publish') { if (!rest[0]) throw new Error('usage: robot workflow publish <slug>'); const j = await http('POST', `/api/workflows/${encodeURIComponent(rest[0])}/publish`); process.stdout.write(JSON.stringify(j, null, 2) + '\n'); return; }
   if (sub === 'approve-script') {
-    if (!rest[0]) throw new Error('usage: robotyard workflow approve-script <slug>');
+    if (!rest[0]) throw new Error('usage: robot workflow approve-script <slug>');
     const j = await http('POST', `/api/workflows/${encodeURIComponent(rest[0])}/approve-script`);
     process.stdout.write(`workflow ${j.workflow?.slug ?? rest[0]}: scripts approved as they are now\n`);
     for (const pin of j.approved ?? []) {
@@ -3347,13 +3347,13 @@ async function cmdWorkflow(argv) {
     }
     return;
   }
-  if (sub === 'run') { const slug = rest[0]; const input = takeFlag(rest, 'input'); if (!slug) throw new Error('usage: robotyard workflow run <slug> [--input JSON]'); const j = await http('POST', `/api/workflows/${encodeURIComponent(slug)}/run`, { input: input ? JSON.parse(input) : {} }); process.stdout.write(JSON.stringify(j.run, null, 2) + '\n'); return; }
-  if (sub === 'runs') { if (!rest[0]) throw new Error('usage: robotyard workflow runs <slug>'); const j = await http('GET', `/api/workflows/${encodeURIComponent(rest[0])}/runs`); process.stdout.write(JSON.stringify(j.runs, null, 2) + '\n'); return; }
-  if (sub === 'status') { if (!rest[0]) throw new Error('usage: robotyard workflow status <runId>'); const j = await http('GET', `/api/workflows/runs/${encodeURIComponent(rest[0])}`); process.stdout.write(JSON.stringify(j, null, 2) + '\n'); return; }
-  if (sub === 'cancel') { if (!rest[0]) throw new Error('usage: robotyard workflow cancel <runId>'); const j = await http('POST', `/api/workflows/runs/${encodeURIComponent(rest[0])}/cancel`); process.stdout.write(JSON.stringify(j, null, 2) + '\n'); return; }
-  if (sub === 'import') { const kind = rest[0]; const id = rest[1]; if (!id || !['pipeline', 'agent', 'routine'].includes(kind)) throw new Error('usage: robotyard workflow import <pipeline|agent|routine> <id>'); const j = await http('POST', `/api/workflows/import/${kind}/${encodeURIComponent(id)}`); process.stdout.write(JSON.stringify(j.workflow, null, 2) + '\n'); return; }
-  if (sub === 'node' && rest[0] === 'done') { const output = takeFlag(rest, 'output'); const route = takeFlag(rest, 'route'); const runId = process.env.TIMON_WORKFLOW_RUN_ID; const nodeId = process.env.TIMON_WORKFLOW_NODE_ID; if (!runId || !nodeId || !output) throw new Error('usage: robotyard workflow node done --output JSON [--route PORT]'); const j = await http('POST', `/api/workflows/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/done`, { output: JSON.parse(output), ...(route ? { route } : {}) }); process.stdout.write(JSON.stringify(j, null, 2) + '\n'); return; }
-  throw new Error('usage: robotyard workflow <list|get|create|publish|approve-script|run|runs|status|cancel|import|node done> …');
+  if (sub === 'run') { const slug = rest[0]; const input = takeFlag(rest, 'input'); if (!slug) throw new Error('usage: robot workflow run <slug> [--input JSON]'); const j = await http('POST', `/api/workflows/${encodeURIComponent(slug)}/run`, { input: input ? JSON.parse(input) : {} }); process.stdout.write(JSON.stringify(j.run, null, 2) + '\n'); return; }
+  if (sub === 'runs') { if (!rest[0]) throw new Error('usage: robot workflow runs <slug>'); const j = await http('GET', `/api/workflows/${encodeURIComponent(rest[0])}/runs`); process.stdout.write(JSON.stringify(j.runs, null, 2) + '\n'); return; }
+  if (sub === 'status') { if (!rest[0]) throw new Error('usage: robot workflow status <runId>'); const j = await http('GET', `/api/workflows/runs/${encodeURIComponent(rest[0])}`); process.stdout.write(JSON.stringify(j, null, 2) + '\n'); return; }
+  if (sub === 'cancel') { if (!rest[0]) throw new Error('usage: robot workflow cancel <runId>'); const j = await http('POST', `/api/workflows/runs/${encodeURIComponent(rest[0])}/cancel`); process.stdout.write(JSON.stringify(j, null, 2) + '\n'); return; }
+  if (sub === 'import') { const kind = rest[0]; const id = rest[1]; if (!id || !['pipeline', 'agent', 'routine'].includes(kind)) throw new Error('usage: robot workflow import <pipeline|agent|routine> <id>'); const j = await http('POST', `/api/workflows/import/${kind}/${encodeURIComponent(id)}`); process.stdout.write(JSON.stringify(j.workflow, null, 2) + '\n'); return; }
+  if (sub === 'node' && rest[0] === 'done') { const output = takeFlag(rest, 'output'); const route = takeFlag(rest, 'route'); const runId = process.env.TIMON_WORKFLOW_RUN_ID; const nodeId = process.env.TIMON_WORKFLOW_NODE_ID; if (!runId || !nodeId || !output) throw new Error('usage: robot workflow node done --output JSON [--route PORT]'); const j = await http('POST', `/api/workflows/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/done`, { output: JSON.parse(output), ...(route ? { route } : {}) }); process.stdout.write(JSON.stringify(j, null, 2) + '\n'); return; }
+  throw new Error('usage: robot workflow <list|get|create|publish|approve-script|run|runs|status|cancel|import|node done> …');
 }
 
 /* ─── project-todo (a project's idea notebook: nothing here is ever dispatched) ─── */
@@ -3394,7 +3394,7 @@ async function cmdProjectTodoAdd(argv) {
   const notes = takeFlag(argv, 'notes');
   const text = joinRest(argv, 0).trim();
   if (!text) {
-    process.stderr.write('usage: robotyard project-todo add <text...> [--project SLUG] [--notes TEXT]\n');
+    process.stderr.write('usage: robot project-todo add <text...> [--project SLUG] [--notes TEXT]\n');
     process.exit(64);
   }
   const body = { text };
@@ -3411,7 +3411,7 @@ async function cmdProjectTodoUpdate(argv) {
   const status = takeFlag(argv, 'status');
   const text = takeFlag(argv, 'text') ?? (joinRest(argv, 0).trim() || undefined);
   if (!id) {
-    process.stderr.write('usage: robotyard project-todo update <id> [<text...>] [--text TEXT] [--project SLUG] [--notes TEXT] [--status open|done]\n');
+    process.stderr.write('usage: robot project-todo update <id> [<text...>] [--text TEXT] [--project SLUG] [--notes TEXT] [--status open|done]\n');
     process.exit(64);
   }
   const fields = {};
@@ -3425,7 +3425,7 @@ async function cmdProjectTodoUpdate(argv) {
 
 async function cmdProjectTodoDone(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard project-todo done <id> [--undo]\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot project-todo done <id> [--undo]\n'); process.exit(64); }
   const status = argv.includes('--undo') ? 'open' : 'done';
   const j = await http('PATCH', `/api/project-todo/${encodeURIComponent(id)}`, { status });
   process.stdout.write(JSON.stringify(j.item, null, 2) + '\n');
@@ -3444,7 +3444,7 @@ async function cmdProjectTodoPromote(argv) {
   const pipeline = takeFlag(argv, 'pipeline');
   const project = takeFlag(argv, 'project');
   if (!id || !agent) {
-    process.stderr.write('usage: robotyard project-todo promote <id> --agent NAME [--type TYPE] [--priority N] [--base REF] [--pipeline P] [--project SLUG]\n');
+    process.stderr.write('usage: robot project-todo promote <id> --agent NAME [--type TYPE] [--priority N] [--base REF] [--pipeline P] [--project SLUG]\n');
     process.exit(64);
   }
   const body = { agent_name: agent };
@@ -3459,7 +3459,7 @@ async function cmdProjectTodoPromote(argv) {
 
 async function cmdProjectTodoDelete(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: robotyard project-todo rm <id>\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot project-todo rm <id>\n'); process.exit(64); }
   await http('DELETE', `/api/project-todo/${encodeURIComponent(id)}`);
   process.stdout.write(`project-todo ${id} deleted\n`);
 }
@@ -3475,7 +3475,7 @@ async function cmdProjectTodo(argv) {
     case 'rm':
     case 'delete': return cmdProjectTodoDelete(rest);
     default:
-      process.stderr.write('usage: robotyard project-todo <list|add|update|done|promote|rm> …\n');
+      process.stderr.write('usage: robot project-todo <list|add|update|done|promote|rm> …\n');
       process.exit(64);
   }
 }
@@ -3516,7 +3516,7 @@ async function cmdMemoryRule(argv) {
     if (!text && textFile) text = fs.readFileSync(textFile, 'utf8').trim();
     if (!text && !process.stdin.isTTY) text = (await readAll(process.stdin)).trim();
     if (!text) {
-      process.stderr.write('usage: robotyard memory rule add <text…> [--scope agent|project|role|global] [--agent NAME] [--project SLUG] [--role ROLE] [--kind pitfall|decision|preference] [--tier normal|core]\n');
+      process.stderr.write('usage: robot memory rule add <text…> [--scope agent|project|role|global] [--agent NAME] [--project SLUG] [--role ROLE] [--kind pitfall|decision|preference] [--tier normal|core]\n');
       process.exit(64);
     }
     // Defaults inferred from execution context: an agent noting a pitfall
@@ -3524,11 +3524,11 @@ async function cmdMemoryRule(argv) {
     if (scope === 'agent' && !agent) agent = currentAgentName();
     if (scope === 'project' && !project) project = process.env.TIMON_PROJECT || undefined;
     if (scope === 'agent' && !agent) {
-      process.stderr.write("timon memory rule add: scope=agent and TIMON_AGENT missing — specify --agent NAME\n");
+      process.stderr.write("robot memory rule add: scope=agent and TIMON_AGENT missing — specify --agent NAME\n");
       process.exit(64);
     }
     if (scope === 'project' && !project) {
-      process.stderr.write("timon memory rule add: scope=project and TIMON_PROJECT missing — specify --project SLUG\n");
+      process.stderr.write("robot memory rule add: scope=project and TIMON_PROJECT missing — specify --project SLUG\n");
       process.exit(64);
     }
     const body = { scope, kind, text };
@@ -3541,7 +3541,7 @@ async function cmdMemoryRule(argv) {
       // 409 = exact duplicate: not a failure, but still an error exit
       // (exit ≠ 0) so a script doesn't believe it wrote successfully.
       const msg = (r.body && r.body.error) || JSON.stringify(r.body);
-      process.stderr.write(`robotyard memory rule add: ${msg}\n`);
+      process.stderr.write(`robot memory rule add: ${msg}\n`);
       process.exit(r.status === 409 ? 3 : 2);
     }
     const rule = r.body.rule;
@@ -3572,7 +3572,7 @@ async function cmdMemoryRule(argv) {
 
   if (sub === 'rm' || sub === 'delete') {
     const id = rest[0];
-    if (!id) { process.stderr.write('usage: robotyard memory rule rm <id>\n'); process.exit(64); }
+    if (!id) { process.stderr.write('usage: robot memory rule rm <id>\n'); process.exit(64); }
     const j = await http('DELETE', `/api/memory/rules/${encodeURIComponent(id)}`);
     process.stdout.write(`rule #${(j.deleted || {}).id ?? id} deleted\n`);
     // The rule lives on in the sessions that saw it: say who loses theirs.
@@ -3583,7 +3583,7 @@ async function cmdMemoryRule(argv) {
     return;
   }
 
-  process.stderr.write('usage: robotyard memory rule <add <text…> | list | rm <id>>\n');
+  process.stderr.write('usage: robot memory rule <add <text…> | list | rm <id>>\n');
   process.exit(64);
 }
 
@@ -3595,7 +3595,7 @@ async function cmdMemory(argv) {
   }
   if (sub === 'search') {
     const q = joinRest(argv, 1).trim();
-    if (!q) { process.stderr.write('usage: robotyard memory search <query…>\n'); process.exit(64); }
+    if (!q) { process.stderr.write('usage: robot memory search <query…>\n'); process.exit(64); }
     const j = await http('GET', `/api/memory/search?q=${encodeURIComponent(q)}`);
     for (const h of j.hits || []) {
       const k = h.kind ? ` (${h.kind})` : '';
@@ -3614,9 +3614,9 @@ async function cmdMemory(argv) {
   } else if (sub === 'show') {
     const [scope, id, file] = argv.slice(1);
     if (scope !== 'project' && scope !== 'agent') {
-      process.stderr.write('usage: robotyard memory show <project|agent> <id> [file]\n'); process.exit(64);
+      process.stderr.write('usage: robot memory show <project|agent> <id> [file]\n'); process.exit(64);
     }
-    if (!id) { process.stderr.write('usage: robotyard memory show <project|agent> <id> [file]\n'); process.exit(64); }
+    if (!id) { process.stderr.write('usage: robot memory show <project|agent> <id> [file]\n'); process.exit(64); }
     const base = scope === 'project' ? `/api/projects/${encodeURIComponent(id)}/memory` : `/api/agents/${encodeURIComponent(id)}/memory`;
     if (file) {
       const txt = await http('GET', `${base}/${encodeURIComponent(file)}`);
@@ -3626,7 +3626,7 @@ async function cmdMemory(argv) {
       for (const f of j.files || []) process.stdout.write(`${f.name}\t${f.size} B\n`);
     }
   } else {
-    process.stderr.write('usage: robotyard memory <rule <add|list|rm> | search <query…> | overview | show <project|agent> <id> [file]>\n');
+    process.stderr.write('usage: robot memory <rule <add|list|rm> | search <query…> | overview | show <project|agent> <id> [file]>\n');
     process.exit(64);
   }
 }
@@ -3635,7 +3635,7 @@ async function cmdNotify(argv) {
   const TYPES = ['report', 'alert', 'action_required'];
   const type = argv[0];
   if (!type || !TYPES.includes(type)) {
-    process.stderr.write(`usage: robotyard notify <${TYPES.join('|')}> <title…> [--body TEXT | --body-file PATH | --body-stdin] [--urgent] [--task-id ID] [--mission-id ID] [--dismiss-on reply,task_done] [--ttl MINUTES]\n`);
+    process.stderr.write(`usage: robot notify <${TYPES.join('|')}> <title…> [--body TEXT | --body-file PATH | --body-stdin] [--urgent] [--task-id ID] [--mission-id ID] [--dismiss-on reply,task_done] [--ttl MINUTES]\n`);
     process.exit(64);
   }
   const urgent = argv.includes('--urgent');
@@ -3665,19 +3665,19 @@ async function cmdNotify(argv) {
   if (ttlFlag !== undefined && ttlFlag !== null) {
     const ttl = Number(ttlFlag);
     if (!Number.isInteger(ttl) || ttl < 1) {
-      process.stderr.write('timon notify: --ttl takes a whole number of minutes\n');
+      process.stderr.write('robot notify: --ttl takes a whole number of minutes\n');
       process.exit(64);
     }
     lifecycle.ttl_minutes = ttl;
   }
   const title = joinRest(argv, 1).trim();
   if (!title) {
-    process.stderr.write('timon notify: title is required\n');
+    process.stderr.write('robot notify: title is required\n');
     process.exit(64);
   }
   // The `notifications` module is `std`: it can be switched off. Its routes
   // then vanish and the POST answers 404 (or 503 while stopping). An agent
-  // that calls `robotyard notify` at the end of a task must NOT fail because of
+  // that calls `robot notify` at the end of a task must NOT fail because of
   // that — a missing notification centre is a configuration choice, not a
   // task failure. So a disabled module is a logged no-op (exit 0); any other
   // failure (403, 500, …) still exits non-zero so the caller sees it.
@@ -3687,7 +3687,7 @@ async function cmdNotify(argv) {
     return;
   }
   if (!r.ok) {
-    process.stderr.write(`robotyard POST /api/notifications → ${r.status}\n${typeof r.body === 'string' ? r.body : JSON.stringify(r.body)}\n`);
+    process.stderr.write(`robot POST /api/notifications → ${r.status}\n${typeof r.body === 'string' ? r.body : JSON.stringify(r.body)}\n`);
     process.exit(2);
   }
   const j = r.body;
@@ -3701,7 +3701,7 @@ async function cmdNotify(argv) {
    drive: it is wired as the `timon-browser` MCP; the user's own `chrome-devtools`
    (a LOCAL Chrome with no session) is a separate server Timon leaves alone. */
 
-/** Project slug targeted by a `robotyard browser` command.
+/** Project slug targeted by a `robot browser` command.
  *
  *  Same precedence as `taskProjectSlug` on the orchestrator side: explicit
  *  argument > agent's declared project (injected in env at spawn) > cwd. cwd
@@ -3736,7 +3736,7 @@ async function browserSlug(argv) {
   const m = /\/projects\/([A-Za-z0-9._-]+)(?:\/|$)/.exec(cwd);
   if (m) return m[1];
   process.stderr.write(
-    'timon browser: could not find a project from cwd — pass the slug: timon browser status <slug>\n',
+    'robot browser: could not find a project from cwd — pass the slug: robot browser status <slug>\n',
   );
   process.exit(64);
 }
@@ -3749,7 +3749,7 @@ function printBrowser(session, slug, json) {
   if (!session || session.status !== 'running') {
     process.stdout.write(
       `browser ${slug}: STOPPED\n` +
-      `  → start it with: timon browser start ${slug}\n` +
+      `  → start it with: robot browser start ${slug}\n` +
       '  (then restart your mission/task: the timon-browser MCP config is frozen at spawn)\n',
     );
     return;
@@ -3808,25 +3808,25 @@ async function cmdBrowserList(argv) {
   }
 }
 
-/** `robotyard browser recording get <id>` — same route as the MCP tool `browser_recording_get`:
+/** `robot browser recording get <id>` — same route as the MCP tool `browser_recording_get`:
  *  the daemon answers only to the conversion mission the recording names. */
 async function cmdBrowserRecording(argv) {
   const [sub, id] = argv;
   if (sub !== 'get' || !id) {
-    process.stderr.write('usage: robotyard browser recording get <id>\n');
+    process.stderr.write('usage: robot browser recording get <id>\n');
     process.exit(64);
   }
   const j = await http('GET', `/api/native-browser/recordings/${encodeURIComponent(id)}`);
   process.stdout.write(JSON.stringify(j, null, 2) + '\n');
 }
 
-/** `robotyard browser annotations get|resolve|dismiss` — same routes as the MCP tools
+/** `robot browser annotations get|resolve|dismiss` — same routes as the MCP tools
  *  `browser_annotations_get` / `browser_annotations_resolve`: the daemon answers a mission
  *  only for a batch the user sent it, and the profile owner on their session. */
 async function cmdBrowserAnnotations(argv) {
   const [sub, ...rest] = argv;
   const usage = () => {
-    process.stderr.write('usage: robotyard browser annotations get [<id>] [--batch <id>] [--status <s>] | resolve <id> --summary <text> | dismiss <id> --reason <text>\n');
+    process.stderr.write('usage: robot browser annotations get [<id>] [--batch <id>] [--status <s>] | resolve <id> --summary <text> | dismiss <id> --reason <text>\n');
     process.exit(64);
   };
   if (sub === 'get') {
@@ -3870,12 +3870,12 @@ async function cmdBrowser(argv) {
     case 'recording': return cmdBrowserRecording(rest);
     case 'annotations': return cmdBrowserAnnotations(rest);
     default:
-      process.stderr.write('usage: robotyard browser status|start|stop|list [<slug>] [--json] | recording get <id> | annotations get|resolve|dismiss\n');
+      process.stderr.write('usage: robot browser status|start|stop|list [<slug>] [--json] | recording get <id> | annotations get|resolve|dismiss\n');
       process.exit(64);
   }
 }
 
-/** `robotyard health` — resource state of the machine as seen by Timon.
+/** `robot health` — resource state of the machine as seen by Timon.
  *
  *  Exists because after the 08/13 freeze there was NO way to know, short of
  *  digging through /sys/fs/cgroup by hand, how much memory Timon was using
@@ -3930,14 +3930,14 @@ async function loadDist(mod) {
     // Only when that very file is missing: a refusal raised while the module loads (db.ts) speaks for itself.
     if (e?.code === 'ERR_MODULE_NOT_FOUND' && String(e.message).includes(fileURLToPath(url))) {
       process.stderr.write(
-        `timon: dist/${mod}.js not found — run \`npm run build\` in orchestrator/.\n`,
+        `robot: dist/${mod}.js not found — run \`npm run build\` in orchestrator/.\n`,
       );
     }
     throw e;
   }
 }
 
-/** `robotyard export` — portable archive of the install, secrets excluded.
+/** `robot export` — portable archive of the install, secrets excluded.
  *  Goes through the daemon when it's running (its connection sees the
  *  current WAL), otherwise VACUUMs the file itself. */
 async function cmdExport(argv) {
@@ -3974,7 +3974,7 @@ async function cmdExport(argv) {
   );
 }
 
-/** `robotyard import F` — restores an archive. Always local: the target
+/** `robot import F` — restores an archive. Always local: the target
  *  machine's daemon isn't necessarily running (that's even the normal case). */
 async function cmdImport(argv) {
   const args = argv.slice();
@@ -3984,7 +3984,7 @@ async function cmdImport(argv) {
   const json = args.includes('--json');
   const file = args.find((a) => !a.startsWith('--'));
   if (!file) {
-    process.stderr.write('usage: robotyard import <archive.tar.gz> [--to DIR] [--force] [--no-projects]\n');
+    process.stderr.write('usage: robot import <archive.tar.gz> [--to DIR] [--force] [--no-projects]\n');
     process.exit(64);
   }
   const { importTimon } = await loadDist('export');
@@ -4009,7 +4009,7 @@ async function cmdImport(argv) {
 }
 
 /**
- * `robotyard docs search|read` — the MCP tools `docs_search` / `docs_read`: the
+ * `robot docs search|read` — the MCP tools `docs_search` / `docs_read`: the
  * documentation of the INSTALLED version, read locally. No daemon, no network.
  */
 async function cmdDocs(argv) {
@@ -4019,8 +4019,8 @@ async function cmdDocs(argv) {
   const words = args.filter((a) => a !== '--json');
   if (sub !== 'search' && sub !== 'read') {
     process.stderr.write(
-      'usage: robotyard docs search <words...> [--limit N] [--json]\n'
-      + '       timon docs read [<route>] [--heading TEXT]\n',
+      'usage: robot docs search <words...> [--limit N] [--json]\n'
+      + '       robot docs read [<route>] [--heading TEXT]\n',
     );
     process.exit(64);
   }
@@ -4034,8 +4034,8 @@ async function cmdDocs(argv) {
     const query = words.join(' ').trim();
     if (!query) {
       process.stderr.write(
-        'usage: robotyard docs search <words...> [--limit N] [--json]\n'
-        + '       timon docs read [<route>] [--heading TEXT]\n',
+        'usage: robot docs search <words...> [--limit N] [--json]\n'
+        + '       robot docs read [<route>] [--heading TEXT]\n',
       );
       process.exit(64);
     }
@@ -4083,7 +4083,7 @@ function printBackupStatus(s) {
 }
 
 /**
- * `robotyard widgets get|propose|preset-save` — the user's widget arrangement, as
+ * `robot widgets get|propose|preset-save` — the user's widget arrangement, as
  * the MCP tools of the same names reach it. Whose arrangement: the account
  * behind the token (an agent's mission owner), never an argument. `propose`
  * raises a card the user applies; only a preset is written directly.
@@ -4108,7 +4108,7 @@ async function cmdWidgets(argv) {
     try {
       parsed = JSON.parse(raw);
     } catch (e) {
-      process.stderr.write('timon: invalid JSON — ' + e.message + '\n');
+      process.stderr.write('robot: invalid JSON — ' + e.message + '\n');
       process.exit(64);
     }
     const body = { ...parsed, ...target, ...(note !== undefined ? { note } : {}) };
@@ -4120,19 +4120,19 @@ async function cmdWidgets(argv) {
     const replace = rest.includes('--replace');
     const name = rest.filter((a) => a !== '--replace').join(' ').trim();
     if (!name) {
-      process.stderr.write('usage: robotyard widgets preset-save <name> [--view PATH] [--project SLUG] [--replace]\n');
+      process.stderr.write('usage: robot widgets preset-save <name> [--view PATH] [--project SLUG] [--replace]\n');
       process.exit(64);
     }
     const j = await http('POST', '/api/widgets/presets', { name, ...target, ...(replace ? { replace: true } : {}) });
     process.stdout.write(JSON.stringify(j, null, 2) + '\n');
     return;
   }
-  process.stderr.write('usage: robotyard widgets <get|propose|preset-save> [--view PATH] [--project SLUG]\n');
+  process.stderr.write('usage: robot widgets <get|propose|preset-save> [--view PATH] [--project SLUG]\n');
   process.exit(64);
 }
 
 /**
- * `robotyard islands get|propose|preset-save|arrangements|arrangement-save` — the
+ * `robot islands get|propose|preset-save|arrangements|arrangement-save` — the
  * user's island workspace, as the MCP tools of the same names reach it. Whose workspace: the account
  * behind the token (an agent's mission owner), never an argument. `propose`
  * raises a card the user applies; only a preset is written directly, and it
@@ -4163,7 +4163,7 @@ async function cmdIslands(argv) {
       try {
         parsed = JSON.parse(raw);
       } catch (e) {
-        process.stderr.write('timon: invalid JSON — ' + e.message + '\n');
+        process.stderr.write('robot: invalid JSON — ' + e.message + '\n');
         process.exit(64);
       }
     }
@@ -4176,7 +4176,7 @@ async function cmdIslands(argv) {
     const replace = rest.includes('--replace');
     const name = rest.filter((a) => a !== '--replace').join(' ').trim();
     if (!name) {
-      process.stderr.write('usage: robotyard islands preset-save <name> [--view PATH] [--project SLUG] [--replace]\n');
+      process.stderr.write('usage: robot islands preset-save <name> [--view PATH] [--project SLUG] [--replace]\n');
       process.exit(64);
     }
     const j = await http('POST', '/api/widgets/presets', { name, ...target, ...(replace ? { replace: true } : {}) });
@@ -4193,7 +4193,7 @@ async function cmdIslands(argv) {
     const replace = rest.includes('--replace');
     const name = rest.filter((a) => a !== '--replace').join(' ').trim();
     if (!name) {
-      process.stderr.write('usage: robotyard islands arrangement-save <name> [--view PATH] [--project SLUG] [--file LAYOUT.json] [--replace]\n');
+      process.stderr.write('usage: robot islands arrangement-save <name> [--view PATH] [--project SLUG] [--file LAYOUT.json] [--replace]\n');
       process.exit(64);
     }
     let layout;
@@ -4201,7 +4201,7 @@ async function cmdIslands(argv) {
       try {
         layout = JSON.parse(fs.readFileSync(file, 'utf8'));
       } catch (e) {
-        process.stderr.write('timon: invalid layout file — ' + e.message + '\n');
+        process.stderr.write('robot: invalid layout file — ' + e.message + '\n');
         process.exit(64);
       }
     }
@@ -4210,12 +4210,12 @@ async function cmdIslands(argv) {
     process.stdout.write(JSON.stringify(j, null, 2) + '\n');
     return;
   }
-  process.stderr.write('usage: robotyard islands <get|propose|preset-save|arrangements|arrangement-save> [--view PATH] [--project SLUG]\n');
+  process.stderr.write('usage: robot islands <get|propose|preset-save|arrangements|arrangement-save> [--view PATH] [--project SLUG]\n');
   process.exit(64);
 }
 
 /**
- * `robotyard navigate routes|go` — the MCP tools `ui_routes` / `ui_navigate`.
+ * `robot navigate routes|go` — the MCP tools `ui_routes` / `ui_navigate`.
  * `go` raises a card the user follows; nothing changes on screen by itself.
  */
 async function cmdNavigate(argv) {
@@ -4237,7 +4237,7 @@ async function cmdNavigate(argv) {
     }
     const path = rest[0];
     if (!path) {
-      process.stderr.write('usage: robotyard navigate go <path> [--param k=v]... [--note TEXT]\n');
+      process.stderr.write('usage: robot navigate go <path> [--param k=v]... [--note TEXT]\n');
       process.exit(64);
     }
     const body = { path, ...(Object.keys(params).length ? { params } : {}), ...(note !== undefined ? { note } : {}) };
@@ -4245,12 +4245,12 @@ async function cmdNavigate(argv) {
     process.stdout.write(JSON.stringify({ id: j.id, status: j.status, message: j.message, ...(j.warnings ? { warnings: j.warnings } : {}) }, null, 2) + '\n');
     return;
   }
-  process.stderr.write('usage: robotyard navigate <routes|go>\n');
+  process.stderr.write('usage: robot navigate <routes|go>\n');
   process.exit(64);
 }
 
 /**
- * `robotyard setup avatar|soul|team|tim|finish` — the MCP tools `setup_*`: the main agent
+ * `robot setup avatar|soul|team|tim|finish` — the MCP tools `setup_*`: the main agent
  * builds itself in its own setup conversation. Refused anywhere else.
  */
 async function cmdNav(argv) {
@@ -4277,11 +4277,11 @@ async function cmdNav(argv) {
     process.stdout.write(JSON.stringify({ id: j.id, status: j.status, message: j.message, ...(j.warnings ? { warnings: j.warnings } : {}) }, null, 2) + '\n');
     return;
   }
-  process.stderr.write('usage: robotyard nav <get|propose>\n');
+  process.stderr.write('usage: robot nav <get|propose>\n');
   process.exit(64);
 }
 
-/** `robotyard ui-doc render` — the daemon reads the file under the mission's directory, like `ui_render { path }`. */
+/** `robot ui-doc render` — the daemon reads the file under the mission's directory, like `ui_render { path }`. */
 async function cmdUiDoc(argv) {
   const [sub, ...rest] = argv;
   if (sub === 'render') {
@@ -4303,7 +4303,7 @@ async function cmdUiDoc(argv) {
     process.stdout.write(JSON.stringify(j.document, null, 2) + '\n');
     return;
   }
-  process.stderr.write('usage: robotyard ui-doc render <file.html> [--title TEXT] [--reply] | timon ui-doc get <id>\n');
+  process.stderr.write('usage: robot ui-doc render <file.html> [--title TEXT] [--reply] | robot ui-doc get <id>\n');
   process.exit(64);
 }
 
@@ -4317,7 +4317,7 @@ async function cmdOnboarding(argv) {
     process.stdout.write(JSON.stringify(await http('PUT', '/api/onboarding/profile', { profile: value }), null, 2) + '\n');
     return;
   }
-  process.stderr.write('usage: robotyard onboarding profile [set <developer|automation|beginner>]\n');
+  process.stderr.write('usage: robot onboarding profile [set <developer|automation|beginner>]\n');
   process.exit(64);
 }
 
@@ -4358,11 +4358,11 @@ async function cmdSetup(argv) {
     process.stdout.write(JSON.stringify(await http('POST', '/api/setup/agent/finish', body), null, 2) + '\n');
     return;
   }
-  process.stderr.write('usage: robotyard setup <avatar|soul|team --coder NAME --reviewer NAME|tim --name NAME --role ROLE [--job TEXT]|finish [--no-tour]>\n');
+  process.stderr.write('usage: robot setup <avatar|soul|team --coder NAME --reviewer NAME|tim --name NAME --role ROLE [--job TEXT]|finish [--no-tour]>\n');
   process.exit(64);
 }
 
-/** `robotyard backup enable|status` — the routine lives in the daemon (03:30 tick). */
+/** `robot backup enable|status` — the routine lives in the daemon (03:30 tick). */
 async function cmdBackup(argv) {
   const [sub, ...rest] = argv;
   const json = rest.includes('--json') || argv.includes('--json');
@@ -4384,12 +4384,12 @@ async function cmdBackup(argv) {
     printBackupStatus(j);
     return;
   }
-  process.stderr.write('usage: robotyard backup <enable|status> [--json]\n');
+  process.stderr.write('usage: robot backup <enable|status> [--json]\n');
   process.exit(64);
 }
 
 /**
- * `robotyard app status|restart` — the Next app served by the daemon as a child.
+ * `robot app status|restart` — the Next app served by the daemon as a child.
  *
  * Neither of these two commands touches systemd: `systemctl restart
  * timon-orchestrator` would indeed relaunch the app, but would also kill
@@ -4412,7 +4412,7 @@ async function cmdApp(argv) {
       process.stdout.write(`${st.state} — ${st.message}\n`);
       // A "not running" state is not an error: `app.enabled` defaults to
       // `false`, and an `exit 1` would break scripts calling
-      // `robotyard app status` just to check where things stand.
+      // `robot app status` just to check where things stand.
       return;
     }
 
@@ -4431,7 +4431,7 @@ async function cmdApp(argv) {
     }
 
     default:
-      process.stderr.write(`robotyard app: unknown subcommand "${sub}" (status|restart)\n`);
+      process.stderr.write(`robot app: unknown subcommand "${sub}" (status|restart)\n`);
       process.exit(64);
   }
 }
@@ -4450,13 +4450,13 @@ async function rearmApp(fallback) {
   }
   const message = typeof res.body?.message === 'string' ? res.body.message : `rearm refused (${res.status})`;
   if (res.status === 401 || res.status === 403) {
-    return { ok: false, pid: null, message: `${fallback.message}\nRearming the web app needs the daemon token: run \`robotyard app restart\` from a terminal on the daemon host, not from a mission.` };
+    return { ok: false, pid: null, message: `${fallback.message}\nRearming the web app needs the daemon token: run \`robot app restart\` from a terminal on the daemon host, not from a mission.` };
   }
   return { ok: res.ok, pid: null, message };
 }
 
 /**
- * `robotyard service install|uninstall|stop|start|status|repair|session-mode` — the daemon's supervisor (5.3).
+ * `robot service install|uninstall|stop|start|status|repair|session-mode` — the daemon's supervisor (5.3).
  *
  * Always LOCAL: a service belongs to the machine you're typing on, never to
  * the daemon a `--daemon` profile points at. Installing a unit on the wrong
@@ -4569,7 +4569,7 @@ async function cmdService(argv) {
         break;
       }
       if (!isServiceSessionMode(wanted)) {
-        process.stderr.write(`robotyard service session-mode: "${wanted}" is not session or always\n`);
+        process.stderr.write(`robot service session-mode: "${wanted}" is not session or always\n`);
         process.exit(64);
       }
       res = mod.applySessionMode(opts, wanted);
@@ -4606,7 +4606,7 @@ async function cmdService(argv) {
       }
       break;
     default:
-      process.stderr.write(`robotyard service: unknown subcommand "${sub}" (install|uninstall|stop|start|status|repair|session-mode)\n`);
+      process.stderr.write(`robot service: unknown subcommand "${sub}" (install|uninstall|stop|start|status|repair|session-mode)\n`);
       process.exit(64);
   }
 
@@ -4636,9 +4636,9 @@ async function replacesRunningRelease(opts, cliVersion, home) {
 }
 
 /**
- * `robotyard module …` — enabling BUNDLED modules, in `timon.config.json`.
+ * `robot module …` — enabling BUNDLED modules, in `timon.config.json`.
  *
- * Not to be confused with `robotyard plugin`, which governs THIRD-PARTY plugins
+ * Not to be confused with `robot plugin`, which governs THIRD-PARTY plugins
  * and takes effect hot. Bundled modules are mounted at boot: toggling them
  * only takes effect on the daemon's next start, which we remind on every
  * write and which the CLI never triggers itself.
@@ -4672,7 +4672,7 @@ async function cmdModule(argv) {
     case 'disable': {
       const asked = rest.find((a) => !a.startsWith('--'));
       if (!asked) {
-        process.stderr.write(`usage: robotyard module ${sub} <name>\n`);
+        process.stderr.write(`usage: robot module ${sub} <name>\n`);
         process.exit(64);
       }
       // A legacy id (`grepai`) is still accepted; what we report — and what is
@@ -4694,13 +4694,13 @@ async function cmdModule(argv) {
     }
 
     default:
-      process.stderr.write(`robotyard module: unknown subcommand "${sub}" (list|enable|disable)\n`);
+      process.stderr.write(`robot module: unknown subcommand "${sub}" (list|enable|disable)\n`);
       process.exit(64);
   }
 }
 
 /**
- * `robotyard plugin …` — always local, and that's the important part.
+ * `robot plugin …` — always local, and that's the important part.
  *
  * These commands only write two files: the npm tree of
  * `~/.robotyard/plugins/` and `~/.robotyard/timon.config.json`. The daemon watches
@@ -4751,7 +4751,7 @@ async function cmdPlugin(argv) {
         return;
       }
       if (!items.length) {
-        process.stdout.write('no plugin installed (timon plugin add <spec>)\n');
+        process.stdout.write('no plugin installed (robot plugin add <spec>)\n');
         return;
       }
       for (const p of items) {
@@ -4765,7 +4765,7 @@ async function cmdPlugin(argv) {
     case 'add': {
       const spec = rest.find((a) => !a.startsWith('--'));
       if (!spec) {
-        process.stderr.write('usage: robotyard plugin add <spec> [--yes]\n');
+        process.stderr.write('usage: robot plugin add <spec> [--yes]\n');
         process.exit(64);
       }
       // npm cannot install a .zip: it is extracted into the plugins folder
@@ -4876,7 +4876,7 @@ async function cmdPlugin(argv) {
       const refusal = !unsignedPluginsAllowed(true)
         ? 'installed but NOT loaded: unsigned, and this installation refuses unsigned plugins even in\n'
           + 'developer mode (a licence with a fixed plugin composition, or Timon locked until a licence\n'
-          + 'is activated). Install a signed version, or check `robotyard license status`.\n'
+          + 'is activated). Install a signed version, or check `robot license status`.\n'
         : 'installed but NOT loaded: unsigned, and developer mode is off.\n'
           + 'Set `"developer": { "unsignedPlugins": true }` in timon.config.json to load it.\n';
       process.stdout.write(
@@ -4902,7 +4902,7 @@ async function cmdPlugin(argv) {
     case 'remove': {
       const id = rest.find((a) => !a.startsWith('--'));
       if (!id) {
-        process.stderr.write('usage: robotyard plugin remove <id>\n');
+        process.stderr.write('usage: robot plugin remove <id>\n');
         process.exit(64);
       }
       const { pkg, children, agents, automations, webhooks, httpHosts, secretGrants, spawnApprovals, kanbanProjects, connections, connectionsFailed } = await mod.removePlugin(id);
@@ -4937,7 +4937,7 @@ async function cmdPlugin(argv) {
     case 'disable': {
       const id = rest.find((a) => !a.startsWith('--'));
       if (!id) {
-        process.stderr.write(`usage: robotyard plugin ${sub} <id>\n`);
+        process.stderr.write(`usage: robot plugin ${sub} <id>\n`);
         process.exit(64);
       }
       mod.setPluginEnabled(id, sub === 'enable');
@@ -4947,7 +4947,7 @@ async function cmdPlugin(argv) {
 
     case 'sign': {
       const dir = rest.find((a) => !a.startsWith('--'));
-      if (!dir) { process.stderr.write('usage: robotyard plugin sign <dir>\n'); process.exit(64); }
+      if (!dir) { process.stderr.write('usage: robot plugin sign <dir>\n'); process.exit(64); }
       const script = fileURLToPath(new URL('../scripts/sign-plugin.mjs', import.meta.url));
       execFileSync(process.execPath, [script, dir], { stdio: 'inherit' });
       return;
@@ -4955,7 +4955,7 @@ async function cmdPlugin(argv) {
 
     case 'verify': {
       const id = rest.find((a) => !a.startsWith('--'));
-      if (!id) { process.stderr.write('usage: robotyard plugin verify <id>\n'); process.exit(64); }
+      if (!id) { process.stderr.write('usage: robot plugin verify <id>\n'); process.exit(64); }
       const found = mod.inventory().find((p) => p.id === id || p.pkg === id);
       if (!found) { process.stderr.write(`plugin not found: ${id}\n`); process.exit(1); }
       if (found.builtin && !mod.resolvePackage(id)) {
@@ -4974,30 +4974,30 @@ async function cmdPlugin(argv) {
     }
 
     default:
-      process.stderr.write(`robotyard plugin: unknown subcommand "${sub}"\n`);
+      process.stderr.write(`robot plugin: unknown subcommand "${sub}"\n`);
       process.exit(64);
   }
 }
 
 /**
- * `robotyard plugin check <dir>` — the pre-ship check of a plugin folder, before
+ * `robot plugin check <dir>` — the pre-ship check of a plugin folder, before
  * sending it to someone else (TODO #643). Local and read-only: it never runs
  * the plugin's code and needs no daemon. Exit 0 nothing blocks, 1 an error (a
  * warning too under `--strict`), 64 usage.
  */
 async function cmdPluginCheck(argv) {
   const args = argv.slice();
-  const usage = 'usage: robotyard plugin check <dir> [--json] [--strict] [--deny <word>]…\n';
+  const usage = 'usage: robot plugin check <dir> [--json] [--strict] [--deny <word>]…\n';
   const deny = takeAll(args, 'deny');
   const json = takeSwitch(args, 'json');
   const strict = takeSwitch(args, 'strict');
   const unknown = args.find((a) => a.startsWith('-'));
-  if (unknown) { process.stderr.write(`robotyard plugin check: unknown option ${unknown}\n${usage}`); process.exit(64); }
+  if (unknown) { process.stderr.write(`robot plugin check: unknown option ${unknown}\n${usage}`); process.exit(64); }
   if (args.length !== 1 || deny.some((w) => !w || !w.trim())) { process.stderr.write(usage); process.exit(64); }
   const dir = resolvePath(args[0]);
   let isDir = false;
   try { isDir = fs.statSync(dir).isDirectory(); } catch { /* missing: same answer */ }
-  if (!isDir) { process.stderr.write(`robotyard plugin check: ${args[0]} is not a folder\n${usage}`); process.exit(64); }
+  if (!isDir) { process.stderr.write(`robot plugin check: ${args[0]} is not a folder\n${usage}`); process.exit(64); }
   const { checkPluginFolder, checkExitCode, formatCheckReport } = await loadDist('plugins/preship-check');
   const report = await checkPluginFolder(dir, { strict, deny, runtime: await daemonNodeRuntime() });
   process.stdout.write((json ? JSON.stringify(report, null, 2) : formatCheckReport(report)) + '\n');
@@ -5017,25 +5017,25 @@ function printClaudeTokenStatus(j) {
 async function cmdAuth(argv) {
   const [what, sub, ...rest] = argv;
   if (what !== 'claude-token') {
-    process.stderr.write('usage: robotyard auth claude-token set|clear|status\n');
+    process.stderr.write('usage: robot auth claude-token set|clear|status\n');
     process.exit(64);
   }
   if (sub === 'set') {
-    // Same rule as `robotyard secret set`: never an argument (/proc/<pid>/cmdline, shell history).
+    // Same rule as `robot secret set`: never an argument (/proc/<pid>/cmdline, shell history).
     if (rest.length) {
-      process.stderr.write('timon auth claude-token set: the token is never an argument; paste it when asked, or pipe it on stdin.\n');
+      process.stderr.write('robot auth claude-token set: the token is never an argument; paste it when asked, or pipe it on stdin.\n');
       process.exit(64);
     }
     const token = (process.stdin.isTTY
       ? await readHiddenLine('Token printed by `claude setup-token`: ')
       : await readAll(process.stdin)).trim();
     if (!token) {
-      process.stderr.write('timon auth claude-token set: empty token\n');
+      process.stderr.write('robot auth claude-token set: empty token\n');
       process.exit(64);
     }
     printClaudeTokenStatus(await http('PUT', '/api/backends/claude-token', { token }));
     if (process.platform === 'darwin') {
-      process.stdout.write('To keep Timon running with no session open: timon service session-mode always\n');
+      process.stdout.write('To keep Timon running with no session open: robot service session-mode always\n');
     }
     return;
   }
@@ -5049,7 +5049,7 @@ async function cmdAuth(argv) {
     else printClaudeTokenStatus(j);
     return;
   }
-  process.stderr.write(`robotyard auth claude-token: unknown subcommand "${sub}" (set|clear|status)\n`);
+  process.stderr.write(`robot auth claude-token: unknown subcommand "${sub}" (set|clear|status)\n`);
   process.exit(64);
 }
 
@@ -5061,19 +5061,19 @@ async function cmdAuth(argv) {
  * A command line is world-readable on Linux through /proc/<pid>/cmdline for as
  * long as the process lives, and it lands in the shell history besides. Every
  * other guarantee of the vault — sealed at rest, never returned by a route,
- * redacted from transcripts — would be undone by one `robotyard secret set X hunter2`.
+ * redacted from transcripts — would be undone by one `robot secret set X hunter2`.
  * So a leftover positional argument is a hard error, not a convenience we
  * accept "just this once".
  */
 const SECRET_VALUE_IN_ARGV =
-  'timon secret set: the value is never passed as an argument.\n'
+  'robot secret set: the value is never passed as an argument.\n'
   + 'A command line is readable by any local process through /proc/<pid>/cmdline,\n'
   + 'and it stays in your shell history. Pipe it on stdin instead:\n'
-  + '  printf %s "$VALUE" | timon secret set NAME --scope global --stdin\n';
+  + '  printf %s "$VALUE" | robot secret set NAME --scope global --stdin\n';
 
 async function readSecretValueFromStdin() {
   if (process.stdin.isTTY) {
-    process.stderr.write('timon secret: pipe the value on stdin (--stdin), it is never an argument\n');
+    process.stderr.write('robot secret: pipe the value on stdin (--stdin), it is never an argument\n');
     process.exit(64);
   }
   // No trim: a trailing newline is stripped (shells add one), but leading and
@@ -5138,7 +5138,7 @@ async function cmdSecretSet(argv) {
   const stdin = stdinIdx >= 0;
   if (stdin) argv.splice(stdinIdx, 1);
   if (!name) {
-    process.stderr.write('usage: robotyard secret set <NAME> [--scope global|project:<slug>|agent:<name>] [--mode inject|broker] --stdin\n');
+    process.stderr.write('usage: robot secret set <NAME> [--scope global|project:<slug>|agent:<name>] [--mode inject|broker] --stdin\n');
     process.exit(64);
   }
   // Anything left is a value someone tried to pass on the command line — or a
@@ -5153,14 +5153,14 @@ async function cmdSecretSet(argv) {
   // The flag is the operator saying "yes, the value is on this pipe".
   if (!stdin) {
     process.stderr.write(
-      'timon secret set: pass --stdin and pipe the value.\n'
+      'robot secret set: pass --stdin and pipe the value.\n'
       + `${SECRET_VALUE_IN_ARGV}`,
     );
     process.exit(64);
   }
   const value = await readSecretValueFromStdin();
   if (!value) {
-    process.stderr.write('timon secret set: empty value\n');
+    process.stderr.write('robot secret set: empty value\n');
     process.exit(64);
   }
   const existing = matchScope(await secretsByName(name), scope);
@@ -5182,12 +5182,12 @@ async function cmdSecretSet(argv) {
 async function resolveSingleSecret(cmd, name) {
   const matches = await secretsByName(name);
   if (!matches.length) {
-    process.stderr.write(`robotyard secret ${cmd}: unknown secret ${name}\n`);
+    process.stderr.write(`robot secret ${cmd}: unknown secret ${name}\n`);
     process.exit(4);
   }
   if (matches.length > 1) {
     process.stderr.write(
-      `robotyard secret ${cmd}: ${matches.length} secrets are named ${name} — `
+      `robot secret ${cmd}: ${matches.length} secrets are named ${name} — `
       + `scopes: ${matches.map((s) => (s.grants || []).map(scopeLabel).join('+') || 'daemon-only').join(' | ')}\n`,
     );
     process.exit(4);
@@ -5200,7 +5200,7 @@ async function cmdSecretGrant(argv, revoke) {
   const name = argv.shift();
   const scope = takeFlag(argv, 'scope');
   if (!name || !scope) {
-    process.stderr.write(`usage: robotyard secret ${verb} <NAME> --scope global|project:<slug>|agent:<name>|backend:<id>\n`);
+    process.stderr.write(`usage: robot secret ${verb} <NAME> --scope global|project:<slug>|agent:<name>|backend:<id>\n`);
     process.exit(64);
   }
   const secret = await resolveSingleSecret(verb, name);
@@ -5214,7 +5214,7 @@ async function cmdSecretGrant(argv, revoke) {
 async function cmdSecretRm(argv) {
   const name = argv.shift();
   if (!name) {
-    process.stderr.write('usage: robotyard secret rm <NAME>\n');
+    process.stderr.write('usage: robot secret rm <NAME>\n');
     process.exit(64);
   }
   const secret = await resolveSingleSecret('rm', name);
@@ -5243,7 +5243,7 @@ async function findUserBySpec(spec) {
   const needle = String(spec).trim().toLowerCase();
   const found = users.find((u) => u.id === spec || String(u.email).toLowerCase() === needle);
   if (!found) {
-    process.stderr.write(`timon: user not found: ${spec}\n`);
+    process.stderr.write(`robot: user not found: ${spec}\n`);
     process.exit(2);
   }
   return found;
@@ -5267,7 +5267,7 @@ async function cmdUserList() {
 async function cmdUserResetPassword(argv) {
   const spec = argv[0];
   if (!spec) {
-    process.stderr.write('usage: robotyard user reset-password <email-or-id>\n');
+    process.stderr.write('usage: robot user reset-password <email-or-id>\n');
     process.exit(64);
   }
   const user = await findUserBySpec(spec);
@@ -5279,7 +5279,7 @@ async function cmdUserResetPassword(argv) {
 }
 
 /**
- * `robotyard user create-admin` — the first account, made on this machine without
+ * `robot user create-admin` — the first account, made on this machine without
  * the mailed code: the way in when the machine is offline or the mail relay
  * does not answer. Daemon token only (`POST /api/users/first-admin`). The
  * password is typed hidden or piped with --password-stdin, never an argument,
@@ -5287,19 +5287,19 @@ async function cmdUserResetPassword(argv) {
  * address stays unconfirmed until its owner confirms it from a signed-in session.
  */
 async function cmdUserCreateAdmin(argv) {
-  const usage = 'usage: robotyard user create-admin [--email ADDRESS] [--name NAME] [--password-stdin]\n';
+  const usage = 'usage: robot user create-admin [--email ADDRESS] [--name NAME] [--password-stdin]\n';
   if (argv.some((a) => a === '--password' || a.startsWith('--password='))) {
-    process.stderr.write('timon user create-admin: the password is never an argument; type it at the prompt or pipe it with --password-stdin.\n');
+    process.stderr.write('robot user create-admin: the password is never an argument; type it at the prompt or pipe it with --password-stdin.\n');
     process.exit(64);
   }
   const email0 = takeFlag(argv, 'email');
   const name0 = takeFlag(argv, 'name');
   const passwordStdin = argv.includes('--password-stdin');
   const unknown = argv.filter((a) => a !== '--password-stdin');
-  if (unknown.length) { process.stderr.write(`robotyard user create-admin: unknown argument ${unknown[0]}\n${usage}`); process.exit(64); }
+  if (unknown.length) { process.stderr.write(`robot user create-admin: unknown argument ${unknown[0]}\n${usage}`); process.exit(64); }
   const interactive = Boolean(process.stdin.isTTY) && !passwordStdin;
   if (!interactive && !passwordStdin) {
-    process.stderr.write(`robotyard user create-admin: no terminal to type the password in. Pipe it with --password-stdin and give --email.\n${usage}`);
+    process.stderr.write(`robot user create-admin: no terminal to type the password in. Pipe it with --password-stdin and give --email.\n${usage}`);
     process.exit(64);
   }
 
@@ -5312,7 +5312,7 @@ async function cmdUserCreateAdmin(argv) {
     process.exit(1);
   }
   if (me.ok && me.body?.needsSetup === false) {
-    process.stderr.write('timon user create-admin: this Timon already has an account. Recover it with: timon user reset-password <email>\n');
+    process.stderr.write('robot user create-admin: this Timon already has an account. Recover it with: robot user reset-password <email>\n');
     process.exit(1);
   }
 
@@ -5320,7 +5320,7 @@ async function cmdUserCreateAdmin(argv) {
   let name = (name0 ?? '').trim();
   let password = '';
   if (passwordStdin) {
-    if (!email) { process.stderr.write(`robotyard user create-admin: --password-stdin needs --email\n${usage}`); process.exit(64); }
+    if (!email) { process.stderr.write(`robot user create-admin: --password-stdin needs --email\n${usage}`); process.exit(64); }
     password = (await readAllStdin()).replace(/\r?\n$/, '');
   } else {
     if (!name0) name = await askLine('First name (Enter to skip): ');
@@ -5342,29 +5342,29 @@ async function cmdUserCreateAdmin(argv) {
       if (again !== first) { process.stderr.write('  The two passwords differ.\n'); continue; }
       password = first;
     }
-    if (!password) { process.stderr.write('timon user create-admin: no password set; nothing was created.\n'); process.exit(1); }
+    if (!password) { process.stderr.write('robot user create-admin: no password set; nothing was created.\n'); process.exit(1); }
   }
-  if (!EMAIL_SHAPE.test(email)) { process.stderr.write('timon user create-admin: that is not an email address.\n'); process.exit(64); }
-  if (password.length < MIN_PASSWORD) { process.stderr.write(`robotyard user create-admin: the password needs at least ${MIN_PASSWORD} characters.\n`); process.exit(64); }
+  if (!EMAIL_SHAPE.test(email)) { process.stderr.write('robot user create-admin: that is not an email address.\n'); process.exit(64); }
+  if (password.length < MIN_PASSWORD) { process.stderr.write(`robot user create-admin: the password needs at least ${MIN_PASSWORD} characters.\n`); process.exit(64); }
   if (!name) name = email.split('@')[0];
 
   const r = await httpRaw('POST', '/api/users/first-admin', { email, name, password }, 30_000);
   if (r.status !== 201) {
     const error = typeof r.body?.code === 'string' ? r.body.code : r.body?.error;
     const why = {
-      already_set_up: 'this Timon already has an account. Recover it with: timon user reset-password <email>',
+      already_set_up: 'this Timon already has an account. Recover it with: robot user reset-password <email>',
       build_expired: 'this build has expired: install the current version of Timon first.',
       setup_in_progress: 'another account creation is running; try again in a moment.',
-      license_required: 'this build needs a licence key with the first account: run timon init.',
+      license_required: 'this build needs a licence key with the first account: run robot init.',
       unauthorized: "it needs Timon's daemon token: run it on the machine where Timon is installed, as the account that owns its data.",
       not_found: "it needs Timon's daemon token: run it on the machine where Timon is installed, as the account that owns its data.",
     }[error] ?? (typeof error === 'string' ? error : `the daemon answered ${r.status}.`);
-    process.stderr.write(`robotyard user create-admin: the account was not created: ${why}\n`);
+    process.stderr.write(`robot user create-admin: the account was not created: ${why}\n`);
     process.exit(1);
   }
   process.stdout.write(`Account created for ${email}. Sign in to Timon with it.\n`);
   if (r.body?.emailUnverified === true) {
-    process.stdout.write('The email address is not confirmed yet, so a forgotten password cannot be reset by email; timon user reset-password still works.\n');
+    process.stdout.write('The email address is not confirmed yet, so a forgotten password cannot be reset by email; robot user reset-password still works.\n');
   }
 }
 
@@ -5375,7 +5375,7 @@ async function findBackendAccount(spec) {
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
   const found = accounts.find((a) => a.id === spec || a.instance === spec);
   if (!found) {
-    process.stderr.write(`timon: subscription account not found: ${spec}\n`);
+    process.stderr.write(`robot: subscription account not found: ${spec}\n`);
     process.exit(2);
   }
   return found;
@@ -5409,12 +5409,12 @@ async function cmdBackendAccountGrant(argv, revoke) {
   const spec = argv[0];
   const usersFlag = takeFlag(argv, 'user');
   if (!spec || spec.startsWith('--') || !usersFlag) {
-    process.stderr.write(`usage: robotyard backend-account ${verb} <id> --user EMAIL-OR-ID[,…]\n`);
+    process.stderr.write(`usage: robot backend-account ${verb} <id> --user EMAIL-OR-ID[,…]\n`);
     process.exit(64);
   }
   const account = await findBackendAccount(spec);
   if (!Array.isArray(account.grantedTo)) {
-    process.stderr.write('timon: only the superadmin assigns subscription accounts\n');
+    process.stderr.write('robot: only the superadmin assigns subscription accounts\n');
     process.exit(1);
   }
   const wanted = new Set(account.grantedTo);
@@ -5438,7 +5438,7 @@ async function cmdBackendAccount(argv) {
     case 'revoke':
       return cmdBackendAccountGrant(rest, true);
     default:
-      process.stderr.write('usage: robotyard backend-account list|grant|revoke …\n');
+      process.stderr.write('usage: robot backend-account list|grant|revoke …\n');
       process.exit(64);
   }
 }
@@ -5453,7 +5453,7 @@ async function cmdUser(argv) {
     case 'create-admin':
       return cmdUserCreateAdmin(rest);
     default:
-      process.stderr.write('usage: robotyard user list|reset-password|create-admin …\n');
+      process.stderr.write('usage: robot user list|reset-password|create-admin …\n');
       process.exit(64);
   }
 }
@@ -5478,7 +5478,7 @@ async function cmdSecret(argv) {
     case 'import-env':
       return cmdSecretImportEnv(rest);
     default:
-      process.stderr.write('usage: robotyard secret <list|set|grant|revoke|rm|rekey|import-env> …\n');
+      process.stderr.write('usage: robot secret <list|set|grant|revoke|rm|rekey|import-env> …\n');
       process.exit(64);
   }
 }
@@ -5504,7 +5504,7 @@ async function cmdLicense(argv) {
     return;
   }
   if (sub === 'install') {
-    if (!file) { process.stderr.write('usage: robotyard license install <file>\n'); process.exit(64); }
+    if (!file) { process.stderr.write('usage: robot license install <file>\n'); process.exit(64); }
     const token = fs.readFileSync(file, 'utf8').trim();
     const response = await fetch(`${API}/api/license`, {
       method: 'PUT',
@@ -5526,7 +5526,7 @@ async function cmdLicense(argv) {
     // (`TMN-XXXX-…`), not a file: the daemon exchanges it with the license
     // server for a JWT over `/api/license/activate` and installs that.
     const key = file;
-    if (!key) { process.stderr.write('usage: robotyard license activate <key>\n'); process.exit(64); }
+    if (!key) { process.stderr.write('usage: robot license activate <key>\n'); process.exit(64); }
     const response = await fetch(`${API}/api/license/activate`, {
       method: 'POST',
       headers: { ...timonHeaders(), 'content-type': 'application/json' },
@@ -5542,7 +5542,7 @@ async function cmdLicense(argv) {
     process.stdout.write(`license installed — ${body.status}, edition ${body.edition}\n`);
     return;
   }
-  process.stderr.write('usage: robotyard license status|install <file>|activate <key>\n');
+  process.stderr.write('usage: robot license status|install <file>|activate <key>\n');
   process.exit(64);
 }
 
@@ -5628,7 +5628,7 @@ function updateCheckText(status) {
 }
 
 async function cmdUpdateCheck(flags) {
-  if (flags.some((flag) => flag !== '--json')) throw new Error('Usage: robotyard update check [--json]');
+  if (flags.some((flag) => flag !== '--json')) throw new Error('Usage: robot update check [--json]');
   const status = await http('POST', '/api/updates/check', {});
   process.stdout.write(`${flags.includes('--json') ? JSON.stringify(status, null, 2) : updateCheckText(status)}\n`);
   if (status.state === 'failed') process.exitCode = 1;
@@ -5640,9 +5640,9 @@ async function cmdUpdate(rest, daemonSpec) {
   const [action, version] = rest;
   if (!['status', 'approve', 'apply'].includes(action) || (action === 'approve' && !version)
     || rest.length > (action === 'approve' ? 2 : 1)) {
-    throw new Error('Usage: robotyard update check [--json] | timon update status | timon update apply | timon update approve <daemon-version>');
+    throw new Error('Usage: robot update check [--json] | robot update status | robot update apply | robot update approve <daemon-version>');
   }
-  if (daemonSpec !== undefined) throw new Error('Run timon update on the daemon host, using its TIMON_HOME.');
+  if (daemonSpec !== undefined) throw new Error('Run robot update on the daemon host, using its TIMON_HOME.');
   if (action === 'apply') {
     const result = await applyPackagedUpdate();
     process.stdout.write(`${result.lines.join('\n')}\n`);
@@ -5664,7 +5664,7 @@ async function cmdUpdate(rest, daemonSpec) {
 /**
  * Moves the installed service onto this package: the desktop's upgrade
  * runner, launched from a terminal (`host/packaged-apply.ts`). `allowOlder`:
- * `robotyard service install` may put an older package back on purpose.
+ * `robot service install` may put an older package back on purpose.
  * The generic host, never `host/index`: it reaches db.ts, which refuses to
  * load while this very update waits for approval.
  */
@@ -5707,7 +5707,7 @@ async function applyPackagedUpdate({ allowOlder = false } = {}) {
   });
 }
 
-/** `robotyard doctor` — always local: the diagnostic covers THIS machine,
+/** `robot doctor` — always local: the diagnostic covers THIS machine,
  *  which isn't necessarily the one running a daemon. */
 async function cmdDoctor(argv) {
   if (argv.includes('--report')) return cmdDoctorReport(argv);
@@ -5763,7 +5763,7 @@ async function cmdDoctor(argv) {
   if (!report.ok) process.exit(1);
 }
 
-/** `robotyard doctor`'s fence coverage, read from the local daemon; `why` says why it is missing. */
+/** `robot doctor`'s fence coverage, read from the local daemon; `why` says why it is missing. */
 async function fenceCoverageSection(local) {
   if (!local) return { report: null, why: 'the CLI targets another daemon, whose fence covers another machine' };
   try {
@@ -5782,7 +5782,7 @@ async function diagnosticReport() {
   const { markPackagedCli } = await loadDist('host/service-environment');
   const { timonVersion } = await loadDist('data-version');
   const { TIMON_HOME } = await loadDist('paths');
-  // Same service lookup as `robotyard service status` from the app's terminal.
+  // Same service lookup as `robot service status` from the app's terminal.
   markPackagedCli(process.env, process.versions, timonVersion(), TIMON_HOME);
   return reportFromEnvironment({ source: 'cli', home: TIMON_HOME, appVersion: null });
 }
@@ -5796,12 +5796,12 @@ async function cmdDoctorReport(argv) {
   process.stdout.write(`Diagnostic report saved to ${resolvePath(save)}\n`);
 }
 
-/** `robotyard logs` — the dated log files, newest line first (the files stay chronological). */
+/** `robot logs` — the dated log files, newest line first (the files stay chronological). */
 async function cmdLogs(argv) {
   const args = argv.slice();
   const short = args.indexOf('-n');
   const count = Number(takeFlag(args, 'lines') ?? (short >= 0 ? args.splice(short, 2)[1] : undefined) ?? 100);
-  if (!Number.isInteger(count) || count <= 0) { process.stderr.write('usage: robotyard logs [--desktop|--prompts|--supervisor] [-n N]\n'); process.exit(64); }
+  if (!Number.isInteger(count) || count <= 0) { process.stderr.write('usage: robot logs [--desktop|--prompts|--supervisor] [-n N]\n'); process.exit(64); }
   const { logDir, readRecentLines, supervisorLogFile, tailLines } = await loadDist('log-file');
   const { TIMON_HOME } = await loadDist('paths');
   const dir = logDir(TIMON_HOME);
@@ -5816,14 +5816,14 @@ async function cmdTrace(argv) {
   const days = takeFlag(argv, 'days');
   if (argv[0] === 'backfill') {
     if (days !== undefined && (!/^\d+(?:\.\d+)?$/.test(days) || Number(days) < 0)) {
-      process.stderr.write('usage: robotyard trace backfill [--days N]\n'); process.exit(64);
+      process.stderr.write('usage: robot trace backfill [--days N]\n'); process.exit(64);
     }
     const result = await http('POST', '/api/trace/backfill', days === undefined ? {} : { days: Number(days) });
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return;
   }
   const id = argv.find((arg) => arg !== '--json');
-  if (!id) { process.stderr.write('usage: robotyard trace <traceId|missionId> [--json]\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: robot trace <traceId|missionId> [--json]\n'); process.exit(64); }
   const result = await http('GET', `/api/trace/${encodeURIComponent(id)}`);
   if (json) { process.stdout.write(JSON.stringify(result, null, 2) + '\n'); return; }
   process.stdout.write(`trace ${result.trace_id} — ${result.aggregates.missions} mission(s), ${result.aggregates.tools} tool(s)\n`);
@@ -5848,20 +5848,20 @@ async function cmdDaemon(argv) {
   if (sub === 'add') {
     const token = tokenParts.join(' ');
     if (!name || !url || !token) {
-      process.stderr.write('usage: robotyard daemon add <name> <url> <token>\n');
+      process.stderr.write('usage: robot daemon add <name> <url> <token>\n');
       process.exit(64);
     }
     if (!validDaemonName(name)) {
-      process.stderr.write('timon daemon add: invalid name (A-Za-z0-9._@+- only, no ..)\n');
+      process.stderr.write('robot daemon add: invalid name (A-Za-z0-9._@+- only, no ..)\n');
       process.exit(64);
     }
     if (!isHttpUrl(url)) {
-      process.stderr.write('timon daemon add: url must start with http:// or https://\n');
+      process.stderr.write('robot daemon add: url must start with http:// or https://\n');
       process.exit(64);
     }
     const tok = token.trim();
     if (!tok) {
-      process.stderr.write('timon daemon add: empty token\n');
+      process.stderr.write('robot daemon add: empty token\n');
       process.exit(64);
     }
     const file = cliDaemonsPath();
@@ -5880,7 +5880,7 @@ async function cmdDaemon(argv) {
     const daemons = loadCliDaemons();
     const names = Object.keys(daemons);
     if (names.length === 0) {
-      process.stdout.write('(no profile — timon daemon add <name> <url> <token>)\n');
+      process.stdout.write('(no profile — robot daemon add <name> <url> <token>)\n');
       return;
     }
     for (const n of names) {
@@ -5891,8 +5891,8 @@ async function cmdDaemon(argv) {
     return;
   }
   process.stderr.write(
-    'usage: robotyard daemon list\n'
-    + '       timon daemon add <name> <url> <token>\n',
+    'usage: robot daemon list\n'
+    + '       robot daemon add <name> <url> <token>\n',
   );
   process.exit(64);
 }
@@ -5900,7 +5900,7 @@ async function cmdDaemon(argv) {
 /* ── git credential helper (SECRETS-VAULT.md §6.2) ────────────────────────── */
 
 /**
- * `robotyard git-credential <get|store|erase>` — git's credential protocol.
+ * `robot git-credential <get|store|erase>` — git's credential protocol.
  *
  * Configure it with, in the repository that needs it:
  *
@@ -5966,7 +5966,7 @@ async function main() {
   const daemonSpec = takeFlag(argv, 'daemon');
   if (daemonSpec !== undefined) {
     if (!daemonSpec) {
-      process.stderr.write('usage: robotyard --daemon <url|name> <command> …\n');
+      process.stderr.write('usage: robot --daemon <url|name> <command> …\n');
       process.exit(64);
     }
     applyDaemonTarget(daemonSpec);
@@ -6186,7 +6186,7 @@ async function main() {
         help();
         break;
       default:
-        process.stderr.write(`timon: unknown command "${cmd}"\n`);
+        process.stderr.write(`robot: unknown command "${cmd}"\n`);
         help();
         process.exit(64);
     }
@@ -6199,7 +6199,7 @@ async function main() {
       process.stderr.write(lines.join('\n') + '\n');
       process.exit(1);
     }
-    process.stderr.write('timon: ' + (e && e.message ? e.message : String(e)) + '\n');
+    process.stderr.write('robot: ' + (e && e.message ? e.message : String(e)) + '\n');
     process.exit(1);
   }
 }

@@ -1,6 +1,6 @@
 # systemd user unit for the host-mode orchestrator.
 #
-# Install: robotyard service install
+# Install: robot service install
 # Logs:  journalctl --user -u robotyard-daemon -f
 # Stop:  systemctl --user stop robotyard-daemon
 #

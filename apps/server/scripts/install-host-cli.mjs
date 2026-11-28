@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 if (!process.versions.bun) throw new Error('Run this installer with Bun');
-const command = fileURLToPath(new URL('../bin/robotyard', import.meta.url));
-if (!existsSync(command)) throw new Error(`robotyard command not found at ${command}`);
+const command = fileURLToPath(new URL('../bin/robot', import.meta.url));
+if (!existsSync(command)) throw new Error(`robot command not found at ${command}`);
 
 const windows = process.platform === 'win32';
 const binDir = join(homedir(), '.local', 'bin');
-const target = join(binDir, windows ? 'robotyard.cmd' : 'robotyard');
+const target = join(binDir, windows ? 'robot.cmd' : 'robot');
 const shQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 const cmdQuote = (value) => `"${value.replaceAll('%', '%%')}"`;
 const content = windows

@@ -2,15 +2,15 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
 if (process.env.TIMON_HOME !== undefined) {
-  console.error(`robotyard refuses inherited TIMON_HOME: ${process.env.TIMON_HOME}`);
+  console.error(`robot refuses inherited TIMON_HOME: ${process.env.TIMON_HOME}`);
   process.exit(1);
 }
 
-// Keep the documented `node bin/robotyard` command usable, but resolve and
+// Keep the documented `node bin/robot` command usable, but resolve and
 // render the service under Bun so process.execPath is the real Bun binary.
 if (!process.versions.bun) {
   const child = spawnSync('bun', process.argv.slice(1), { stdio: 'inherit' });
-  if (child.error) console.error(`robotyard needs Bun: ${child.error.message}`);
+  if (child.error) console.error(`robot needs Bun: ${child.error.message}`);
   process.exit(child.status ?? 1);
 }
 

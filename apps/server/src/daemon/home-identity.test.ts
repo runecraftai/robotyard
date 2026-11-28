@@ -83,8 +83,20 @@ test('daemon ignores an inherited Timon home; CLI refuses it before reading conf
   const daemon = probe(['--preload', guard, '-e', boot], dir, vars);
   assert.equal(daemon.status, 0, daemon.stderr);
   assert.ok(existsSync(join(dir, '.robotyard', 'robotyard-home.json')));
-  const cli = probe(['--preload', guard, './bin/robotyard', 'service', 'install', '--dry-run'], dir, vars);
+  const cli = probe(['--preload', guard, './bin/robot', 'service', 'install', '--dry-run'], dir, vars);
   assert.equal(cli.status, 1, cli.stderr);
-  assert.ok(cli.stderr.includes(`robotyard refuses inherited TIMON_HOME: ${previous}`), cli.stderr);
+  assert.ok(cli.stderr.includes(`robot refuses inherited TIMON_HOME: ${previous}`), cli.stderr);
   assert.doesNotMatch(cli.stderr, /legacy filesystem access/);
+}));
+
+test('a CLI dry run on a new home leaves it marked, so the next command and the daemon accept it', () => scratch((dir) => {
+  const run = () => probe(['./bin/robot', 'service', 'install', '--dry-run'], dir);
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  const home = join(dir, '.robotyard');
+  assert.ok(existsSync(join(home, 'robotyard-home.json')), `marker missing beside ${readdirSync(home)}`);
+  const second = run();
+  assert.equal(second.status, 0, second.stderr);
+  const daemon = probe(['-e', boot], dir);
+  assert.equal(daemon.status, 0, daemon.stderr);
 }));

@@ -19,7 +19,7 @@ export function refuseLegacyHome(home: string): void {
   }
 }
 
-/** CLI and boot share the guard. The CLI never creates a home or a marker. */
+/** CLI, boot and the database layer share the guard. Only `create` writes: the entry check of the CLI never does. */
 export function checkRobotYardHome(input: string, create = false): void {
   const home = resolve(input);
   refuseLegacyHome(home);
