@@ -30,6 +30,10 @@ test('only a terminal run of the packaged runtime is a packaged CLI', () => {
   assert.equal(packagedCli({ TIMON_DESKTOP_SERVICE: '1' }, shippedNode, shippedPath), false);
 });
 
+/** A release older than this one, whatever this one's number: its own prerelease. */
+const OLDER = `${timonVersion().split('-')[0]}-rc.1`;
+const OLDER_PATTERN = OLDER.replace(/\./g, '\\.');
+
 /** Loads db.ts as the packaged CLI does: the Electron runtime, no daemon marker. */
 async function openAsPackagedCli(home: string): Promise<{ code: number; output: string }> {
   const witness = join(home, 'packaged-cli-witness.mjs');
@@ -63,16 +67,16 @@ test('a packaged CLI refuses data an unapproved update would migrate, then keeps
   const seed = new Database(dbPath);
   seed.exec("CREATE TABLE notes (value TEXT); INSERT INTO notes VALUES ('kept')");
   seed.close();
-  writeDataVersion(home, '0.1.0');
+  writeDataVersion(home, OLDER);
   const before = readFileSync(dbPath);
   const version = timonVersion();
 
   const refused = await openAsPackagedCli(home);
   assert.equal(refused.code, 3, refused.output);
-  assert.match(refused.output, /PackagedCliUpdatePendingError: These data were last used by Timon 0\.1\.0/);
+  assert.match(refused.output, new RegExp(`PackagedCliUpdatePendingError: These data were last used by Timon ${OLDER_PATTERN}`));
   assert.match(refused.output, new RegExp(`timon update approve ${version.replace(/\./g, '\\.')}`));
   assert.deepEqual(readFileSync(dbPath), before, 'not one migration ran');
-  assert.equal(readDataVersion(home), '0.1.0');
+  assert.equal(readDataVersion(home), OLDER);
   assert.equal(existsSync(backupsDir(home)), false);
 
   writeFileSync(updateApprovalFile(home), `${JSON.stringify({ version, approvedAt: Date.now() })}\n`);
@@ -158,30 +162,30 @@ test('timon doctor from a packaged CLI says the update is pending, still lists i
   const seed = new Database(dbPath);
   seed.exec("CREATE TABLE notes (value TEXT); INSERT INTO notes VALUES ('kept')");
   seed.close();
-  writeDataVersion(home, '0.1.0');
+  writeDataVersion(home, OLDER);
   const before = readFileSync(dbPath);
   const entries = readdirSync(home).sort();
   const version = timonVersion().replace(/\./g, '\\.');
 
   const text = await runPackagedCli(home, ['doctor']);
   assert.equal(text.code, 1, text.stdout + text.stderr);
-  assert.match(text.stdout, new RegExp(`^Update pending: These data were last used by Timon 0\\.1\\.0 and Timon ${version} is not yet approved`));
+  assert.match(text.stdout, new RegExp(`^Update pending: These data were last used by Timon ${OLDER_PATTERN} and Timon ${version} is not yet approved`));
   assert.match(text.stdout, new RegExp(`timon update approve ${version}\\.\\n`));
   // The support report's findings, built without the database, follow the refusal.
   assert.match(text.stdout, /\nFindings:\n/);
-  assert.match(text.stdout, new RegExp(`The data were last opened by Timon 0\\.1\\.0, this is ${version}`));
+  assert.match(text.stdout, new RegExp(`The data were last opened by Timon ${OLDER_PATTERN}, this is ${version}`));
   assert.doesNotMatch(text.stderr, /PackagedCliUpdatePendingError|dist\/doctor\.js not found/);
 
   const json = await runPackagedCli(home, ['doctor', '--json']);
   assert.equal(json.code, 1, json.stdout + json.stderr);
   const report = JSON.parse(json.stdout) as { ok?: unknown; updatePending?: unknown };
   assert.equal(report.ok, false);
-  assert.match(String(report.updatePending), /These data were last used by Timon 0\.1\.0/);
+  assert.match(String(report.updatePending), new RegExp(`These data were last used by Timon ${OLDER_PATTERN}`));
 
   // Refused means unopened: not one migration, no WAL, no copy, no approval, version unchanged.
   assert.deepEqual(readFileSync(dbPath), before);
   assert.deepEqual(readdirSync(home).sort(), entries);
-  assert.equal(readDataVersion(home), '0.1.0');
+  assert.equal(readDataVersion(home), OLDER);
   assert.equal(existsSync(updateApprovalFile(home)), false);
   assert.equal(existsSync(backupsDir(home)), false);
 });
@@ -230,7 +234,7 @@ test('a packaged CLI approved while the daemon copies and migrates waits for it,
   const seed = new Database(dbPath);
   seed.exec("CREATE TABLE notes (value TEXT); INSERT INTO notes VALUES ('kept')");
   seed.close();
-  writeDataVersion(home, '0.1.0');
+  writeDataVersion(home, OLDER);
   const version = timonVersion();
   writeFileSync(updateApprovalFile(home), `${JSON.stringify({ version, approvedAt: Date.now() })}\n`);
 
