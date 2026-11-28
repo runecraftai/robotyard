@@ -30,6 +30,7 @@ function cli(user: string, body: string): { status: number | null; output: strin
     TIMON_RESOURCE_GUARD_ENABLED: '0',
   };
   delete env.NODE_TEST_CONTEXT;
+  delete env.ROBOTYARD_TEST_SEAM;
   delete env.TIMON_HOME;
   const r = spawnSync(process.execPath, [script], { env, encoding: 'utf8', timeout: 60_000 });
   return { status: r.status, output: r.stdout + r.stderr };
@@ -115,4 +116,72 @@ test('export never reads an old product home', () => scratch((user) => {
   assert.equal(r.status, 3, r.output);
   assert.match(r.output, /RobotYard refuses the real ~\/\.timon/);
   assert.equal(existsSync(out), false);
+}));
+
+/** An archive made by hand from `files`, with the manifest an import reads. */
+function handMade(user: string, name: string, manifest: Record<string, unknown>, files: (dir: string) => void): string {
+  const dir = join(user, `staging-${name}`);
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ version: 1, exportedAt: 1, hostname: 'h', timonVersion: '0.0.0', profile: 'linux-desktop', withArchive: false, ...manifest }));
+  files(dir);
+  const out = join(user, `${name}.tar.gz`);
+  assert.equal(spawnSync('tar', ['-czf', out, '-C', dir, '.']).status, 0);
+  return out;
+}
+
+test('an archive whose link leads out is refused whole, and its target is left as it was', () => scratch((user) => {
+  const theirs = join(user, '.timon');
+  seedForeign(theirs);
+  const elsewhere = join(user, 'elsewhere');
+  seedForeign(elsewhere);
+  const mine = { product: 'RobotYard' };
+  const crafted: [string, (dir: string) => void][] = [
+    ['database', (dir) => symlinkSync(join(theirs, 'timon.db'), join(dir, 'timon.db'))],
+    ['configuration', (dir) => { mkdirSync(join(dir, 'agents')); symlinkSync(join(user, 'elsewhere', 'agents', 'mine'), join(dir, 'agents', 'x')); }],
+    ['projects', (dir) => symlinkSync(join(theirs, 'agents'), join(dir, 'projects'))],
+    ['plugin-into-timon', (dir) => { mkdirSync(join(dir, 'plugins')); symlinkSync(join(theirs, 'agents'), join(dir, 'plugins', 'p')); }],
+    ['plugin-into-unmarked-home', (dir) => { mkdirSync(join(dir, 'plugins')); symlinkSync(join(elsewhere, 'agents'), join(dir, 'plugins', 'p')); }],
+  ];
+  const before = `${fingerprint(theirs)}\n${fingerprint(elsewhere)}`;
+  for (const [name, files] of crafted) {
+    const file = handMade(user, name, mine, files);
+    const home = join(user, `into-${name}`);
+    for (const flags of ['', ', skipProjects: true']) {
+      const r = cli(user, `importTimon({ file: ${JSON.stringify(file)}, to: ${JSON.stringify(home)}, force: true${flags} });`);
+      assert.equal(r.status, 3, `${name}: ${r.output}`);
+      assert.match(r.output, /archive refused, nothing was imported/, name);
+      assert.equal(existsSync(home), false, name);
+    }
+  }
+  assert.equal(`${fingerprint(theirs)}\n${fingerprint(elsewhere)}`, before);
+}));
+
+test('an archive another product made is not imported, and a secrets file in one is left out', () => scratch((user) => {
+  const theirs = handMade(user, 'theirs', {}, (dir) => writeFileSync(join(dir, 'timon.config.json'), '{}'));
+  const home = join(user, 'home');
+  const refused = cli(user, `importTimon({ file: ${JSON.stringify(theirs)}, to: ${JSON.stringify(home)} });`);
+  assert.equal(refused.status, 3, refused.output);
+  assert.match(refused.output, /not made by RobotYard/);
+  assert.equal(existsSync(home), false);
+
+  const extra = handMade(user, 'extra', { product: 'RobotYard' }, (dir) => {
+    for (const name of ['timon.config.json', 'daemon-token', 'secrets.env', 'robotyard-home.json']) writeFileSync(join(dir, name), '{}');
+  });
+  const done = cli(user, `importTimon({ file: ${JSON.stringify(extra)}, to: ${JSON.stringify(home)} });`);
+  assert.equal(done.status, 0, done.output);
+  assert.deepEqual(readdirSync(home).sort(), ['robotyard-home.json', 'timon.config.json']);
+  assert.match(readFileSync(join(home, 'robotyard-home.json'), 'utf8'), /"product":"RobotYard"/);
+}));
+
+test('a home whose database is a link is refused', () => scratch((user) => {
+  const theirs = join(user, '.timon');
+  seedForeign(theirs);
+  const home = join(user, 'home');
+  mkdirSync(home);
+  writeFileSync(join(home, 'robotyard-home.json'), JSON.stringify({ product: 'RobotYard', schema: 1, homeId: 'x', createdAt: 1 }));
+  symlinkSync(join(theirs, 'timon.db'), join(home, 'timon.db'));
+  const file = archive(user);
+  const r = cli(user, `importTimon({ file: ${JSON.stringify(file)}, to: ${JSON.stringify(home)}, force: true });`);
+  assert.equal(r.status, 3, r.output);
+  assert.match(r.output, /timon\.db is a link/);
 }));

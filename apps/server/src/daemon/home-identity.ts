@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 export const HOME_MARKER = 'robotyard-home.json';
 export const defaultRobotYardHome = () => join(homedir(), '.robotyard');
@@ -35,6 +35,19 @@ export function isForeignHome(input: string): boolean {
     && ['timon.db', 'timon.config.json'].some((file) => existsSync(join(home, file)));
 }
 
+/** Whether `path`, or what its links lead to, is or sits in a home nothing may be read from. */
+export function leadsIntoForeignHome(path: string): boolean {
+  const ends = [resolve(path)];
+  try { ends.push(realpathSync(path)); } catch { /* A dangling link: its written target still counts. */ }
+  for (const end of ends) {
+    for (let at = end; at !== dirname(at); at = dirname(at)) if (isForeignHome(at)) return true;
+  }
+  return false;
+}
+
+/** Files of a home that are the product's own: a link in their place would open someone else's. */
+const OWN_FILES = ['timon.db', 'timon.db-wal', 'timon.db-shm', 'integrations.db', 'integrations.db-wal', 'integrations.db-shm', 'daemon-token', 'secret-key'];
+
 /** CLI, boot and the database layer share the guard. Only `create` writes: the entry check of the CLI never does. */
 export function checkRobotYardHome(input: string, create = false): void {
   const home = resolve(input);
@@ -61,6 +74,8 @@ export function checkRobotYardHome(input: string, create = false): void {
 
   const file = join(home, HOME_MARKER);
   const entries = readdirSync(home);
+  const linked = OWN_FILES.find((name) => entries.includes(name) && lstatSync(join(home, name)).isSymbolicLink());
+  if (linked) throw new Error(`RobotYard refuses ${home}: ${linked} is a link`);
   if (entries.length === 0) {
     if (create) {
       writeFileSync(file, `${JSON.stringify({ product: 'RobotYard', schema: 1, homeId: randomUUID(), createdAt: Date.now() })}\n`, {

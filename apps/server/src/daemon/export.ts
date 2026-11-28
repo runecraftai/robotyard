@@ -17,14 +17,14 @@
  */
 import { createRequire } from 'node:module';
 import {
-  cpSync, existsSync, mkdtempSync, readdirSync, readFileSync,
+  cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { config } from './config/load.js';
 import { packagedCli, readDataVersion, timonVersion, writeDataVersion } from './data-version.js';
-import { checkRobotYardHome, HOME_MARKER, refuseLegacyHome } from './home-identity.js';
+import { checkRobotYardHome, HOME_MARKER, leadsIntoForeignHome, refuseLegacyHome } from './home-identity.js';
 import { createGenericHost } from './host/generic.js';
 import { tightenToOwner } from './host/owner-only.js';
 import { copyTree } from './tree-copy.js';
@@ -33,7 +33,11 @@ import { rewriteAbsolutePaths } from './portability.js';
 
 export const EXPORT_MANIFEST_VERSION = 1;
 
+/** Written into every archive: an import takes no other product's data. */
+export const EXPORT_PRODUCT = 'RobotYard';
+
 export type ExportManifest = {
+  product: string;
   version: number;
   exportedAt: number;
   hostname: string;
@@ -96,8 +100,11 @@ export function exportTimon(opts: {
   vacuumInto?: (dest: string) => void;
 }): ExportResult {
   const home = opts.home ?? TIMON_HOME;
-  // Another product's home is never read, not even to copy it.
+  // Another product's home is never read, not even to copy it, nor through a link.
   refuseLegacyHome(resolve(home));
+  if (existsSync(home)) refuseLegacyHome(realpathSync(home));
+  const linked = ZONES.state.find((entry) => existsSync(join(home, entry)) && leadsIntoForeignHome(join(home, entry)) && lstatSync(join(home, entry)).isSymbolicLink());
+  if (linked) throw new Error(`RobotYard refuses to export ${home}: ${linked} leads into another product's home`);
   const withArchive = opts.withArchive ?? false;
   const tmp = mkdtempSync(join(tmpdir(), 'timon-export-'));
   try {
@@ -124,6 +131,7 @@ export function exportTimon(opts: {
     const report = rewriteAbsolutePaths(tmp, 'export', { write: true });
 
     const manifest: ExportManifest = {
+      product: EXPORT_PRODUCT,
       version: EXPORT_MANIFEST_VERSION,
       exportedAt: Date.now(),
       hostname: hostname(),
@@ -253,8 +261,8 @@ export type ImportResult = {
 
 const IMPORT_TODO = [
   'sign the backend CLIs in again (`claude`, `codex`): their tokens are not exported',
-  'put `~/.timon/secrets.env` back (API keys): never included in an archive',
-  'copy the secrets vault key from the old machine (`~/.timon/secret-key`, or its OS keyring entry) or enter the vault values again (API keys, headers of remote MCP servers): the archive carries them sealed, never the key that opens them',
+  'put `~/.robotyard/secrets.env` back (API keys): never included in an archive',
+  'copy the secrets vault key from the old machine (`~/.robotyard/secret-key`, or its OS keyring entry) or enter the vault values again (API keys, headers of remote MCP servers): the archive carries them sealed, never the key that opens them',
   'check `timon.config.json`: `daemon.installDir` and `workspacesRoot` may point elsewhere on this machine',
 ];
 
@@ -288,6 +296,33 @@ function withStagedDb<T>(
   } finally {
     handle.close();
   }
+}
+
+const IMPORTABLE: ReadonlySet<string> = new Set([...ZONES.config, ...ZONES.state, ...ZONES.archive]);
+
+/** The folders an export legitimately carries links in: a plugin installed from a folder. */
+const LINKED_ZONES: ReadonlySet<string> = new Set(['plugins', 'plugins-data']);
+
+/**
+ * Refuses an extracted archive holding anything but files and folders, save a
+ * link under the plugin folders that, from its place in `to`, stays out of
+ * every other product's home.
+ */
+function refuseUnsafeEntries(staging: string, to: string): void {
+  const walk = (rel: string): void => {
+    for (const name of readdirSync(join(staging, rel))) {
+      const entry = join(rel, name);
+      const stat = lstatSync(join(staging, entry));
+      if (stat.isDirectory()) walk(entry);
+      else if (stat.isSymbolicLink()) {
+        const target = resolve(to, dirname(entry), readlinkSync(join(staging, entry)));
+        if (!LINKED_ZONES.has(entry.split(sep)[0]!) || leadsIntoForeignHome(target)) {
+          throw new Error(`archive refused, nothing was imported: the link ${entry} leads to ${target}`);
+        }
+      } else if (!stat.isFile()) throw new Error(`archive refused, nothing was imported: ${entry} is not a file`);
+    }
+  };
+  walk('');
 }
 
 /**
@@ -327,11 +362,17 @@ export function importTimon(opts: {
     const manifestFile = join(staging, 'manifest.json');
     if (!existsSync(manifestFile)) throw new Error('invalid archive: manifest.json missing');
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as ExportManifest;
+    if (manifest.product !== EXPORT_PRODUCT) {
+      throw new Error('this archive was not made by RobotYard: nothing was imported');
+    }
     if (manifest.version !== EXPORT_MANIFEST_VERSION) {
       throw new Error(
         `unsupported archive version: ${manifest.version} (expected ${EXPORT_MANIFEST_VERSION})`,
       );
     }
+
+    // Before any file of the archive is read or written through: no link may lead elsewhere.
+    refuseUnsafeEntries(staging, to);
 
     // The home exists and is marked before anything lands in it: never a database without its marker.
     checkRobotYardHome(to, true);
@@ -357,8 +398,8 @@ export function importTimon(opts: {
     // must come before the rest of the destination has been replaced.
     const entries = readdirSync(staging).sort((a, b) => Number(isStateEntry(b)) - Number(isStateEntry(a)));
     for (const entry of entries) {
-      // The destination keeps its own identity, whatever the archive carries.
-      if (entry === 'manifest.json' || entry === HOME_MARKER) continue;
+      // Only what an export takes: never the destination's marker, nor a file of its secrets zone.
+      if (!IMPORTABLE.has(entry)) continue;
       const dst = join(to, entry);
       // Replace, never merge: a merge keeps the new install's own `_main`
       // next to the imported orchestrator, which then turns into a secondary
