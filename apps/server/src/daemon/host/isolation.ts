@@ -105,6 +105,9 @@ export const DEFAULT_DENY_HOME_DIRS: readonly string[] = Object.freeze([
   '.aws',
   '.config/gcloud',
   '.pkos', // public-name-ok: the archive's home is masked by name
+  // Another product's homes: no RobotYard mission reads them.
+  '.timon',
+  '.timon-dev',
   ...Object.values(BACKEND_HOME_DIRS).flat(),
 ]);
 

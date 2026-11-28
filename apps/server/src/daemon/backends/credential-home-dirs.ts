@@ -62,6 +62,8 @@ export const PROTECTED_HOME_DIRS: readonly string[] = Object.freeze([
   '.pkos', // public-name-ok: the archive's home is never a provider's
   '.timon',
   '.timon-dev',
+  '.robotyard',
+  '.robotyard-dev',
 ]);
 
 /** Folders that only CONTAIN tools' folders: a credential folder needs a segment that is not one of these. */
