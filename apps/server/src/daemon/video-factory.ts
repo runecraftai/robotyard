@@ -14,7 +14,7 @@
  * than keeping them aligned.
  */
 
-import Database from './db/sqlite-compat';
+import Database from './db/sqlite-compat.js';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';

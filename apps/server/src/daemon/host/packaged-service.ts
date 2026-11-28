@@ -11,7 +11,7 @@ export function instanceId(home: string): string {
   return createHash('sha256').update(resolve(home)).digest('hex').slice(0, 24);
 }
 export function packagedUnit(home: string): string {
-  return `timon-desktop-${instanceId(home)}`;
+  return `robotyard-desktop-${instanceId(home)}`;
 }
 /**
  * The systemd unit this daemon runs under on Linux. A packaged service carries
@@ -109,7 +109,8 @@ export function packagedServiceOptions(
     // Only Electron needs it: the shipped Node would pass it on to every child.
     ...(bundled ? {} : { ELECTRON_RUN_AS_NODE: '1' }),
     NODE_ENV: 'production',
-    TIMON_HOME: base.timonHome, TIMON_INSTALL_DIR: installDir,
+    // `ROBOTYARD_HOME` is what the daemon and the ownership checks read; the packaged runners still read `TIMON_HOME`.
+    ROBOTYARD_HOME: base.timonHome, TIMON_HOME: base.timonHome, TIMON_INSTALL_DIR: installDir,
     TIMON_DESKTOP_SERVICE: '1', TIMON_DESKTOP_EMBEDDED: '0',
     TIMON_RESOURCE_GUARD_ENABLED: '0', PORT: String(base.port),
     TIMON_APP_ENABLED: '1', TIMON_APP_PORT: String(appPort),

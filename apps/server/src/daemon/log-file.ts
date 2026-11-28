@@ -22,6 +22,7 @@ import {
   closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, statSync,
   truncateSync, unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
+import { Console } from 'node:console';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
@@ -264,6 +265,20 @@ function stdoutIsFile(fd: number): boolean {
 
 type Write = typeof process.stdout.write;
 
+const CONSOLE_METHODS = [
+  'log', 'info', 'debug', 'warn', 'error', 'trace', 'dir', 'dirxml', 'table', 'assert',
+  'count', 'countReset', 'group', 'groupCollapsed', 'groupEnd', 'time', 'timeLog', 'timeEnd',
+] as const;
+
+/** Bun's global console writes to the descriptor, past `stream.write`: rebind it to the streams. */
+function routeConsoleThroughStreams(): () => void {
+  const target = console as unknown as Record<string, unknown>;
+  const bound = new Console({ stdout: process.stdout, stderr: process.stderr }) as unknown as Record<string, (...args: unknown[]) => void>;
+  const originals = CONSOLE_METHODS.map((name) => [name, target[name]] as const);
+  for (const name of CONSOLE_METHODS) target[name] = bound[name]!.bind(bound);
+  return () => { for (const [name, original] of originals) target[name] = original; };
+}
+
 /**
  * Routes everything the process prints through stdout/stderr into its dated
  * file, stamped. The original stream still gets the stamped line, except when
@@ -296,6 +311,7 @@ export function installProcessLog(opts: { home: string; kind: LogKind; limits?: 
     stream.write = patched;
     restores.push(() => { stream.write = original; });
   }
+  if (process.versions.bun) restores.push(routeConsoleThroughStreams());
   // Node prints a fatal error straight to the file descriptor, past `write`.
   const fatal = (error: unknown): void => {
     writer.write(`${localTimestamp()} [fatal] ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);

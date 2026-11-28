@@ -53,7 +53,7 @@ import { activeProfiles, backendTakesAccounts, profileAccountsDeclaration } from
 import type { ProviderHostSignInDeclaration, ProviderLoginDriver, ProviderLoginRun, ProviderTokenDriver } from './provider-declarations.js';
 import { forgetHostSignIn, getHostSignIn, hostSignInDir, hostSignInId, recordHostSignIn } from './host-sign-in.js';
 import { noteProviderSignedInByPerson, refreshProviderSignIn } from './sign-in-state.js';
-import { loadNodePty, ptySpawnOptions } from '../terminal-host/pty.js';
+import { defaultSpawner, loadNodePty, ptySpawnOptions } from '../terminal-host/pty.js';
 import { isRemoteDialect } from './types.js';
 
 export type LoginPrompt =
@@ -754,6 +754,8 @@ const TOKEN_COLS = 1000;
 const TOKEN_ROWS = 50;
 
 let tokenSpawn: TokenPtySpawn = (file, args, opts) => {
+  // Linux: Bun's own terminal. node-pty under Bun loses input (S5 F2), and this flow types the code.
+  if (options.platform === 'linux') return defaultSpawner('linux')({ shell: file, args, ...opts });
   // node-pty loads on the first flow (`loadNodePty`): a host without the native module only loses this gesture.
   const pty = loadNodePty();
   if (!pty) throw new Error('pty_unavailable');

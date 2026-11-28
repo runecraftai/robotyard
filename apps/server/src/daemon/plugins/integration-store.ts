@@ -1,4 +1,4 @@
-import Database from '../db/sqlite-compat';
+import Database from '../db/sqlite-compat.js';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';

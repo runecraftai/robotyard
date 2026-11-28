@@ -155,7 +155,8 @@ export const bunTerminalSpawner: PtySpawner = (opts) => {
     onExit(listener) { exitListeners.push(listener); },
     write(data) { terminal.write(data); },
     resize(cols, rows) { terminal.resize(cols, rows); },
-    kill() { void proc.kill(); },
+    // SIGHUP, as node-pty sends: an interactive shell ignores SIGTERM and would outlive its terminal.
+    kill() { proc.kill('SIGHUP'); },
   };
 };
 

@@ -60,3 +60,8 @@ declare namespace NodeJS {
     readonly bun?: string;
   }
 }
+
+/** The one hook the test preload takes from Bun's runner. */
+declare module 'bun:test' {
+  export function afterEach(hook: () => void | Promise<void>): void;
+}

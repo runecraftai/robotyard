@@ -24,7 +24,7 @@ import { systemctl } from './host/systemd.js';
 import { ownLinuxUnit } from './host/packaged-service.js';
 import { TIMON_HOME } from './paths.js';
 
-/** A package runs under its own unit, `timon-desktop-<id>`: the rail would read an absent one. */
+/** A package runs under its own unit, `robotyard-desktop-<id>`: the rail would read an absent one. */
 function ownService(): string {
   return `${ownLinuxUnit('robotyard-daemon', TIMON_HOME)}.service`;
 }

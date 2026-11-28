@@ -179,6 +179,12 @@ export class Database {
   readonly readonly: boolean;
   readonly memory: boolean;
 
+  // `close()` must release the file as `better-sqlite3` did: with one statement still live,
+  // `bun:sqlite` keeps the database open and leaves `-wal`/`-shm` behind. Weak, so that a
+  // statement a caller drops is still collected.
+  readonly #statements = new Set<WeakRef<BunStatement>>();
+  readonly #collected = new FinalizationRegistry<WeakRef<BunStatement>>((ref) => this.#statements.delete(ref));
+
   constructor(file: string, options: SqliteOptions = {}) {
     const readonly = options.readonly === true;
     if ((options.fileMustExist || readonly) && file !== ':memory:' && !existsSync(file)) {
@@ -210,7 +216,13 @@ export class Database {
     // Bun 1.4.4 leaves EXPLAIN cursors busy even after all() returns, so they
     // hold the schema on this connection until finalized. Scope each EXPLAIN
     // invocation to one native statement; ordinary prepared SQL stays reusable.
-    const prepare = () => this.native.prepare(source);
+    const prepare = () => {
+      const statement = this.native.prepare(source);
+      const ref = new WeakRef(statement);
+      this.#statements.add(ref);
+      this.#collected.register(statement, ref);
+      return statement;
+    };
     const explain = /^\s*EXPLAIN\b/i.test(source);
     return new Statement<Result>(prepare(), source, explain ? prepare : undefined);
   }
@@ -222,7 +234,13 @@ export class Database {
 
   /** `PRAGMA <source>`; `{ simple: true }` returns the first column of the first row. */
   pragma(source: string, options: { simple?: boolean } = {}): unknown {
-    const rows = this.native.prepare(`PRAGMA ${source}`).all().map((row) => normaliseRow(row as Row));
+    const statement = this.native.prepare(`PRAGMA ${source}`);
+    let rows: (Row | undefined)[];
+    try {
+      rows = statement.all().map((row) => normaliseRow(row as Row));
+    } finally {
+      statement.finalize();
+    }
     if (options.simple) {
       const first = rows[0];
       if (!first || Array.isArray(first)) return undefined;
@@ -247,6 +265,8 @@ export class Database {
   }
 
   close(): this {
+    for (const ref of this.#statements) ref.deref()?.finalize();
+    this.#statements.clear();
     this.native.close();
     return this;
   }

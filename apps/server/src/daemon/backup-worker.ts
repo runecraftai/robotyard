@@ -5,7 +5,7 @@ import {
   readSync, readdirSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import Database from './db/sqlite-compat';
+import Database from './db/sqlite-compat.js';
 import {
   assertBackupSpace, BACKUP_ARCHIVE_RE, BACKUP_PARTIAL_SUFFIX, backupArchiveName,
   backupsDir, BackupSpaceError, listBackupArchives, pruneArchives, type BackupRetention,

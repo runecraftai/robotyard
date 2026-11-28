@@ -9,7 +9,12 @@
  *    Without this line the guard that stops a test from writing into a real
  *    home is silent. It runs before any daemon module loads.
  * 2. A scratch temp dir per test process, so the suite stops filling /tmp.
+ *
+ * And one parity item: `node:test` turns the event loop between two cases,
+ * `bun test` does not, so what a case left on `setImmediate` (a fake child's
+ * exit) would never run before the next one.
  */
+import { afterEach } from 'bun:test';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { setupScratch } from './test-tmp.js';
@@ -23,6 +28,8 @@ process.env.TIMON_HOME = realpathSync.native(mkdtempSync(join(dir, 'timon-test-h
 delete process.env.ROBOTYARD_HOME;
 
 process.on('exit', cleanup);
+
+afterEach(() => new Promise<void>((resolve) => { setImmediate(resolve); }));
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   const onSignal = (): void => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -68,6 +68,22 @@ test('transaction modes roll back and a backup opens read-only', async () => {
     }
   } finally {
     db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('close releases the file even with statements still live', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sqlite-compat-close-'));
+  try {
+    const db = new Database(join(dir, 'live.db'));
+    db.pragma('journal_mode = WAL');
+    db.exec('CREATE TABLE records (id INTEGER)');
+    const kept = db.prepare('SELECT id FROM records');
+    kept.all();
+    db.close();
+    assert.deepEqual(readdirSync(dir), ['live.db']);
+    assert.throws(() => kept.all());
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

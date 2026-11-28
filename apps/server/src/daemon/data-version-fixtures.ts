@@ -5,7 +5,7 @@
  * past it (TODO #657).
  */
 import assert from 'node:assert/strict';
-import Database from './db/sqlite-compat';
+import Database from './db/sqlite-compat.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

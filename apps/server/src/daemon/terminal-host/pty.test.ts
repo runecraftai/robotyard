@@ -36,5 +36,15 @@ test('Linux Bun PTY reports the signal when killed', { skip: process.platform !=
   const pty = spawnShell();
   const exit = new Promise<number | undefined>((resolve) => pty.onExit(({ signal }) => resolve(signal)));
   pty.kill();
-  assert.equal(await exit, 15);
+  assert.equal(await exit, 1);
+});
+
+test('closing a terminal ends a shell that is waiting for input', { skip: process.platform !== 'linux', timeout: 15_000 }, async () => {
+  const pty = spawnShell();
+  const exit = new Promise<number | undefined>((resolve) => pty.onExit(({ signal }) => resolve(signal)));
+  // Only once it prompts: a shell killed while starting dies of any signal.
+  await new Promise<void>((resolve) => pty.onData(() => resolve()));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  pty.kill();
+  assert.equal(await exit, 1);
 });

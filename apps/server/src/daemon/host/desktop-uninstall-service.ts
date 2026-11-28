@@ -3,9 +3,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { resolve, win32 } from 'node:path';
 import { homeOfTask } from './orphan-services.js';
-import {
-  MACOS_LABEL, WINDOWS_TASK, launchDaemonPath, plistPath, stopInstallationProcessesStep, stopLauncherStep, unitPath, uninstallService, type ServiceOpts,
-} from './service-install.js';
+import { LINUX_UNIT, MACOS_LABEL, WINDOWS_TASK, launchDaemonPath, plistPath, stopInstallationProcessesStep, stopLauncherStep, unitPath, uninstallService, type ServiceOpts } from './service-install.js';
 
 function sameHome(actual: string, expected: string): void {
   if (!actual || resolve(actual) !== resolve(expected)) {
@@ -23,7 +21,7 @@ export function removeDesktopService(opts: ServiceOpts): void {
   let macTarget = '';
   if (opts.platform === 'darwin') {
     // The LaunchDaemon (a claude token was configured) or the LaunchAgent. Both
-    // carry TIMON_HOME, and `print` on the system domain needs no root.
+    // carry ROBOTYARD_HOME, and `print` on the system domain needs no root.
     const daemon = existsSync(launchDaemonPath(opts.launchDaemonsDir));
     const target = daemon ? `system/${MACOS_LABEL}` : `gui/${opts.uid}/${MACOS_LABEL}`;
     macTarget = target;
@@ -35,10 +33,10 @@ export function removeDesktopService(opts: ServiceOpts): void {
       if (macLoaded) throw new Error('The running launchd service has no verifiable installation file.');
       return;
     }
-    sameHome(checked('/usr/bin/plutil', ['-extract', 'EnvironmentVariables.TIMON_HOME', 'raw', '-o', '-', file]).stdout.trim(), opts.timonHome);
-    if (macLoaded) sameHome(status.stdout.match(/^\s*TIMON_HOME => (.+)$/m)?.[1]?.trim() ?? '', opts.timonHome);
+    sameHome(checked('/usr/bin/plutil', ['-extract', 'EnvironmentVariables.ROBOTYARD_HOME', 'raw', '-o', '-', file]).stdout.trim(), opts.timonHome);
+    if (macLoaded) sameHome(status.stdout.match(/^\s*ROBOTYARD_HOME => (.+)$/m)?.[1]?.trim() ?? '', opts.timonHome);
   } else if (opts.platform === 'linux') {
-    const name = opts.unitName ?? 'timon-orchestrator';
+    const name = opts.unitName ?? LINUX_UNIT;
     const file = unitPath(opts.homeDir, name);
     const status = opts.exec('systemctl', ['--user', 'show', name, '--property=LoadState,FragmentPath,Environment,NeedDaemonReload']);
     // systemctl uses exit 4 for an unknown unit on some distributions.
@@ -49,12 +47,12 @@ export function removeDesktopService(opts: ServiceOpts): void {
     }
     const content = readFileSync(file, 'utf8');
     const quotedHome = opts.timonHome.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%');
-    // Both CLI and packaged templates explicitly bind TIMON_HOME.
-    if (!content.split('\n').includes(`Environment="TIMON_HOME=${quotedHome}"`)) {
+    // Both CLI and packaged templates explicitly bind ROBOTYARD_HOME.
+    if (!content.split('\n').includes(`Environment="ROBOTYARD_HOME=${quotedHome}"`)) {
       throw new Error('The systemd service belongs to another data directory.');
     }
     const environment = status.stdout.match(/^Environment=(.*)$/m)?.[1] ?? '';
-    const match = environment.match(/(?:^|\s)(?:"TIMON_HOME=((?:\\.|[^"\\])*)"|TIMON_HOME=([^\s"\\]*))(?=\s|$)/);
+    const match = environment.match(/(?:^|\s)(?:"ROBOTYARD_HOME=((?:\\.|[^"\\])*)"|ROBOTYARD_HOME=([^\s"\\]*))(?=\s|$)/);
     const liveHome = (match?.[1] ?? match?.[2] ?? '').replace(/\\(x[0-9a-fA-F]{2}|[\\"])/g,
       (_, escape: string) => escape.startsWith('x') ? String.fromCharCode(parseInt(escape.slice(1), 16)) : escape);
     sameHome(liveHome, opts.timonHome);

@@ -11,7 +11,7 @@
  *  - a connection's origin is reachable by `ctx.fetch` only once approved, and
  *    then only through the SSRF guard of `net-guard.ts`.
  */
-import type Database from '../db/sqlite-compat';
+import type Database from '../db/sqlite-compat.js';
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { runPluginRequest } from './als.js';

@@ -38,7 +38,7 @@
  * typings say nothing about the contract.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,18 +84,28 @@ function filesEnding(dir, suffix) {
     .map((e) => join(e.parentPath ?? e.path, e.name));
 }
 
+/** The folder `name` resolves to from the package at `from`, walking up its `node_modules`. */
+function installedAt(name, from) {
+  for (let dir = from; ; dir = dirname(dir)) {
+    const candidate = join(dir, 'node_modules', ...name.split('/'));
+    if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
+    if (dirname(dir) === dir) return null;
+  }
+}
+
 /**
- * Copies `name` and, recursively, its `dependencies` from the repository's
- * `apps/server/node_modules` into `nodeModules`, flat, as npm lays them out.
+ * Copies `name` and, recursively, its `dependencies` as the server workspace
+ * resolves them into `nodeModules`, flat, as npm lays them out. Bun keeps a
+ * dependency beside the package that needs it, not in the workspace's folder.
  */
-function installFromRepository(name, nodeModules, seen = new Set()) {
+function installFromRepository(name, nodeModules, seen = new Set(), from = join(REPO, 'apps', 'server')) {
   if (seen.has(name)) return;
   seen.add(name);
-  const source = join(REPO, 'apps', 'server', 'node_modules', ...name.split('/'));
-  if (!existsSync(join(source, 'package.json'))) throw new Error(`${name} is not in apps/server/node_modules: cannot stage it`);
+  const source = installedAt(name, from);
+  if (!source) throw new Error(`${name} is not installed for apps/server: cannot stage it`);
   cpSync(source, join(nodeModules, ...name.split('/')), { recursive: true, dereference: true });
   const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
-  for (const dependency of Object.keys(manifest.dependencies ?? {})) installFromRepository(dependency, nodeModules, seen);
+  for (const dependency of Object.keys(manifest.dependencies ?? {})) installFromRepository(dependency, nodeModules, seen, source);
 }
 
 /** Examples that have a host or browser half to check. */

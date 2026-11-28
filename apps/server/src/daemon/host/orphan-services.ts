@@ -98,7 +98,7 @@ function shellQuote(value: string): string {
 export function linuxTimonUnits(homeDir: string): string[] {
   let names: string[];
   try { names = readdirSync(join(homeDir, '.config', 'systemd', 'user')); } catch { return []; }
-  // `timon-orchestrator`, `timon-dev-orchestrator`, `timon-desktop-<hash>`;
+  // `robotyard-daemon`, `robotyard-desktop-<hash>`;
   // the mission slices end in `.slice` and carry no home.
   return names.sort().flatMap((file) => /^(robotyard-[A-Za-z0-9_.-]+)\.service$/.exec(file)?.[1] ?? []);
 }
