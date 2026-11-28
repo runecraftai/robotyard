@@ -18,19 +18,6 @@ jobs:
       - name: install
         run: bun install --frozen-lockfile
 
-      - name: install the baseline fence toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools linux-libc-dev
-          # musl-gcc isolates its include search; expose only kernel UAPI headers.
-          musl_include=/usr/include/x86_64-linux-musl
-          for header_dir in linux asm-generic "$(cc -print-multiarch)/asm"; do
-            target="$musl_include/${header_dir##*/}"
-            if [ ! -e "$target" ]; then
-              sudo ln -sT "/usr/include/$header_dir" "$target"
-            fi
-          done
-
       - name: typecheck
         run: bun run typecheck
 
