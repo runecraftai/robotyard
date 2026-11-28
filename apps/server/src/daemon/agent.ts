@@ -121,7 +121,7 @@ import { DEFAULT_BACKEND_CAPABILITIES } from './backends/types.js';
 import { BUILTIN_DECLARATIONS } from './backends/builtin-declarations.js';
 import { checkDaemonNode, chooseLaunchNode, launchInterpreter, NoTrustedNodeError, withLaunchPath, type DaemonNodeCheck } from './host/launch-path.js';
 import { withMissionBin } from './host/mission-bin.js';
-import { refuseLegacyHome } from './home-identity.js';
+import { inOtherProductDir } from './home-identity.js';
 import { withNpmNativeEnv } from './host/binary-path.js';
 import { missionProcessDir, trackMissionProcess } from './host/mission-processes.js';
 import { closeLaunchSeal, openLaunchSeal } from './backends/launch-seal.js';
@@ -4312,9 +4312,9 @@ function isRemoteBackend(name: BackendName | undefined | null): boolean {
  * CLI, and the mission died as a `crash` that the dispatcher replayed.
  */
 function refuseUnusableCwd(missionId: string, backendName: string, cwd: string): void {
-  // With or without a fence: no mission works inside another product's home.
-  refuseLegacyHome(resolve(cwd));
   try {
+    // With or without a fence: no mission works inside another product's home.
+    if (inOtherProductDir(cwd)) throw new CwdUnusableError(resolve(cwd), 'denied', 'OTHER_PRODUCT_HOME');
     assertUsableCwd(cwd);
   } catch (err) {
     if (!(err instanceof CwdUnusableError)) throw err;

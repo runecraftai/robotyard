@@ -24,7 +24,9 @@ import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { config } from './config/load.js';
 import { packagedCli, readDataVersion, timonVersion, writeDataVersion } from './data-version.js';
-import { checkRobotYardHome, HOME_MARKER, leadsIntoForeignHome, refuseLegacyHome } from './home-identity.js';
+import {
+  checkRobotYardHome, HOME_MARKER, holdsOtherProductDir, inOtherProductDir, leadsIntoForeignHome, refuseLegacyHome,
+} from './home-identity.js';
 import { createGenericHost } from './host/generic.js';
 import { tightenToOwner } from './host/owner-only.js';
 import { copyTree } from './tree-copy.js';
@@ -300,29 +302,37 @@ function withStagedDb<T>(
 
 const IMPORTABLE: ReadonlySet<string> = new Set([...ZONES.config, ...ZONES.state, ...ZONES.archive]);
 
-/** The folders an export legitimately carries links in: a plugin installed from a folder. */
-const LINKED_ZONES: ReadonlySet<string> = new Set(['plugins', 'plugins-data']);
+/** The paths an import reads or writes through: a link there would redirect it. */
+const OPENED = /^(?:manifest\.json|(?:timon|integrations)\.db(?:-wal|-shm)?|(?:agents|projects)(?:\/[^/]+(?:\/(?:config|meta)\.json)?)?|mcp(?:\/[^/]+\.json)?)$/;
 
 /**
- * Refuses an extracted archive holding anything but files and folders, save a
- * link under the plugin folders that, from its place in `to`, stays out of
- * every other product's home.
+ * Refuses an extracted archive holding anything but files, folders and links
+ * that, from their place in `to`, stay out of every other product's folders:
+ * none where the import opens or rewrites a file, none into such a folder or
+ * over one, none that reaches its target through another link of the archive.
  */
 function refuseUnsafeEntries(staging: string, to: string): void {
+  const links: string[] = [];
   const walk = (rel: string): void => {
     for (const name of readdirSync(join(staging, rel))) {
       const entry = join(rel, name);
       const stat = lstatSync(join(staging, entry));
       if (stat.isDirectory()) walk(entry);
-      else if (stat.isSymbolicLink()) {
-        const target = resolve(to, dirname(entry), readlinkSync(join(staging, entry)));
-        if (!LINKED_ZONES.has(entry.split(sep)[0]!) || leadsIntoForeignHome(target)) {
-          throw new Error(`archive refused, nothing was imported: the link ${entry} leads to ${target}`);
-        }
-      } else if (!stat.isFile()) throw new Error(`archive refused, nothing was imported: ${entry} is not a file`);
+      else if (stat.isSymbolicLink()) links.push(entry);
+      else if (!stat.isFile()) throw new Error(`archive refused, nothing was imported: ${entry} is not a file`);
     }
   };
   walk('');
+  const placed = new Set(links.map((entry) => join(to, entry)));
+  for (const entry of links) {
+    const target = resolve(to, dirname(entry), readlinkSync(join(staging, entry)));
+    let chained = false;
+    for (let at = target; at !== dirname(at); at = dirname(at)) chained ||= placed.has(at);
+    if (OPENED.test(entry.split(sep).join('/')) || chained
+      || inOtherProductDir(target) || holdsOtherProductDir(target) || leadsIntoForeignHome(target)) {
+      throw new Error(`archive refused, nothing was imported: the link ${entry} leads to ${target}`);
+    }
+  }
 }
 
 /**
@@ -361,6 +371,7 @@ export function importTimon(opts: {
 
     const manifestFile = join(staging, 'manifest.json');
     if (!existsSync(manifestFile)) throw new Error('invalid archive: manifest.json missing');
+    if (!lstatSync(manifestFile).isFile()) throw new Error('invalid archive: manifest.json is not a file');
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as ExportManifest;
     if (manifest.product !== EXPORT_PRODUCT) {
       throw new Error('this archive was not made by RobotYard: nothing was imported');

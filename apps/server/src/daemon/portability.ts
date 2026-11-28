@@ -17,6 +17,7 @@
  */
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inOtherProductDir, leadsIntoForeignHome } from './home-identity.js';
 import { expandPath, portablePath } from './paths.js';
 
 export type RewriteMode = 'export' | 'import';
@@ -73,6 +74,8 @@ export function rewriteAbsolutePaths(
   const written: string[] = [];
 
   const apply = (file: string, mutate: (obj: Record<string, unknown>) => boolean): void => {
+    // A link in the tree may lead anywhere: another product's file is neither read nor rewritten.
+    if (inOtherProductDir(file) || leadsIntoForeignHome(file)) return;
     const obj = readJson(file);
     if (!obj) return;
     if (!mutate(obj)) return;

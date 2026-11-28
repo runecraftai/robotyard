@@ -722,7 +722,7 @@ export function resolveFence(config: TimonConfig, target: FenceTarget): FencePol
       && contains(foldedHome, folded) && folded !== fold(path);
     // Whatever asks for it (a working folder, a git folder, an extra folder), another product's
     // home is never opened. The daemon's own home is judged by the rules above.
-    const foreign = !contains(foldedHome, folded) && ['.timon', '.timon-dev', '.pkos'] // public-name-ok: the archive's home, by name
+    const foreign = !contains(foldedHome, folded) && ['.timon', '.timon-dev', '.pkos', '.timon-signing', '.robotyard-signing'] // public-name-ok: the archive's home, by name
       .some((dir) => contains(fold(resolveLinks(join(home, dir)) ?? join(home, dir)), folded));
     const problem = foreign
       ? "another product's home is never opened to a mission"

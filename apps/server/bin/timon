@@ -1208,7 +1208,7 @@ Third-party plugins (hot-loaded, no daemon restart):
   timon plugin check <dir> [--json] [--strict] [--deny <word>]…
                                              pre-ship check of a plugin folder: manifest, engines.node,
                                              signature, shipped files, author and machine data; never runs it
-  timon plugin sign <dir>                    signs with ~/.timon-signing/plugins.key
+  timon plugin sign <dir>                    signs with ~/.robotyard-signing/plugins.key
   timon plugin verify <id>                   verifies without loading the plugin
 
 Web app served by the daemon (NEVER an orchestrator restart):

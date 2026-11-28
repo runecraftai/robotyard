@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -141,7 +141,11 @@ test('an archive whose link leads out is refused whole, and its target is left a
     ['projects', (dir) => symlinkSync(join(theirs, 'agents'), join(dir, 'projects'))],
     ['plugin-into-timon', (dir) => { mkdirSync(join(dir, 'plugins')); symlinkSync(join(theirs, 'agents'), join(dir, 'plugins', 'p')); }],
     ['plugin-into-unmarked-home', (dir) => { mkdirSync(join(dir, 'plugins')); symlinkSync(join(elsewhere, 'agents'), join(dir, 'plugins', 'p')); }],
+    ['over-the-home', (dir) => { mkdirSync(join(dir, 'plugins')); symlinkSync(user, join(dir, 'plugins', 'h')); }],
+    ['through-another-link', (dir) => { mkdirSync(join(dir, 'skills')); symlinkSync(join(user, 'harmless'), join(dir, 'skills', 'a')); symlinkSync(join('a', 'inside'), join(dir, 'skills', 'b')); }],
+    ['manifest-target', (dir) => { mkdirSync(join(dir, 'mcp')); symlinkSync(join(theirs, 'timon.db'), join(dir, 'mcp', 'x.json')); }],
   ];
+  mkdirSync(join(user, 'harmless'));
   const before = `${fingerprint(theirs)}\n${fingerprint(elsewhere)}`;
   for (const [name, files] of crafted) {
     const file = handMade(user, name, mine, files);
@@ -184,4 +188,17 @@ test('a home whose database is a link is refused', () => scratch((user) => {
   const r = cli(user, `importTimon({ file: ${JSON.stringify(file)}, to: ${JSON.stringify(home)}, force: true });`);
   assert.equal(r.status, 3, r.output);
   assert.match(r.output, /timon\.db is a link/);
+}));
+
+test('a link of an ordinary folder that leads nowhere near another product is restored', () => scratch((user) => {
+  const shared = join(user, 'shared-skill');
+  mkdirSync(shared);
+  const file = handMade(user, 'linked-skill', { product: 'RobotYard' }, (dir) => {
+    mkdirSync(join(dir, 'skills'));
+    symlinkSync(shared, join(dir, 'skills', 'shared'));
+  });
+  const home = join(user, 'home');
+  const r = cli(user, `importTimon({ file: ${JSON.stringify(file)}, to: ${JSON.stringify(home)} });`);
+  assert.equal(r.status, 0, r.output);
+  assert.equal(readlinkSync(join(home, 'skills', 'shared')), shared);
 }));

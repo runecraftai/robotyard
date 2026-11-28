@@ -45,6 +45,31 @@ export function leadsIntoForeignHome(path: string): boolean {
   return false;
 }
 
+/** Folders under the account home no mission works in, and no link of an archive reaches. */
+const OTHER_PRODUCT_DIRS = ['.timon', '.timon-dev', '.pkos', '.timon-signing'] as const; // public-name-ok: the archive's home, by name
+
+const followed = (path: string): string => {
+  try { return realpathSync(path); } catch { return resolve(path); }
+};
+
+/** Whether `path`, as written or through its links, sits in another product's folder. */
+export function inOtherProductDir(path: string): boolean {
+  const ends = [resolve(path), followed(path)];
+  return OTHER_PRODUCT_DIRS.some((name) => {
+    const dir = join(homedir(), name);
+    return [dir, followed(dir)].some((root) => ends.some((end) => within(end, root)));
+  });
+}
+
+/** Whether `path` is a folder with another product's existing folder somewhere under it. */
+export function holdsOtherProductDir(path: string): boolean {
+  const ends = [resolve(path), followed(path)];
+  return OTHER_PRODUCT_DIRS.some((name) => {
+    const dir = join(homedir(), name);
+    return existsSync(dir) && [dir, followed(dir)].some((inner) => ends.some((end) => inner !== end && within(inner, end)));
+  });
+}
+
 /** Files of a home that are the product's own: a link in their place would open someone else's. */
 const OWN_FILES = ['timon.db', 'timon.db-wal', 'timon.db-shm', 'integrations.db', 'integrations.db-wal', 'integrations.db-shm', 'daemon-token', 'secret-key'];
 
