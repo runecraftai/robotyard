@@ -58,3 +58,19 @@ test('copilot reads its Timon CLI commands from the neutral policy', () => {
 test('the policy is frozen', () => {
   assert.ok(Object.isFrozen(COMMAND_POLICY) && Object.isFrozen(COMMAND_POLICY.denyCommands));
 });
+
+test('a mission may not restart or stop its own daemon, by systemd or by command', () => {
+  for (const verb of ['restart', 'stop']) {
+    const command = `systemctl --user ${verb} robotyard-daemon`;
+    assert.ok(COMMAND_POLICY.denyCommands.includes(`${command}*`), command);
+    assert.ok(grok.includes(`'Bash(${command}*)'`), `grok: ${command}`);
+    assert.ok(copilot.includes(`'shell(${command})'`) && copilot.includes(`'shell(${command}.service)'`), `copilot: ${command}`);
+    assert.ok(COMMAND_POLICY.denyCommands.includes(`systemctl --user ${verb} robotyard-desktop-*`), verb);
+  }
+  for (const command of ['service', 'update', 'daemon', 'app restart']) {
+    assert.ok(COMMAND_POLICY.denyCommands.includes(`robot ${command}*`), command);
+    assert.ok(grok.includes(`'Bash(robot ${command}*)'`), `grok: robot ${command}`);
+  }
+  assert.match(copilot, /\['robot', 'timon'\]\.flatMap/);
+});
+

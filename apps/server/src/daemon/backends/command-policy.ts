@@ -26,6 +26,20 @@ export const COMMAND_POLICY = Object.freeze({
     'rm -rf $HOME*',
     // A task runs UNDER the orchestrator: restarting it kills its own mission
     // mid-flight (AGENTS.md rule 1). That is ops, never agent work.
+    'systemctl --user restart robotyard-daemon*',
+    'systemctl --user stop robotyard-daemon*',
+    // Spelled out for a rule syntax that matches a command exactly (copilot).
+    'systemctl --user restart robotyard-daemon.service',
+    'systemctl --user stop robotyard-daemon.service',
+    'systemctl --user restart robotyard-desktop-*',
+    'systemctl --user stop robotyard-desktop-*',
+    // The same through the command line. A mission's PATH carries `robot` and the old name,
+    // so `denyTimonCommands` below is not enough on its own.
+    'robot service*',
+    'robot update*',
+    'robot daemon*',
+    'robot app restart*',
+    // Another product's service on this machine is not a mission's to touch either.
     'systemctl --user restart timon-orchestrator*',
     'systemctl --user stop timon-orchestrator*',
     // The ancestor's unit, for the opposite reason: stopped and disabled but still

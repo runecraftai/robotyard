@@ -67,11 +67,16 @@ const COPILOT_DENY_RULES = [
     'shell(rm -rf ~)',
     // A task runs UNDER the orchestrator: restarting it kills its own mission
     // mid-flight (AGENTS.md rule 1).
+    'shell(systemctl --user restart robotyard-daemon)',
+    'shell(systemctl --user stop robotyard-daemon)',
+    'shell(systemctl --user restart robotyard-daemon.service)',
+    'shell(systemctl --user stop robotyard-daemon.service)',
     'shell(systemctl --user restart timon-orchestrator)',
     'shell(systemctl --user stop timon-orchestrator)',
     // The same through Timon's own CLI: the service (install, uninstall,
     // restart), an approved update and the web app all restart under the mission.
-    ...['service', 'update', 'daemon', 'app restart'].flatMap((cmd) => [`shell(timon ${cmd})`, `shell(timon ${cmd}:*)`]),
+    ...['robot', 'timon'].flatMap((name) => ['service', 'update', 'daemon', 'app restart']
+        .flatMap((cmd) => [`shell(${name} ${cmd})`, `shell(${name} ${cmd}:*)`])),
 ];
 /**
  * The allow / deny rules of a launch, in the CLI's syntax. They depend on the product's command

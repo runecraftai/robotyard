@@ -157,6 +157,14 @@ const GROK_DENY_RULES = [
     'Bash(reboot*)',
     // A task runs UNDER the orchestrator: restarting it kills its own mission
     // mid-flight (see AGENTS.md rule 1). That is ops, never agent work.
+    'Bash(systemctl --user restart robotyard-daemon*)',
+    'Bash(systemctl --user stop robotyard-daemon*)',
+    'Bash(systemctl --user restart robotyard-desktop-*)',
+    'Bash(systemctl --user stop robotyard-desktop-*)',
+    'Bash(robot service*)',
+    'Bash(robot update*)',
+    'Bash(robot daemon*)',
+    'Bash(robot app restart*)',
     'Bash(systemctl --user restart timon-orchestrator*)',
     'Bash(systemctl --user stop timon-orchestrator*)',
     // The ancestor's unit, for the opposite reason: it is stopped and disabled,
