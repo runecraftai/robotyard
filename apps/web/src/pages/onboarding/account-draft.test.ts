@@ -13,6 +13,11 @@ describe('the account form', () => {
     expect(accountDraftProblem('eight888', 'eigh')).toBe('mismatch');
   });
 
+  it('says nothing before anything is typed, and refuses an empty confirmation', () => {
+    expect(accountDraftProblem('', '')).toBeNull();
+    expect(accountDraftProblem('eight888', '')).toBe('mismatch');
+  });
+
   it('takes the address own name when the first name is blank', () => {
     expect(accountNameFrom('   ', 'owner@example.com')).toBe('owner');
     expect(accountNameFrom('Ada', 'owner@example.com')).toBe('Ada');

@@ -10,8 +10,10 @@ export const MIN_PASSWORD = 8;
 export type AccountDraftProblem = 'short' | 'mismatch' | null;
 
 export function accountDraftProblem(password: string, confirm: string): AccountDraftProblem {
-  if (password === confirm && password.length >= MIN_PASSWORD) return null;
-  if (confirm.length > 0 && password !== confirm) return 'mismatch';
+  // Nothing typed yet: no line under the fields, as the screen opens.
+  if (password === '' && confirm === '') return null;
+  // A typed password and an empty confirmation are not a match; nor is any pair that differs.
+  if (password !== confirm) return 'mismatch';
   return password.length < MIN_PASSWORD ? 'short' : null;
 }
 
