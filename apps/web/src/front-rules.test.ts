@@ -54,7 +54,8 @@ describe('the front architecture rules fire', () => {
       expect(failing.status).toBe(1);
       expect(failing.output).toContain(entry.rule);
       expect(passing.status).toBe(0);
-      expect(passing.output).not.toContain('error');
+      // oxlint's own summary says "0 errors": the rule id is the quiet signal.
+      expect(passing.output).not.toContain(entry.rule);
     });
   }
 });
