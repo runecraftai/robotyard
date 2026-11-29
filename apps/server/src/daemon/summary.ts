@@ -582,6 +582,14 @@ async function runOneShot(
     }
     // Never fenced: on an account, it may rewrite the account's keychain entry, which no move may then delete.
     recordOneShotProcess(missionId, backend.name, proc);
+    // A CLI that exits before reading its launch (a sign-in refused, a stub that
+    // answers nothing) closes the pipe under the payload below. Unheard, that
+    // `EPIPE` is an UNCAUGHT error and takes the daemon down with the one-shot —
+    // the same failure `spawnAgent` answers for a mission (`agent.ts`), seen on CI
+    // in the shipped-kernel walk. The process's exit is what settles this one.
+    for (const [name, stream] of [['stdin', proc.stdin], ['stdout', proc.stdout], ['stderr', proc.stderr]] as const) {
+      stream.on('error', (err: Error) => process.stderr.write(`[summary:${missionId.slice(0, 8)}] ${name}: ${err.message}\n`));
+    }
 
     let text = '';
     let resultSeen = false;
