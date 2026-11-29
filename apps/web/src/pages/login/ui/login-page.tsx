@@ -34,7 +34,7 @@ export function LoginPage() {
     } catch (caught) {
       setFailure(
         caught instanceof ApiError
-          ? caught.code === 'throttled'
+          ? caught.code === 'too_many_attempts' || caught.code === 'throttled'
             ? `Too many attempts. Try again in ${caught.retryAfterSeconds ?? 60} seconds.`
             : caught.status === 401
               ? 'That email and password do not match an account on this machine.'

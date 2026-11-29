@@ -65,6 +65,10 @@ export function originFromSpawnSource(source: Source | undefined): UserEventOrig
       };
     case 'routine':
       return { kind: 'routine', from: DAEMON_SENDER };
+    // The welcome's bootstrap turn: the setup skill's own prompt, never the
+    // owner's words. The chat keeps it out of the transcript by this mark.
+    case 'setup':
+      return { kind: 'system', from: DAEMON_SENDER };
     case 'librarian':
     case 'system':
     case 'recovery':

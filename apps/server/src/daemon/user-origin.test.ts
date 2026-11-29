@@ -29,6 +29,12 @@ test('daemon channels map to their kind', () => {
   assert.deepEqual(originFromSpawnSource({ channel: 'librarian' }), { kind: 'system', from: 'orchestrator' });
 });
 
+test('the welcome\'s bootstrap turn is the daemon\'s prompt, never the owner\'s words', () => {
+  // The setup skill's expanded prompt is what starts the conversation: the chat
+  // keeps it out of the transcript by this origin (R2).
+  assert.deepEqual(originFromSpawnSource({ channel: 'setup' }), { kind: 'system', from: 'orchestrator' });
+});
+
 test('digest from one agent carries its name and mission', () => {
   assert.deepEqual(
     originOfDigest([{ from_agent: 'timon.coder', from_mission: 'm1', payload: 'done' }]),

@@ -24,6 +24,22 @@ describe('the welcome transcript', () => {
     ]);
   });
 
+  it('keeps a user turn the daemon authored out of the transcript, however long', () => {
+    // The welcome's first turn is the internal setup skill prompt, marked by
+    // origin (`user-origin.ts`): the owner meets an agent that speaks first (R2).
+    const internal = `You are the main agent. ${'skill instructions '.repeat(200)}`;
+    const messages = messagesOf([
+      { id: 1, type: 'user', timestamp: 1, payload: { type: 'user', message: { role: 'user', content: internal }, origin: { kind: 'system', from: 'orchestrator' } } },
+      { id: 2, type: 'user', timestamp: 2, payload: { type: 'user', message: { role: 'user', content: 'Hello there' } } },
+      { id: 3, type: 'assistant', timestamp: 3, payload: { message: { content: [{ type: 'text', text: 'Hi' }] } } },
+    ]);
+
+    expect(messages).toEqual([
+      { id: 2, author: 'you', text: 'Hello there' },
+      { id: 3, author: 'agent', text: 'Hi' },
+    ]);
+  });
+
   it('merges a replayed event and its live copy into one, in order', () => {
     const merged = mergeEvents(
       [{ id: 2, type: 'assistant', timestamp: 2, payload: { text: 'second' } }],

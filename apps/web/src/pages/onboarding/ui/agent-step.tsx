@@ -70,14 +70,11 @@ export function AgentStep({ mode, onDone }: { mode: AgentStepMode; onDone: () =>
         },
       });
       onDone();
-    } catch (error) {
+    } catch {
       // The seat keeps the name it now has; the step reopens on it and the
-      // welcome does not open.
-      setFailure(
-        error instanceof ApiError
-          ? `${canonical} is named, but its settings could not be saved. Try again. (${error.code})`
-          : `${canonical} is named, but its settings could not be saved. Try again.`,
-      );
+      // welcome does not open. The gateway owns the browser-facing text, so no
+      // internal code is appended here.
+      setFailure(`${canonical} is named, but its settings could not be saved. Try again.`);
       void main.refetch();
     }
   };

@@ -37,17 +37,32 @@ export function textOfPayload(payload: unknown): string | null {
 }
 
 /**
+ * An event the daemon marked as NOT typed by the human (`payload.origin`, cf.
+ * `user-origin.ts`): another mission's wake, a routine, the welcome's own setup
+ * skill. The chat never draws one as the owner's bubble.
+ */
+function markedByDaemon(payload: unknown): boolean {
+  if (payload === null || typeof payload !== 'object') return false;
+  const origin = (payload as Record<string, unknown>).origin;
+  return typeof origin === 'object' && origin !== null && typeof (origin as { kind?: unknown }).kind === 'string';
+}
+
+/**
  * The conversation, in order, from the persisted events: only the owner's and
  * the agent's own messages become bubbles. Tool traffic, results and
- * permission cards are not part of this slice's welcome surface.
+ * permission cards are not part of this slice's welcome surface, and a `user`
+ * event the daemon authored (the setup skill's brief behind the welcome) stays
+ * out: the owner meets an agent that speaks first.
  */
 export function messagesOf(events: MissionEvent[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   for (const event of events) {
     const text = textOfPayload(event.payload);
     if (text === null) continue;
-    if (event.type === 'user') messages.push({ id: event.id, author: 'you', text });
-    else if (event.type === 'assistant') messages.push({ id: event.id, author: 'agent', text });
+    if (event.type === 'user') {
+      if (markedByDaemon(event.payload)) continue;
+      messages.push({ id: event.id, author: 'you', text });
+    } else if (event.type === 'assistant') messages.push({ id: event.id, author: 'agent', text });
   }
   return messages;
 }

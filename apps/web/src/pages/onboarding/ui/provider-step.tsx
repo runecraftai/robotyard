@@ -24,18 +24,20 @@ export type ProviderReadiness =
 /**
  * Whether the selected provider can actually run: an account RobotYard holds for
  * the one approved lane, signed in through RobotYard, and at least one model this
- * daemon lists for THAT backend. A binary on the machine, an ambient CLI sign-in
- * or another provider's catalogue entry proves nothing and is never consulted.
+ * daemon lists for THAT account instance. A binary on the machine, an ambient CLI
+ * sign-in or another provider's catalogue entry proves nothing and is never consulted.
  */
 export function providerReadiness(input: {
-  accounts: { id: string; backend: string; connected: boolean }[];
+  accounts: { id: string; instanceId: string; backend: string; ready: boolean }[];
   catalog: { id: string; defaultModel: string | null; models: { id: string }[] }[];
 }): ProviderReadiness {
   const account = input.accounts.find((entry) => isSelectedProvider(entry.backend));
   if (account === undefined) return { kind: 'no-account' };
-  if (!account.connected) return { kind: 'not-connected', accountId: account.id };
+  if (!account.ready) return { kind: 'not-connected', accountId: account.id };
+  // The catalogue lists the account's instance, never the bare backend: the sheet
+  // and this check read the same entry, so the saved seat is the signed-in one.
   const backend = input.catalog.find(
-    (entry) => entry.id === account.backend && entry.models.length > 0,
+    (entry) => entry.id === account.instanceId && entry.models.length > 0,
   );
   if (backend === undefined) return { kind: 'no-model', accountId: account.id };
   return {
