@@ -34,6 +34,24 @@ const cases: { rule: string; fail: string; pass: string }[] = [
     pass: 'pages/session/ui/pass-factory-query.ts',
   },
   {
+    // `queryOptions` from the library wraps the same inline literal: not a factory.
+    rule: 'factory-fed-query',
+    fail: 'pages/session/ui/fail-inline-options-call.ts',
+    pass: 'pages/session/ui/pass-factory-query.ts',
+  },
+  {
+    // A `fetch` renamed before it is called is the same data path.
+    rule: 'no-fetch-outside-api',
+    fail: 'pages/bots/ui/fail-aliased-fetch.ts',
+    pass: 'pages/bots/api/pass-fetch-in-api.ts',
+  },
+  {
+    // A second stream in a view is a second data path, whatever it is called.
+    rule: 'no-stream-outside-hook',
+    fail: 'pages/bots/ui/fail-second-stream.tsx',
+    pass: 'pages/bots/ui/use-own-stream.ts',
+  },
+  {
     rule: 'slice-import-boundary',
     fail: 'pages/onboarding/ui/fail-cross-slice-ui.ts',
     pass: 'pages/onboarding/ui/pass-slice-index.ts',

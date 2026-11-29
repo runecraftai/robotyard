@@ -4,16 +4,10 @@ import type { MissionEvent } from '@robotyard/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { missionHistoryKeys } from '../api/get-mission-history-queries.ts';
+import { EMPTY_TURN, missionDraftKeys, type LiveTurn } from '../api/live-turn-queries.ts';
 
-import { mergeDelta, EMPTY_TURN } from './live-turn.ts';
+import { mergeDelta } from './live-turn.ts';
 import { mergeEvents } from './message-text.ts';
-
-/** Where the live fragments of the open turn live, beside the persisted history. */
-export const missionDraftKeys = {
-  live: (missionId: string) => ['bots', 'mission-live', missionId] as const,
-};
-
-export type LiveTurn = { text: string; done: boolean };
 
 /** One stable identifier per tab, so a reload replaces its own stream instead of stacking. */
 function clientId(): string {

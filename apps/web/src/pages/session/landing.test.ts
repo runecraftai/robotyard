@@ -48,7 +48,13 @@ describe('the entry decision', () => {
 
   it('takes a signed-in owner to the main agent welcome', () => {
     expect(entryRedirect(owner, '/')).toBe('/bots');
-    expect(entryRedirect(owner, '/login')).toBe('/bots');
+  });
+
+  it('returns a valid sign-in to the unfinished step, or the same conversation when complete', () => {
+    // The onboarding views read the daemon's state: an unfinished flow resumes
+    // at its reachable step, a complete one immediately reopens the welcome.
+    expect(entryRedirect(owner, '/login')).toBe('/onboarding');
+    expect(entryRedirect(fresh, '/login')).toBeNull();
   });
 
   it('leaves the onboarding and the recovery sheet to their own state', () => {

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
 import { ApiError } from '../../../shared/api/index.ts';
+import { SELECTED_PROVIDER, isSelectedProvider } from '@robotyard/contracts';
 import {
   mainAgentQuery,
   providerCatalogQuery,
@@ -32,7 +33,11 @@ export function AgentStep({ mode, onDone }: { mode: AgentStepMode; onDone: () =>
   // Timon's own list; a deterministic first one, so a test and a screenshot agree.
   const suggested = 'Nova';
   const draftName = name ?? (seat?.name !== null && seat?.name !== undefined && seat.name !== '_main' ? seat.name : suggested);
-  const backends = (catalog.data?.backends ?? []).filter((entry) => entry.models.length > 0);
+  // The one approved lane only: another provider's catalogue entry is not a
+  // model this sheet may save (no second lane, no silent fallback).
+  const backends = (catalog.data?.backends ?? []).filter(
+    (entry) => isSelectedProvider(entry.id) && entry.models.length > 0,
+  );
   const chosen = backends[0];
   const chosenModel = model ?? chosen?.defaultModel ?? chosen?.models[0]?.id ?? null;
   const busy = rename.isPending || save.isPending;
@@ -127,7 +132,7 @@ export function AgentStep({ mode, onDone }: { mode: AgentStepMode; onDone: () =>
               )),
             )}
           </select>
-          <p className="ry-hint">The model the selected account can launch. One provider, no fallback.</p>
+          <p className="ry-hint">The model the selected {SELECTED_PROVIDER} account can launch. One provider, no fallback.</p>
         </div>
         <p role="status" aria-live="polite" className="ry-status" data-agent-status>
           {refusal ?? ''}

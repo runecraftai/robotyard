@@ -85,7 +85,7 @@ import {
   licensedModulesOf, planEntries, toLoaderEntries,
   type EntryDecision, type ModuleDescriptor,
 } from './kernel/registry.js';
-import { CATALOG } from './kernel/catalog.js';
+import { ROBOTYARD_CATALOG, isSelectedProvider, selectedProviders } from './kernel/composition.js';
 import { setLiveDecisions } from './kernel/capabilities.js';
 import { SECRETS_MODULE_ID, VAULT_DISABLED_NOTICE } from './secrets/availability.js';
 import { closePluginSecretCards } from './secrets/plugins.js';
@@ -143,7 +143,7 @@ export async function boot(opts: { listen?: boolean; catalog?: readonly ModuleDe
   // computations until then) can no longer exist.
   const host = createHost(cfg);
   const capabilities: string[] = host.capabilities();
-  const catalog = opts.catalog ?? CATALOG;
+  const catalog = opts.catalog ?? ROBOTYARD_CATALOG;
   const licensedModules = licensedModulesOf(catalog, license.modules);
   const decisions: EntryDecision[] = planEntries(catalog, { config: effectiveConfig, capabilities, licensed: licensedModules });
   // `/api/capabilities` must return the tree's REAL state, not a recomputation:
@@ -277,12 +277,14 @@ export async function boot(opts: { listen?: boolean; catalog?: readonly ModuleDe
   try { noticeSuspendedAccounts(); } catch (err) { console.warn('[users] suspended accounts notice failed:', (err as Error).message); }
   // Before anything picks a default backend (main agent seeding waits on `providersLoaded`).
   setSignInEnv(mainAgentAuthEnv);
-  await primeProviderSignIn(backendNames());
+  // Only the selected provider lane is asked at boot: another provider's CLI is
+  // never started by the daemon on its own (`kernel/composition.ts`).
+  await primeProviderSignIn(selectedProviders(backendNames()));
   providersLoaded();
   // Said once the providers shipped as plugins are there: the CLIs the machine cannot run (`codex` among them),
   // and the models of the providers that list them. Neither blocks the boot.
   reportBackendBinaries();
-  primeModelDiscovery();
+  primeModelDiscovery(isSelectedProvider);
 
   // Bundled modules become switchable live, like third-party ones since P.3.
   // Installed AFTER the plugin loader: what it publishes describes the whole

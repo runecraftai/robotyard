@@ -3,7 +3,14 @@ import { extname, join, resolve, sep } from 'node:path';
 
 import { Elysia } from 'elysia';
 
-import { DAEMON_DEFAULT_HOST, DAEMON_DEFAULT_PORT, PRODUCT_NAME } from '@robotyard/contracts';
+import {
+  DAEMON_DEFAULT_HOST,
+  DAEMON_DEFAULT_PORT,
+  PRODUCT_NAME,
+  SELECTED_PROVIDER,
+  SESSION_COOKIE,
+  isSelectedProvider,
+} from '@robotyard/contracts';
 
 /**
  * The gateway: the only HTTP surface a browser talks to.
@@ -14,10 +21,12 @@ import { DAEMON_DEFAULT_HOST, DAEMON_DEFAULT_PORT, PRODUCT_NAME } from '@robotya
  * browser's own cookie is the only credential that crosses to the daemon.
  *
  * The relay is bounded on purpose. Every browser route of slice S1 is listed
- * below with its methods; anything else under `/api` is a JSON 404, and a listed
+ * below with its methods, the fields it accepts and the fields the daemon's
+ * answer is projected to; anything else under `/api` is a JSON 404, and a listed
  * path reached with another method is a 405. Host, Origin and fetch metadata are
- * checked here, before any upstream call, so a rebound domain or a cross-site
- * page never reaches the daemon at all.
+ * checked first — before the route and the method — so a rebound domain or a
+ * cross-site page never reaches the daemon at all, and neither does an action
+ * the approved Surface does not offer.
  */
 
 export type GatewayOptions = {
@@ -27,45 +36,495 @@ export type GatewayOptions = {
   webRoot?: string | null;
 };
 
-type Relayed = { methods: readonly string[]; path: RegExp };
+/** How one field of a documented body may be typed. */
+type FieldType = 'string' | 'array' | 'object' | 'boolean';
+
+/** The body a listed route accepts: these keys, these types, these literals. */
+type BodyShape = {
+  keys: readonly string[];
+  required?: readonly string[];
+  types?: Readonly<Record<string, FieldType>>;
+  /** Keys whose null is a value of its own (a field cleared on purpose). */
+  nullish?: readonly string[];
+  values?: Readonly<Record<string, readonly (string | number | boolean)[]>>;
+};
+
+type Relayed = {
+  methods: readonly string[];
+  path: RegExp;
+  /** The query parameters the Surface names; any other one is refused. */
+  query?: readonly string[];
+  /** The error code of a refused query (documented per route). */
+  queryCode?: string;
+  /** The JSON body the Surface names, for the methods that carry one. */
+  body?: BodyShape;
+  /** A refusal decided from the (validated) body, with its documented code. */
+  guard?: (body: Record<string, unknown>, request: Request) => { status: number; code: string } | null;
+  /** The documented projection of the daemon's answer. */
+  project: (body: unknown) => unknown;
+};
+
+const USER_FIELDS = ['id', 'email', 'name', 'status', 'is_superadmin', 'created_at', 'last_login_at', 'avatar_url'] as const;
+const ACCOUNT_FIELDS = ['id', 'instance', 'backend', 'name', 'state', 'connected'] as const;
+const AGENT_FIELDS = ['name', 'look', 'role', 'backend', 'model', 'reasoningEffort', 'permission_mode', 'skills', 'mcp_servers', 'directives', 'cwd'] as const;
+const MISSION_FIELDS = ['id', 'agent_name', 'source_channel', 'started_at', 'last_event_at', 'status'] as const;
+const MISSION_VIEW_FIELDS = ['id', 'agent_name', 'status', 'running', 'turn_active', 'turn_complete', 'has_more', 'oldest_event_id', 'newest_event_id', 'reset', 'prelude', 'resolutions'] as const;
+const LOGIN_FIELDS = ['state', 'verificationUrl', 'userCode', 'expiresAt', 'reason'] as const;
+const PROVIDER_CLI_FIELDS = ['provider', 'name', 'label', 'installed', 'ready', 'reason'] as const;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** The named fields of a JSON object; unknown ones never reach the browser. */
+function pick(value: unknown, keys: readonly string[]): Record<string, unknown> | null {
+  if (!isObject(value)) return null;
+  const out: Record<string, unknown> = {};
+  for (const key of keys) if (value[key] !== undefined) out[key] = value[key];
+  return out;
+}
+
+function pickList(value: unknown, project: (item: unknown) => unknown): unknown[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(project).filter((item) => item !== null);
+}
+
+const bool = (value: unknown): boolean => value === true;
+const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const number = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+
+const projectUser = (value: unknown) => pick(value, USER_FIELDS);
+const projectAccount = (value: unknown) => {
+  const account = pick(value, ACCOUNT_FIELDS);
+  if (account === null) return null;
+  return { ...account, ready: account.connected === true };
+};
+
+const projectLogin = (value: unknown) => {
+  const login = pick(value, LOGIN_FIELDS);
+  return login === null ? null : login;
+};
+
+const projectMissionEvent = (value: unknown) =>
+  isObject(value) ? pick(value, ['id', 'type', 'timestamp', 'payload']) : null;
+
+const projectMission = (value: unknown) => pick(value, MISSION_FIELDS);
+
+function projectMainAgent(value: unknown): unknown {
+  if (!isObject(value)) return null;
+  return {
+    status: value.status === 'complete' ? 'complete' : 'pending',
+    available: bool(value.available),
+    named: bool(value.named),
+    configured: bool(value.configured),
+    name: text(value.name),
+    avatarUrl: text(value.avatarUrl),
+    tour: value.tour !== false,
+    team: value.team ?? null,
+  };
+}
+
+function projectAgent(value: unknown): unknown {
+  return pick(value, [...AGENT_FIELDS, '_killed', 'warnings']);
+}
+
+function projectService(value: unknown): unknown {
+  if (!isObject(value)) return null;
+  const mode = value.sessionMode === 'session' || value.sessionMode === 'always' ? value.sessionMode : null;
+  return {
+    ok: bool(value.ok),
+    installed: bool(value.installed),
+    offSession: typeof value.offSession === 'boolean' ? value.offSession : null,
+    lingering: typeof value.lingering === 'boolean' ? value.lingering : null,
+    sessionMode: mode,
+    sessionModeSupported: bool(value.sessionModeSupported),
+    reason: text(value.reason),
+  };
+}
+
+function projectProviderClis(value: unknown): unknown {
+  if (!isObject(value)) return null;
+  const backends = pickList(value.backends, (card) => {
+    const picked = pick(card, [...PROVIDER_CLI_FIELDS, 'path']);
+    if (picked === null) return null;
+    const provider = text(picked.provider) ?? text(picked.name) ?? '';
+    const installed = typeof picked.path === 'string' && picked.path !== '';
+    const selected = isSelectedProvider(provider);
+    return {
+      provider,
+      name: picked.name,
+      label: picked.label,
+      installed,
+      // Readiness of a lane this build runs; every other card says so instead.
+      ready: installed && selected,
+      reason: installed
+        ? (selected ? null : 'This build runs the selected provider only.')
+        : 'The CLI was not found on this machine.',
+    };
+  });
+  // No vendor install job and no update probe is offered by this browser surface.
+  return { backends, jobs: {}, updateCheck: false };
+}
+
+function projectCatalog(value: unknown): unknown {
+  if (!isObject(value)) return null;
+  const backends = pickList(value.backends, (entry) => {
+    if (!isObject(entry)) return null;
+    return {
+      id: entry.id,
+      label: entry.label,
+      models: pickList(entry.models, (model) => {
+        if (!isObject(model)) return null;
+        return {
+          id: model.slug,
+          label: model.label ?? model.slug,
+          efforts: Array.isArray(model.supportedReasoningLevels) ? model.supportedReasoningLevels : [],
+        };
+      }),
+      defaultModel: text(entry.defaultModel),
+      permissionModes: Array.isArray(entry.supportedPermissionModes) ? entry.supportedPermissionModes : [],
+      // A discovered executable is not readiness: the account endpoints say that.
+      ready: entry.signedIn !== false && Array.isArray(entry.models) && entry.models.length > 0,
+    };
+  });
+  return { backends };
+}
+
+function projectMissionList(value: unknown): unknown {
+  if (!isObject(value)) return null;
+  return {
+    missions: pickList(value.missions, projectMission),
+    has_more: bool(value.has_more),
+    next_cursor: text(value.next_cursor),
+  };
+}
+
+function projectMissionView(value: unknown): unknown {
+  if (!isObject(value)) return null;
+  const view = pick(value, MISSION_VIEW_FIELDS) ?? {};
+  if (Array.isArray(value.events)) view.events = pickList(value.events, projectMissionEvent);
+  if (isObject(value.prelude)) {
+    const prelude = pick(value.prelude, ['messages', 'events']);
+    view.prelude = isObject(prelude) && Array.isArray(value.prelude.events)
+      ? { ...prelude, events: pickList(value.prelude.events, projectMissionEvent) }
+      : prelude;
+  }
+  if (Array.isArray(value.resolutions)) view.resolutions = pickList(value.resolutions, projectMissionEvent);
+  return view;
+}
+
+const projectOk = (value: unknown) => ({ ok: bool(isObject(value) ? value.ok : false) });
+
+/** A browser may only read the session cookie's name, never its value. */
+function hasSessionCookie(request: Request): boolean {
+  const cookie = request.headers.get('cookie');
+  if (cookie === null) return false;
+  return cookie.split(';').some((part) => part.trim().startsWith(`${SESSION_COOKIE}=`) && part.trim().length > SESSION_COOKIE.length + 1);
+}
 
 /**
  * The exhaustive browser contract of slice S1 (`## Surface` of the approved
- * family plan). Extending it is a reviewed change, not a route addition.
+ * family plan). Extending it — a method, a field, a projection — is a reviewed
+ * change, not a route addition.
  */
 const RELAYED: readonly Relayed[] = [
-  { methods: ['GET'], path: /^\/api\/auth\/me$/ },
-  { methods: ['POST'], path: /^\/api\/auth\/setup$/ },
-  { methods: ['POST'], path: /^\/api\/auth\/login$/ },
-  { methods: ['POST'], path: /^\/api\/auth\/logout$/ },
-  { methods: ['PUT'], path: /^\/api\/prefs$/ },
-  { methods: ['GET'], path: /^\/api\/capabilities$/ },
-  { methods: ['POST'], path: /^\/api\/onboarding$/ },
-  { methods: ['POST'], path: /^\/api\/setup$/ },
-  { methods: ['GET', 'POST'], path: /^\/api\/setup\/restart$/ },
-  { methods: ['GET'], path: /^\/api\/host\/provider-clis$/ },
-  { methods: ['POST'], path: /^\/api\/host\/provider-clis\/check$/ },
-  { methods: ['GET', 'POST'], path: /^\/api\/backends\/accounts$/ },
-  { methods: ['POST', 'GET', 'DELETE'], path: /^\/api\/backends\/accounts\/[^/]+\/login$/ },
-  { methods: ['POST'], path: /^\/api\/backends\/accounts\/[^/]+\/login\/code$/ },
-  { methods: ['GET'], path: /^\/api\/backends\/catalog$/ },
-  { methods: ['GET', 'PUT'], path: /^\/api\/onboarding\/profile$/ },
-  { methods: ['GET', 'PUT'], path: /^\/api\/onboarding\/usage-kind$/ },
-  { methods: ['GET', 'POST'], path: /^\/api\/setup\/main-agent$/ },
-  { methods: ['POST'], path: /^\/api\/setup\/main-agent\/name$/ },
-  { methods: ['POST'], path: /^\/api\/setup\/main-agent\/chat$/ },
-  { methods: ['POST'], path: /^\/api\/setup\/main-agent\/avatar$/ },
-  { methods: ['GET', 'PATCH'], path: /^\/api\/agents\/[^/]+(\/config)?$/ },
-  { methods: ['GET'], path: /^\/api\/host\/directories$/ },
-  { methods: ['GET'], path: /^\/api\/skills$/ },
-  { methods: ['GET'], path: /^\/api\/mcp$/ },
-  { methods: ['GET'], path: /^\/api\/missions$/ },
-  { methods: ['POST'], path: /^\/api\/missions$/ },
-  { methods: ['GET'], path: /^\/api\/missions\/[^/]+$/ },
-  { methods: ['GET'], path: /^\/api\/missions\/[^/]+\/stream$/ },
-  { methods: ['POST'], path: /^\/api\/agents\/[^/]+\/send$/ },
-  { methods: ['GET'], path: /^\/api\/permissions$/ },
-  { methods: ['POST'], path: /^\/api\/permissions\/[^/]+\/resolve$/ },
+  {
+    methods: ['GET'], path: /^\/api\/auth\/me$/, query: [],
+    project: (body) => {
+      const me = isObject(body) ? body : {};
+      return {
+        user: me.user === null || me.user === undefined ? null : projectUser(me.user),
+        needsSetup: bool(me.needsSetup),
+        setupRequiresToken: bool(me.setupRequiresToken),
+        setupRequiresLicense: false,
+        setupRequiresEmailCode: false,
+        prefs: { scheme: isObject(me.prefs) && me.prefs.scheme === 'light' ? 'light' : 'dark' },
+        emailUnverified: false,
+      };
+    },
+  },
+  {
+    methods: ['POST'], path: /^\/api\/auth\/setup$/, query: [],
+    body: {
+      keys: ['email', 'name', 'password', 'scheme', 'setupToken'],
+      required: ['email', 'name', 'password'],
+      types: { email: 'string', name: 'string', password: 'string', scheme: 'string', setupToken: 'string' },
+      values: { scheme: ['light', 'dark'] },
+    },
+    project: (body) => ({ user: projectUser(isObject(body) ? body.user : null) }),
+  },
+  {
+    methods: ['POST'], path: /^\/api\/auth\/login$/, query: [],
+    body: { keys: ['email', 'password'], required: ['email', 'password'], types: { email: 'string', password: 'string' } },
+    project: (body) => ({ user: projectUser(isObject(body) ? body.user : null) }),
+  },
+  {
+    methods: ['POST'], path: /^\/api\/auth\/logout$/, query: [],
+    body: { keys: [] },
+    project: () => ({ ok: true }),
+  },
+  {
+    methods: ['PUT'], path: /^\/api\/prefs$/, query: [],
+    body: { keys: ['scheme'], required: ['scheme'], types: { scheme: 'string' }, values: { scheme: ['light', 'dark'] } },
+    project: (body) => ({ scheme: isObject(body) && body.scheme === 'light' ? 'light' : 'dark' }),
+  },
+  {
+    methods: ['GET'], path: /^\/api\/capabilities$/, query: [],
+    project: (body) => {
+      const capabilities = isObject(body) ? body : {};
+      const surfaces = isObject(capabilities.surfaces) ? capabilities.surfaces : null;
+      const pages = Array.isArray(surfaces?.pages) ? surfaces.pages : [];
+      return {
+        firstRun: bool(capabilities.firstRun),
+        mainAgentOnboarding: bool(capabilities.mainAgentOnboarding),
+        restartOnboarding: bool(capabilities.restartOnboarding),
+        teamOnboarding: bool(capabilities.teamOnboarding),
+        botsAvailable: surfaces === null || surfaces.all === true || pages.includes('/bots'),
+      };
+    },
+  },
+  {
+    methods: ['POST'], path: /^\/api\/onboarding$/, query: [],
+    body: {
+      keys: ['action', 'mode'],
+      required: ['action'],
+      types: { action: 'string', mode: 'string' },
+      values: { action: ['service-status', 'install-service'], mode: ['session'] },
+    },
+    guard: (body, request) => {
+      if (body.action === 'service-status') return null;
+      if (body.mode !== 'session') return { status: 400, code: 'invalid_request' };
+      // `install-service` is the signed-in (A) action of the Surface. While the
+      // service-order decision is open it refuses for everyone: the plan's state
+      // diagram puts the choice before the account, its Surface makes install
+      // signed-in only, and that contradiction is the commander's to settle.
+      if (!hasSessionCookie(request)) return { status: 401, code: 'unauthorized' };
+      return { status: 409, code: 'service_mode_unavailable' };
+    },
+    project: projectService,
+  },
+  {
+    methods: ['POST'], path: /^\/api\/setup$/, query: [],
+    body: {
+      keys: ['edition', 'profile', 'supervisor', 'appEnabled'],
+      required: ['edition', 'profile', 'supervisor', 'appEnabled'],
+      types: { edition: 'string', profile: 'string', supervisor: 'string' },
+      values: { edition: ['expert'], profile: ['linux-desktop'], supervisor: ['systemd-user'], appEnabled: [false] },
+    },
+    project: (body) => {
+      const answer = isObject(body) ? body : {};
+      return {
+        firstSetup: bool(answer.firstSetup),
+        restartRequired: bool(answer.restartRequired),
+        teamOnboarding: bool(answer.teamOnboarding),
+      };
+    },
+  },
+  {
+    methods: ['GET'], path: /^\/api\/setup\/restart$/, query: [],
+    project: (body) => {
+      const status = isObject(body) ? body : {};
+      return {
+        pending: bool(status.pending),
+        supervisor: status.supervisor === 'systemd-user' ? 'systemd-user' : null,
+        canSelfRestart: bool(status.canSelfRestart),
+        command: text(status.command),
+      };
+    },
+  },
+  {
+    methods: ['POST'], path: /^\/api\/setup\/restart$/, query: [],
+    body: { keys: [] },
+    project: (body) => {
+      const answer = isObject(body) ? body : {};
+      return { restarting: bool(answer.restarting), alreadyRequested: bool(answer.alreadyRequested) };
+    },
+  },
+  {
+    methods: ['GET'], path: /^\/api\/host\/provider-clis$/, query: [],
+    project: projectProviderClis,
+  },
+  {
+    methods: ['POST'], path: /^\/api\/host\/provider-clis\/check$/, query: [],
+    body: { keys: [] },
+    project: projectProviderClis,
+  },
+  {
+    methods: ['GET'], path: /^\/api\/backends\/accounts$/, query: [],
+    project: (body) => ({
+      accounts: pickList(isObject(body) ? body.accounts : null, projectAccount),
+      // The one lane this product offers, whatever the daemon registered.
+      backends: [SELECTED_PROVIDER],
+    }),
+  },
+  {
+    methods: ['POST'], path: /^\/api\/backends\/accounts$/, query: [],
+    body: {
+      keys: ['backend', 'name'],
+      required: ['backend', 'name'],
+      types: { backend: 'string', name: 'string' },
+      values: { backend: [SELECTED_PROVIDER] },
+    },
+    project: (body) => ({ account: projectAccount(isObject(body) ? body.account : null) }),
+  },
+  {
+    methods: ['POST', 'GET', 'DELETE'], path: /^\/api\/backends\/accounts\/[^/]+\/login$/, query: [],
+    body: { keys: [] },
+    project: (body) => ({ login: projectLogin(isObject(body) ? body.login : null) }),
+  },
+  {
+    methods: ['POST'], path: /^\/api\/backends\/accounts\/[^/]+\/login\/code$/, query: [],
+    body: { keys: ['code'], required: ['code'], types: { code: 'string' } },
+    project: (body) => ({ login: projectLogin(isObject(body) ? body.login : null) }),
+  },
+  {
+    methods: ['GET'], path: /^\/api\/backends\/catalog$/, query: [],
+    project: projectCatalog,
+  },
+  {
+    methods: ['GET'], path: /^\/api\/onboarding\/profile$/, query: [],
+    project: (body) => ({
+      profile: text(isObject(body) ? body.profile : null),
+      at: number(isObject(body) ? body.at : null),
+    }),
+  },
+  {
+    methods: ['PUT'], path: /^\/api\/onboarding\/profile$/, query: [],
+    body: { keys: ['profile'], required: ['profile'], types: { profile: 'string' }, values: { profile: ['developer', 'automation', 'beginner'] } },
+    project: (body) => ({
+      profile: text(isObject(body) ? body.profile : null),
+      at: number(isObject(body) ? body.at : null),
+    }),
+  },
+  {
+    methods: ['GET'], path: /^\/api\/onboarding\/usage-kind$/, query: [],
+    project: (body) => ({
+      usageKind: text(isObject(body) ? body.usageKind : null),
+      at: number(isObject(body) ? body.at : null),
+    }),
+  },
+  {
+    methods: ['PUT'], path: /^\/api\/onboarding\/usage-kind$/, query: [],
+    body: { keys: ['usageKind'], required: ['usageKind'], types: { usageKind: 'string' }, values: { usageKind: ['solo', 'team', 'agency'] } },
+    project: (body) => ({
+      usageKind: text(isObject(body) ? body.usageKind : null),
+      at: number(isObject(body) ? body.at : null),
+    }),
+  },
+  {
+    methods: ['GET'], path: /^\/api\/setup\/main-agent$/, query: [],
+    project: projectMainAgent,
+  },
+  {
+    methods: ['POST'], path: /^\/api\/setup\/main-agent$/, query: [],
+    body: { keys: ['skip'], required: ['skip'], values: { skip: [true] } },
+    project: projectMainAgent,
+  },
+  {
+    methods: ['POST'], path: /^\/api\/setup\/main-agent\/name$/, query: [],
+    body: { keys: ['name'], required: ['name'], types: { name: 'string' } },
+    project: (body) => ({ name: text(isObject(body) ? body.name : null) }),
+  },
+  {
+    methods: ['POST'], path: /^\/api\/setup\/main-agent\/chat$/, query: [],
+    body: { keys: ['locale'], types: { locale: 'string' } },
+    project: (body) => {
+      const answer = isObject(body) ? body : {};
+      return { mission_id: text(answer.mission_id), agent: text(answer.agent), resumed: bool(answer.resumed) };
+    },
+  },
+  {
+    methods: ['POST'], path: /^\/api\/setup\/main-agent\/avatar$/, query: [],
+    body: {
+      keys: ['id', 'avatarUrl', 'skipped'],
+      required: ['id'],
+      types: { id: 'string', avatarUrl: 'string' },
+      values: { skipped: [true] },
+    },
+    guard: (body) => (('avatarUrl' in body) !== ('skipped' in body) ? null : { status: 400, code: 'invalid_request' }),
+    project: projectOk,
+  },
+  {
+    methods: ['GET'], path: /^\/api\/agents\/[^/]+$/, query: [],
+    project: projectAgent,
+  },
+  {
+    methods: ['PATCH'], path: /^\/api\/agents\/[^/]+\/config$/, query: [],
+    body: {
+      keys: ['look', 'backend', 'model', 'reasoningEffort', 'permission_mode', 'skills', 'mcp_servers', 'directives', 'cwd'],
+      types: {
+        look: 'object', backend: 'string', model: 'string', reasoningEffort: 'string',
+        permission_mode: 'string', skills: 'array', mcp_servers: 'array', directives: 'string', cwd: 'string',
+      },
+      nullish: ['look', 'reasoningEffort', 'directives', 'model'],
+    },
+    guard: (body) => ('backend' in body && !isSelectedProvider(text(body.backend))
+      ? { status: 400, code: 'agent_update_refused' }
+      : null),
+    project: projectAgent,
+  },
+  {
+    methods: ['GET'], path: /^\/api\/host\/directories$/, query: ['path'], queryCode: 'invalid_query',
+    project: (body) => {
+      const answer = isObject(body) ? body : {};
+      return {
+        path: text(answer.path),
+        parent: text(answer.parent),
+        home: text(answer.home),
+        directories: pickList(answer.directories, (entry) => (isObject(entry) ? pick(entry, ['path', 'name', 'hidden']) : null)),
+      };
+    },
+  },
+  {
+    methods: ['GET'], path: /^\/api\/skills$/, query: ['cwd'], queryCode: 'invalid_query',
+    project: (body) => ({
+      skills: pickList(isObject(body) ? body.skills : null, (skill) => (isObject(skill) ? pick(skill, ['id', 'title', 'shadowed']) : null)),
+    }),
+  },
+  {
+    methods: ['GET'], path: /^\/api\/mcp$/, query: [],
+    project: (body) => ({
+      servers: pickList(isObject(body) ? body.servers : null, (server) => (isObject(server) ? pick(server, ['id', 'name', 'source']) : null)),
+    }),
+  },
+  {
+    methods: ['GET'], path: /^\/api\/missions$/, query: ['agent', 'limit'], queryCode: 'invalid_query',
+    project: projectMissionList,
+  },
+  {
+    methods: ['POST'], path: /^\/api\/missions$/, query: [],
+    body: { keys: ['agent_name', 'mission'], required: ['agent_name', 'mission'], types: { agent_name: 'string', mission: 'string' } },
+    project: (body) => {
+      const answer = isObject(body) ? body : {};
+      return { mission_id: text(answer.mission_id), agent_name: text(answer.agent_name) };
+    },
+  },
+  {
+    methods: ['GET'], path: /^\/api\/missions\/[^/]+$/, query: ['view', 'tail', 'before', 'after'], queryCode: 'invalid_query',
+    project: projectMissionView,
+  },
+  {
+    methods: ['GET'], path: /^\/api\/missions\/[^/]+\/stream$/, query: ['client'], queryCode: 'invalid_query',
+    project: (body) => body,
+  },
+  {
+    methods: ['POST'], path: /^\/api\/agents\/[^/]+\/send$/, query: [],
+    body: { keys: ['input'], required: ['input'], types: { input: 'string' } },
+    project: (body) => {
+      const answer = isObject(body) ? body : {};
+      return { ok: bool(answer.ok), ...(answer.resumed === true ? { resumed: true } : {}) };
+    },
+  },
+  {
+    methods: ['GET'], path: /^\/api\/permissions$/, query: ['mission_id'], queryCode: 'invalid_query',
+    project: (body) => ({
+      pending: pickList(isObject(body) ? body.pending : null, (entry) => (isObject(entry) ? pick(entry, ['id', 'mission_id', 'tool', 'scopes']) : null)),
+    }),
+  },
+  {
+    methods: ['POST'], path: /^\/api\/permissions\/[^/]+\/resolve$/, query: [],
+    body: { keys: ['behavior', 'scope'], required: ['behavior'], types: { behavior: 'string', scope: 'string' }, values: { behavior: ['allow', 'deny'], scope: ['session', 'always'] } },
+    project: projectOk,
+  },
 ];
 
 /** The document URLs of the SPA: an unlisted path is a 404, not a shell for every URL. */
@@ -106,12 +565,15 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 
 const MUTATING = (method: string): boolean => method !== 'GET' && method !== 'HEAD';
 
+/** The browser's error body: `{error, code}`, never an internal path or a daemon detail. */
 function json(status: number, code: string, error: string, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify({ error, code }), {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
   });
 }
+
+const invalidRequest = (): Response => json(400, 'invalid_request', 'invalid request');
 
 /** The hostname a Host/Origin value names, lowercased, without a port or a trailing dot. */
 function hostnameOf(value: string): string | null {
@@ -133,9 +595,10 @@ function loopbackName(name: string | null): boolean {
 }
 
 /**
- * Host, Origin and fetch-metadata checks. Nothing upstream has been called when
- * this refuses, which is the whole point: the daemon only ever sees a request a
- * same-origin browser on this machine could have made. `null` means it may pass.
+ * Host, Origin and fetch-metadata checks, run before the route and the method.
+ * Nothing upstream has been called when this refuses, which is the whole point:
+ * the daemon only ever sees a request a same-origin browser on this machine
+ * could have made. `null` means it may pass.
  */
 function refuse(request: Request, url: URL): Response | null {
   const forbidden = json(403, 'origin_forbidden', 'origin forbidden');
@@ -178,7 +641,97 @@ function relayedHeaders(upstream: Response): Headers {
   return headers;
 }
 
+/** The query parameters the Surface names; anything else never reaches the daemon. */
+function refuseQuery(url: URL, route: Relayed): Response | null {
+  const allowed = route.query ?? [];
+  for (const key of url.searchParams.keys()) {
+    if (!allowed.includes(key)) {
+      const code = route.queryCode ?? 'invalid_request';
+      return json(400, code, code);
+    }
+  }
+  return null;
+}
+
+/** The documented JSON body: these keys, these types, these literals, nothing else. */
+function checkBody(shape: BodyShape, raw: string): { body: Record<string, unknown> } | Response {
+  let parsed: unknown;
+  try {
+    parsed = raw.trim() === '' ? {} : JSON.parse(raw);
+  } catch {
+    return invalidRequest();
+  }
+  if (!isObject(parsed)) return invalidRequest();
+  for (const key of Object.keys(parsed)) if (!shape.keys.includes(key)) return invalidRequest();
+  for (const key of shape.required ?? []) if (!(key in parsed)) return invalidRequest();
+  for (const [key, type] of Object.entries(shape.types ?? {})) {
+    const value = parsed[key];
+    if (value === undefined) continue;
+    if (value === null && (shape.nullish ?? []).includes(key)) continue;
+    const matches = type === 'array' ? Array.isArray(value)
+      : type === 'object' ? isObject(value)
+        : type === 'boolean' ? typeof value === 'boolean'
+          : typeof value === 'string';
+    if (!matches) return invalidRequest();
+  }
+  for (const [key, allowed] of Object.entries(shape.values ?? {})) {
+    const value = parsed[key];
+    if (value !== undefined && !allowed.includes(value as string | number | boolean)) return invalidRequest();
+  }
+  return { body: parsed };
+}
+
+/**
+ * The daemon's error body, normalized to the browser contract without altering
+ * the status, `Retry-After` or `Set-Cookie`: `{error, code, params?}`. The
+ * daemon's `detail` and any other extra field stay on the private hop, because
+ * they can carry a path or a command's output.
+ */
+function normalizeError(status: number, body: unknown): unknown {
+  if (!isObject(body)) return { error: 'request failed', code: 'request_failed' };
+  const code = text(body.code) ?? text(body.error) ?? 'request_failed';
+  const error = text(body.error) ?? text(body.code) ?? 'request failed';
+  const params = isObject(body.params)
+    ? Object.fromEntries(Object.entries(body.params).filter((entry): entry is [string, string | number] =>
+      typeof entry[1] === 'string' || typeof entry[1] === 'number'))
+    : undefined;
+  return params === undefined ? { error, code } : { error, code, params };
+}
+
+async function projectResponse(upstream: Response, route: Relayed): Promise<Response> {
+  const headers = relayedHeaders(upstream);
+  // Every refusal reaches the browser in ONE shape, whatever the daemon put on
+  // the private hop: its raw body may carry a path, a command's output or an
+  // internal detail the browser must never see.
+  if (upstream.status >= 400) {
+    const raw = await upstream.text().catch(() => '');
+    let body: unknown = null;
+    try {
+      body = raw.trim() === '' ? null : JSON.parse(raw);
+    } catch {
+      body = null;
+    }
+    return new Response(JSON.stringify(normalizeError(upstream.status, body)), { status: upstream.status, headers });
+  }
+  const type = upstream.headers.get('content-type') ?? '';
+  if (!type.startsWith('application/json')) {
+    return new Response(upstream.body, { status: upstream.status, headers });
+  }
+  let body: unknown = null;
+  try {
+    body = await upstream.json();
+  } catch {
+    return json(502, 'upstream_unavailable', 'upstream unavailable');
+  }
+  return new Response(JSON.stringify(route.project(body)), { status: upstream.status, headers });
+}
+
 async function relay(request: Request, url: URL, upstreamBase: string): Promise<Response> {
+  // Host and Origin first, before anything says whether the route exists: a
+  // cross-site page learns nothing about this surface, not even its 404s.
+  const refusal = refuse(request, url);
+  if (refusal !== null) return refusal;
+
   const route = findRoute(url.pathname);
   if (route === undefined) {
     return json(404, 'not_found', 'not found');
@@ -186,10 +739,9 @@ async function relay(request: Request, url: URL, upstreamBase: string): Promise<
   if (!route.methods.includes(request.method)) {
     return json(405, 'method_not_allowed', 'method not allowed', { allow: route.methods.join(', ') });
   }
-  const refusal = refuse(request, url);
-  if (refusal !== null) return refusal;
+  const badQuery = refuseQuery(url, route);
+  if (badQuery !== null) return badQuery;
 
-  const target = `${upstreamBase.replace(/\/+$/, '')}${url.pathname}${url.search}`;
   const headers = new Headers();
   for (const name of FORWARDED) {
     const value = request.headers.get(name);
@@ -200,15 +752,27 @@ async function relay(request: Request, url: URL, upstreamBase: string): Promise<
   headers.set('x-forwarded-host', request.headers.get('host') ?? url.host);
   headers.set('x-forwarded-proto', url.protocol.replace(':', ''));
 
-  const body =
-    request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer();
+  let raw: string | undefined;
+  if (MUTATING(request.method) && route.body !== undefined) {
+    raw = await request.text();
+    // A body the browser sent is JSON or it does not cross: a `text/plain`
+    // mutation is the classic form-post bypass of an Origin check.
+    if (raw.trim() !== '' && !(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) {
+      return json(415, 'unsupported_media_type', 'unsupported content type');
+    }
+    const checked = checkBody(route.body, raw);
+    if (checked instanceof Response) return checked;
+    const guard = route.guard?.(checked.body, request) ?? null;
+    if (guard !== null) return json(guard.status, guard.code, guard.code);
+  }
 
+  const target = `${upstreamBase.replace(/\/+$/, '')}${url.pathname}${url.search}`;
   let upstream: Response;
   try {
     upstream = await fetch(target, {
       method: request.method,
       headers,
-      body,
+      body: raw,
       // Only these two methods carry a body in this contract, and neither is a redirect target.
       redirect: 'manual',
       signal: request.signal,
@@ -220,7 +784,7 @@ async function relay(request: Request, url: URL, upstreamBase: string): Promise<
     // No upstream redirect target crosses this boundary.
     return json(502, 'upstream_unavailable', 'upstream unavailable');
   }
-  return new Response(upstream.body, { status: upstream.status, headers: relayedHeaders(upstream) });
+  return projectResponse(upstream, route);
 }
 
 function fileResponse(path: string): Response | null {
@@ -266,6 +830,9 @@ export function createGateway(options: GatewayOptions = {}) {
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
         return relay(request, url, upstream);
       }
+      // The documents are this origin's too: a rebound Host never gets the shell.
+      const refusal = refuse(request, url);
+      if (refusal !== null) return refusal;
       if (webRoot === null) return json(404, 'not_found', 'not found');
       return serveStatic(webRoot, url.pathname);
     });

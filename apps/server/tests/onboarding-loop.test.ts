@@ -8,17 +8,40 @@
  * `apps/web`. No identity is synthesised: every session here comes from the
  * daemon's own setup/login answer, and every cookie is the one it set.
  */
-import { existsSync, mkdtempSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 
 process.env.TIMON_HOME = mkdtempSync(join(tmpdir(), 'robotyard-s1-loop-'));
 process.env.TIMON_RESOURCE_GUARD_ENABLED = '0';
+// The one lane has to be able to run on this machine for `/api/setup` to end the
+// first run: a witness `codex` on PATH is the provider the test's own home uses,
+// never the owner's install, and the browser never sends an executable path.
+const PROVIDER_BIN = mkdtempSync(join(tmpdir(), 'robotyard-s1-provider-'));
+const CODEX_STUB = join(PROVIDER_BIN, 'codex');
+writeFileSync(CODEX_STUB, [
+  '#!/bin/sh',
+  'case "$1" in',
+  '  --version) echo "codex-cli 0.159.0"; exit 0 ;;',
+  '  login) echo "Logged in"; exit 0 ;;',
+  'esac',
+  'echo \'{"type":"thread.started","thread_id":"stub-thread"}\'',
+  'echo \'{"type":"turn.started"}\'',
+  'echo \'{"type":"item.completed","item":{"type":"agent_message","id":"m1","text":"Hello owner. This is your welcome."}}\'',
+  'echo \'{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1,"cached_input_tokens":0}}\'',
+  'exit 0',
+  '',
+].join('\n'));
+chmodSync(CODEX_STUB, 0o755);
+process.env.PATH = `${PROVIDER_BIN}${delimiter}${process.env.PATH ?? ''}`;
 await import('../src/daemon/test-home.js');
 await import('./helpers/claude-provider.js');
 
@@ -31,7 +54,7 @@ const { registerAccountRoutes } = await import('../src/daemon/plugins-bundled/ba
 const { registerProviderCliRoutes } = await import('../src/daemon/plugins-bundled/backends/provider-cli-routes.js');
 const { db, dbApi } = await import('../src/daemon/db.js');
 const { config } = await import('../src/daemon/config/load.js');
-const { seedDefaultAgent, getAgent, patchAgentConfig } = await import('../src/daemon/agent.js');
+const { seedDefaultAgent, getAgent } = await import('../src/daemon/agent.js');
 const { mainAgentName } = await import('../src/daemon/main-agent.js');
 const { mainAgentStatus } = await import('../src/daemon/onboarding-main-agent.js');
 const { SESSION_COOKIE } = await import('../src/daemon/users/session.js');
@@ -214,15 +237,13 @@ test('the provider card is not ready without a RobotYard account, whatever the m
   const listed = accounts.body as { accounts: ProviderAccount[] };
   assert.deepEqual(listed.accounts, []);
   const models = (catalog.body as { backends: { models: unknown[] }[] }).backends;
-  assert.equal(
-    providerReadiness({ accounts: listed.accounts, catalog: models.map((entry, index) => ({ id: `b${index}`, defaultModel: null, models: entry.models as { id: string }[] })) }).kind,
-    'no-account',
-  );
+  // The projected catalogue the browser reads, passed straight to the card: no
+  // account means no readiness, whatever the machine has installed.
+  assert.equal(providerReadiness({ accounts: listed.accounts, catalog: models }).kind, 'no-account');
 });
 
 test('the configuration write lands on the fresh home, and the seat is not configured yet', async () => {
-  // The provider is pinned to the executable the test already runs on: the same
-  // value the wizard writes when it pins a binary, and no host install assumed.
+  // The documented four fields only: no `force`, no browser-supplied executable path.
   const written = await browser('/api/setup', {
     method: 'POST',
     body: {
@@ -230,7 +251,6 @@ test('the configuration write lands on the fresh home, and the seat is not confi
       profile: 'linux-desktop',
       supervisor: 'systemd-user',
       appEnabled: false,
-      binaries: { claude: process.execPath },
     },
     cookie,
   });
@@ -260,16 +280,27 @@ test('renaming succeeds, and the welcome refuses to open before the sheet is sav
   assert.equal(missions.n, 0, 'no welcome mission was started');
 });
 
+test('an empty PATCH writes nothing and never marks the seat configured', async () => {
+  const empty = await browser('/api/agents/Nova/config', { method: 'PATCH', body: {}, cookie });
+  assert.equal(empty.status, 200, JSON.stringify(empty.body));
+
+  const status = await browser('/api/setup/main-agent', { cookie });
+  assert.equal((status.body as { configured: boolean }).configured, false);
+  assert.equal(mainAgentStatus().configured, false);
+  const refused = await browser('/api/setup/main-agent/chat', { method: 'POST', body: { locale: 'en' }, cookie });
+  assert.equal(refused.status, 409);
+});
+
 test('a failed config write leaves the same named seat open, unconfigured', async () => {
-  // The daemon refuses an unknown agent: the seat keeps its name and no second
-  // agent is created.
+  // The refused write names another provider: it is not the approved lane, so
+  // the seat keeps its name, its saved state, and no second agent is made.
   const failed = await browser('/api/agents/Nova/config', {
     method: 'PATCH',
-    body: { memory_scope: 'NOT_A_SCOPE' },
+    body: { backend: 'claude' },
     cookie,
   });
   assert.equal(failed.status, 400);
-  assert.equal((failed.body as { code: string }).code, 'memory_scope_invalid');
+  assert.equal((failed.body as { code: string }).code, 'agent_update_refused');
 
   const status = await browser('/api/setup/main-agent', { cookie });
   const body = status.body as { named: boolean; configured: boolean; name: string };
@@ -284,10 +315,10 @@ test('the saved sheet marks the same seat configured, and only then', async () =
   const seat = mainAgentName();
   const saved = await browser(`/api/agents/${encodeURIComponent(seat)}/config`, {
     method: 'PATCH',
-    body: { backend: 'claude', model: 'opus' },
+    body: { backend: 'codex', model: 'gpt-5.5' },
     cookie,
   });
-  assert.equal(saved.status, 200);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal((saved.body as { role: string }).role, 'orchestrator', 'the main seat keeps its role');
 
   const status = await browser('/api/setup/main-agent', { cookie });
@@ -329,4 +360,154 @@ test('a protected read without the session is the documented 401, with no data',
 
   assert.equal(anonymous.status, 401);
   assert.equal((anonymous.body as { error: string }).error, 'unauthorized');
+});
+
+// ── the shipped kernel ────────────────────────────────────────────────────────
+//
+// The mount above proves the routes; it cannot prove the composition, because
+// the bundled modules seed the home at boot. F1 lived exactly there: a bundled
+// nightly-backup trigger made `hasUserWork()` true before the team step was
+// written, so the welcome could never start on a real fresh home.
+
+const serverDir = fileURLToPath(new URL('..', import.meta.url));
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve, reject) => probe.listen(0, '127.0.0.1', resolve).once('error', reject));
+  const address = probe.address();
+  assert.ok(address && typeof address !== 'string');
+  await new Promise<void>((resolve, reject) => probe.close((error) => (error ? reject(error) : resolve())));
+  return address.port;
+}
+
+test('the shipped kernel starts the welcome on a real fresh home: chat answers 201 and the saved model survives', { timeout: 180_000 }, async () => {
+  assert.ok(existsSync(join(serverDir, 'dist', 'index.js')), 'the shipped build exists (pretest builds it)');
+  const scratch = mkdtempSync(join(tmpdir(), 'robotyard-s1-kernel-'));
+  const fakeUser = join(scratch, 'user');
+  const home = join(scratch, 'home');
+  mkdirSync(fakeUser);
+  mkdirSync(join(scratch, 'workspace'));
+  // The selected provider's credential fixture, in the witness home only: a
+  // fresh home has no sign-in, and the test performs none on the owner's.
+  mkdirSync(join(fakeUser, '.codex'));
+  writeFileSync(join(fakeUser, '.codex', 'auth.json'), '{"fixture":"provider-witness"}\n');
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  let output = '';
+  let child: ChildProcess | undefined;
+
+  try {
+    child = spawn(process.execPath, ['dist/index.js'], {
+      cwd: serverDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        PATH: `${PROVIDER_BIN}${delimiter}/usr/bin:/bin`,
+        HOME: fakeUser,
+        TMPDIR: scratch,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(scratch, 'bun-cache'),
+        ROBOTYARD_HOME: home,
+        PORT: String(port),
+        NODE_ENV: 'production',
+        TIMON_RESOURCE_GUARD_ENABLED: '0',
+      },
+    });
+    child.stdout?.on('data', (chunk: Buffer) => { output += chunk.toString('utf8'); });
+    child.stderr?.on('data', (chunk: Buffer) => { output += chunk.toString('utf8'); });
+
+    let ready = false;
+    for (let i = 0; i < 300 && !ready; i += 1) {
+      const health = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1_000) }).catch(() => null);
+      ready = health?.status === 200;
+      if (!ready) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.ok(ready, `the shipped kernel never became ready:\n${output}`);
+
+    const gateway = createGateway({ upstream: origin });
+    const browserHome = `localhost:${port}`;
+    let cookie = '';
+    const call = async (path: string, init: { method?: string; body?: unknown } = {}) => {
+      const method = init.method ?? 'GET';
+      const headers = new Headers({ host: browserHome });
+      if (cookie !== '') headers.set('cookie', cookie);
+      if (method !== 'GET') headers.set('origin', `http://${browserHome}`);
+      if (init.body !== undefined) headers.set('content-type', 'application/json');
+      const response = await gateway.handle(new Request(`http://${browserHome}${path}`, {
+        method,
+        headers,
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      }));
+      for (const line of response.headers.getSetCookie()) {
+        if (line.startsWith(`${SESSION_COOKIE}=`)) cookie = line.split(';')[0]!;
+      }
+      const text = await response.text();
+      let body: unknown = text;
+      try { body = JSON.parse(text); } catch { /* the document is HTML */ }
+      return { status: response.status, body };
+    };
+
+    assert.equal((await call('/api/auth/me')).status, 200);
+    const account = await call('/api/auth/setup', { method: 'POST', body: { email: EMAIL, name: 'Owner', password: PASSWORD } });
+    assert.equal(account.status, 201, JSON.stringify(account.body));
+
+    // The seeded trigger of the bundled backup must not read as the owner's work.
+    const inspected = await new Promise<string>((resolve) => {
+      const probe = spawn('bun', ['-e', `
+        const { Database } = require('bun:sqlite');
+        const db = new Database(${JSON.stringify(join(home, 'timon.db'))}, { readonly: true });
+        const team = db.query("SELECT value FROM settings WHERE key = 'onboarding.team.v1'").get();
+        const triggers = db.query('SELECT id, created_by FROM triggers').all();
+        console.log(JSON.stringify({ team: team?.value ?? null, triggers }));
+      `]);
+      let out = '';
+      probe.stdout.on('data', (chunk: Buffer) => { out += chunk.toString('utf8'); });
+      probe.once('exit', () => resolve(out));
+    });
+    const state = JSON.parse(inspected.trim()) as { team: string | null; triggers: { id: string }[] };
+    assert.equal(state.team, JSON.stringify({ status: 'pending' }), 'the team step is pending on a fresh home');
+    assert.deepEqual(state.triggers.map((trigger) => trigger.id), ['timon-backup-nightly'], 'only the bundled routine is seeded');
+
+    const written = await call('/api/setup', {
+      method: 'POST',
+      body: { edition: 'expert', profile: 'linux-desktop', supervisor: 'systemd-user', appEnabled: false },
+    });
+    assert.equal(written.status, 200, JSON.stringify(written.body));
+
+    const renamed = await call('/api/setup/main-agent/name', { method: 'POST', body: { name: 'Nova' } });
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+    const saved = await call('/api/agents/Nova/config', {
+      method: 'PATCH',
+      body: { backend: 'codex', model: 'gpt-5.5', cwd: join(scratch, 'workspace') },
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+
+    const started = await call('/api/setup/main-agent/chat', { method: 'POST', body: { locale: 'en' } });
+    assert.equal(started.status, 201, `the welcome must start on the shipped kernel: ${JSON.stringify(started.body)}\n${output}`);
+    const welcome = started.body as { mission_id: string; agent: string; resumed: boolean };
+    assert.equal(welcome.agent, 'Nova');
+    assert.equal(welcome.resumed, false);
+
+    const missions = await call('/api/missions?agent=Nova&limit=20');
+    const listed = missions.body as { missions: { id: string; source_channel: string }[] };
+    assert.deepEqual(listed.missions.map((mission) => mission.id), [welcome.mission_id], 'one welcome mission');
+
+    // The owner's model choice survives the welcome start: nothing overrides it.
+    const config = JSON.parse(readFileSync(join(home, 'agents', 'Nova', 'config.json'), 'utf8')) as { model?: string; backend?: string };
+    assert.equal(config.backend, 'codex');
+    assert.equal(config.model, 'gpt-5.5');
+
+    // The witness provider answers in the same mission: the first reply is real
+    // mission history, not a fixture message.
+    let assistant = 0;
+    for (let i = 0; i < 60 && assistant === 0; i += 1) {
+      const view = await call(`/api/missions/${welcome.mission_id}?view=chat`);
+      const body = view.body as { events?: { type: string }[] };
+      assistant = body.events?.filter((event) => event.type === 'assistant').length ?? 0;
+      if (assistant === 0) await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.ok(assistant > 0, `the welcome mission received no reply:\n${output}`);
+  } finally {
+    child?.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (child !== undefined && child.exitCode === null) child.kill('SIGKILL');
+  }
 });

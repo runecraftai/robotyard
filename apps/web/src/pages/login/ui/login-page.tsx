@@ -4,7 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate } from '@tanstack/react-router';
 
 import { ApiError } from '../../../shared/api/index.ts';
-import { sessionQuery } from '../../session/index.ts';
+import { entryRedirect, sessionQuery } from '../../session/index.ts';
 import { loginMutation } from '../index.ts';
 
 /**
@@ -28,7 +28,9 @@ export function LoginPage() {
     setFailure(null);
     try {
       await signIn.mutateAsync({ email: email.trim(), password });
-      await navigate({ to: '/bots' });
+      // The onboarding views read the daemon's state and resume the unfinished
+      // step, or reopen the same welcome conversation when the flow is complete.
+      await navigate({ to: '/onboarding' });
     } catch (caught) {
       setFailure(
         caught instanceof ApiError
@@ -42,7 +44,8 @@ export function LoginPage() {
     }
   };
 
-  if (session.data?.user != null) return <Navigate to="/bots" replace />;
+  const landing = session.data === undefined ? null : entryRedirect(session.data, '/login');
+  if (landing !== null) return <Navigate to={landing} replace />;
 
   return (
     <section className="ry-column">

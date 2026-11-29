@@ -4,17 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -b ../../tsconfig.gateway.json ../../tsconfig.daemon.json && tsc -p tsconfig.build.json",
+    "build": "tsc -b ../../tsconfig.gateway.json ../../tsconfig.daemon.json && tsc -p tsconfig.build.json && tsc -p tsconfig.gateway.build.json",
     "build:fence": "bun native/fence/build.mjs",
     "typecheck": "tsc -b ../../tsconfig.gateway.json ../../tsconfig.daemon.json",
-    "lint": "oxlint src",
+    "lint": "oxlint .",
     "pretest": "bun run build && bun run build:fence",
     "test": "bun scripts/s5-regression-gate.mjs",
     "test:raw": "bun test --isolate --timeout=120000 src tests",
     "gateway": "bun run src/gateway/main.ts",
     "daemon": "bun run src/daemon/index.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "bun run src/daemon/db/migrate.ts"
+    "db:migrate": "bun run src/daemon/db/migrate.ts",
+    "serve": "node bin/robotyard-serve.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.0.1",

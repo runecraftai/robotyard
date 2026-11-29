@@ -16,7 +16,7 @@ import express from 'express';
 
 await import('../../tests/helpers/paid-license.js');
 const { registerSetupChatRoutes } = await import('./onboarding-main-agent-routes.js');
-const { openSetupMission, setupBrief, setupDefaultModel, SETUP_CHANNEL, watchFirstTurn } = await import('./onboarding-main-agent-chat.js');
+const { openSetupMission, setupBrief, SETUP_CHANNEL, watchFirstTurn } = await import('./onboarding-main-agent-chat.js');
 const { SETUP_TEAM_KEY, setupTeam } = await import('./onboarding-setup-team.js');
 const { SETUP_TIM_LIMIT, setupTims } = await import('./onboarding-setup-tim.js');
 const { bus } = await import('./bus.js');
@@ -73,13 +73,6 @@ async function call(method: string, path: string, who: Fake | null, body?: unkno
   });
   return { status: res.status, json: await res.json() as Record<string, unknown> };
 }
-
-test('the default model follows the backend, and a backend we do not know keeps its seed', () => {
-  assert.equal(setupDefaultModel('claude'), 'sonnet');
-  assert.equal(setupDefaultModel('codex'), 'gpt-5.6-sol');
-  assert.equal(setupDefaultModel('some-custom'), null);
-  assert.equal(setupDefaultModel(null), null);
-});
 
 test('every route refuses an anonymous caller', async () => {
   for (const path of ['/api/setup/main-agent/name', '/api/setup/main-agent/chat', '/api/setup/main-agent/avatar',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { EMPTY_TURN, mergeDelta } from './live-turn.ts';
+import { EMPTY_TURN } from '../api/live-turn-queries.ts';
+import { mergeDelta } from './live-turn.ts';
 
 /** The stream's delta frames, as the hook folds them into the open turn. */
 describe('the streamed turn', () => {

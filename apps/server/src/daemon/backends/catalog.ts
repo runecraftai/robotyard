@@ -146,9 +146,12 @@ export function backendCatalog(): CatalogBackend[] {
 }
 
 /** Primes the discovery at start, so that the first read of the catalogue
- *  already has the up-to-date list. No await: the boot does not depend on the network. */
-export function primeModelDiscovery(): void {
-  refreshAll(profiles(), true);
+ *  already has the up-to-date list. No await: the boot does not depend on the network.
+ *  `only` narrows the probe to some providers: the RobotYard composition starts
+ *  no other provider's CLI on its own (`kernel/composition.ts`). */
+export function primeModelDiscovery(only?: (backend: string) => boolean): void {
+  const sources = profiles();
+  refreshAll(only === undefined ? sources : sources.filter((entry) => only(entry.profile.id)), true);
 }
 
 function profiles(): DiscoverySource[] {

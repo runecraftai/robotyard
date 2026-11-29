@@ -8,7 +8,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint src",
+    "lint": "oxlint .",
     "test": "vitest run --passWithNoTests",
     "build": "tsc -p tsconfig.json --noEmit"
   }

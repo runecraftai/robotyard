@@ -20,6 +20,10 @@ export function entryRedirect(me: MeResponse, pathname: string): string | null {
     return '/bots';
   }
   if (PROTECTED.has(pathname) && user === null) return '/login';
-  if (pathname === '/login' && user !== null) return '/bots';
+  // A valid sign-in lands on the unfinished eligible step, decided from the
+  // daemon's own state by the onboarding views: a complete flow immediately
+  // reopens the same welcome conversation, an unfinished one resumes at the
+  // step that is actually reachable.
+  if (pathname === '/login' && user !== null) return '/onboarding';
   return null;
 }

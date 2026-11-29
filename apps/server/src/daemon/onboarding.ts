@@ -34,6 +34,7 @@ import { config } from './config/load.js';
 import { BUILTIN_DECLARATIONS, signInLine, type SignInEnv } from './backends/builtin-declarations.js';
 import { cliVersionInfo, type CliVersionInfo } from './provider-cli-versions.js';
 import { authStatusNow, installedProfiles } from './backends/registry.js';
+import { isSelectedProvider } from './kernel/composition.js';
 import { refreshProviderSignIn } from './backends/sign-in-state.js';
 import { BINARY_NAMES, mainAgentAuthEnv, systemdPresent, whichBin } from './doctor.js';
 import { getHost } from './host/index.js';
@@ -197,6 +198,8 @@ export async function runInstallBinary(
 /** One AI CLI as THIS machine sees it, and the lines to act on it: the cards of the onboarding's
  *  "Your AIs" step and of Settings › AI models › Providers. */
 export type SetupBackend = {
+  /** The provider the CLI belongs to (the registry id the profile is keyed by). */
+  provider: string;
   /** The CLI's canonical binary name: what the install route is told. */
   name: string;
   /** The CLI's name on its card, and the key of its logo. */
@@ -297,6 +300,7 @@ export function setupBackends(
     // A generation the provider does not support: its installer would replace it, so none is offered.
     const plan = cli.installer && !version.unsupportedVersion ? installBackendPlanFor(name, platform) : null;
     return {
+      provider: cli.provider,
       name,
       label: cli.label,
       brand: installedProfiles().find((profile) => profile.id === cli.provider)?.brand ?? null,
@@ -323,7 +327,9 @@ export function setupBackends(
  */
 export async function setupBackendsNow(): Promise<SetupBackend[]> {
   const present = providerClis().filter((cli) => whichBin(cli.name, config().host.binaries).path !== null);
-  const fresh = new Map(await Promise.all(present.map(async (cli) => [cli.provider, await refreshProviderSignIn(cli.provider, true)] as const)));
+  // Only the selected lane is asked live: another provider's CLI is never started by a card read.
+  const asked = present.filter((cli) => isSelectedProvider(cli.name));
+  const fresh = new Map(await Promise.all(asked.map(async (cli) => [cli.provider, await refreshProviderSignIn(cli.provider, true)] as const)));
   return setupBackends(process.platform, undefined, (provider) =>
     fresh.get(provider) ?? authStatusNow(provider, mainAgentAuthEnv() as Readonly<Record<string, string>>)?.ok ?? null);
 }

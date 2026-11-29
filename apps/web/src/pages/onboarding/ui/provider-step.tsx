@@ -2,6 +2,8 @@ import { useState } from 'react';
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 
+import { SELECTED_PROVIDER, isSelectedProvider } from '@robotyard/contracts';
+
 import { ApiError } from '../../../shared/api/index.ts';
 import {
   cancelProviderLoginMutation,
@@ -20,19 +22,21 @@ export type ProviderReadiness =
   | { kind: 'ready'; accountId: string; model: string };
 
 /**
- * Whether the selected provider can actually run: an account RobotYard holds,
- * signed in through RobotYard, and at least one model this daemon lists for that
- * account. A binary on the machine or an ambient CLI sign-in proves nothing and
- * is never consulted here.
+ * Whether the selected provider can actually run: an account RobotYard holds for
+ * the one approved lane, signed in through RobotYard, and at least one model this
+ * daemon lists for THAT backend. A binary on the machine, an ambient CLI sign-in
+ * or another provider's catalogue entry proves nothing and is never consulted.
  */
 export function providerReadiness(input: {
   accounts: { id: string; backend: string; connected: boolean }[];
   catalog: { id: string; defaultModel: string | null; models: { id: string }[] }[];
 }): ProviderReadiness {
-  const account = input.accounts[0];
+  const account = input.accounts.find((entry) => isSelectedProvider(entry.backend));
   if (account === undefined) return { kind: 'no-account' };
   if (!account.connected) return { kind: 'not-connected', accountId: account.id };
-  const backend = input.catalog.find((entry) => entry.models.length > 0);
+  const backend = input.catalog.find(
+    (entry) => entry.id === account.backend && entry.models.length > 0,
+  );
   if (backend === undefined) return { kind: 'no-model', accountId: account.id };
   return {
     kind: 'ready',
@@ -62,8 +66,9 @@ export function ProviderStep({ onReady }: { onReady: (model: string) => void }) 
     accounts: accounts.data?.accounts ?? [],
     catalog: catalog.data?.backends ?? [],
   });
-  // Where an account can be added, as the daemon lists it: no provider name is spelled here.
-  const backend = accounts.data?.backends[0] ?? null;
+  // The one approved lane (day one: Codex, under a RobotYard-owned account).
+  // Never `backends[0]`: a second provider's card is not a choice this slice offers.
+  const backend = accounts.data?.backends.find((entry) => isSelectedProvider(entry)) ?? SELECTED_PROVIDER;
   const attempt = login.data?.login;
   const refusal =
     start.error instanceof ApiError
@@ -75,8 +80,7 @@ export function ProviderStep({ onReady }: { onReady: (model: string) => void }) 
           : null;
 
   const connect = async () => {
-    if (backend === null) return;
-    const existing = accounts.data?.accounts[0];
+    const existing = accounts.data?.accounts.find((entry) => entry.backend === backend);
     const account =
       existing ??
       (await create.mutateAsync({ backend, name: 'RobotYard' }).catch(() => null))?.account ??
@@ -103,12 +107,10 @@ export function ProviderStep({ onReady }: { onReady: (model: string) => void }) 
                 ? `Ready with ${readiness.model}.`
                 : readiness.kind === 'no-model'
                   ? 'The account is connected, but it lists no model RobotYard can launch.'
-                  : backend === null
-                    ? 'This installation offers no subscription provider yet.'
-                    : `${backend}, under a RobotYard-owned account.`}
+                  : `${backend}, under a RobotYard-owned account.`}
             </span>
           </span>
-          <span className="ry-choice-mark">{backend ?? ''}</span>
+          <span className="ry-choice-mark">{backend}</span>
         </div>
         <div className="ry-choice" data-choice="local" aria-disabled="true">
           <span>
@@ -127,7 +129,7 @@ export function ProviderStep({ onReady }: { onReady: (model: string) => void }) 
             type="button"
             className="ry-button"
             onClick={() => void connect()}
-            disabled={start.isPending || create.isPending || backend === null}
+            disabled={start.isPending || create.isPending}
           >
             {readiness.kind === 'no-account' ? 'Connect the provider' : 'Sign in again'}
           </button>

@@ -2,6 +2,21 @@ export const PRODUCT_NAME = 'RobotYard';
 export const DAEMON_DEFAULT_HOST = '127.0.0.1';
 export const DAEMON_DEFAULT_PORT = 4310;
 
+/** The one provider lane of this product: Codex, under a RobotYard-owned
+ *  account. Other providers stay visible with their real state, but the daemon
+ *  starts none of their programs on its own and the browser offers no second
+ *  lane (`## Surface` of the approved family plan, doors 4 and 5).
+ */
+export const SELECTED_PROVIDER = 'codex';
+
+/** The browser session cookie's name: the only credential that crosses the gateway. */
+export const SESSION_COOKIE = 'timon_session';
+
+/** Whether `backend` — a registry id or a CLI name — belongs to that lane. */
+export function isSelectedProvider(backend: string | null | undefined): boolean {
+  return typeof backend === 'string' && backend.toLowerCase().startsWith(SELECTED_PROVIDER);
+}
+
 /** A callsign is the bot's name; the slug is what paths and labels may carry. */
 export type Callsign = string;
 

@@ -14,7 +14,7 @@
  * setup — and only while the step is pending. After `setup_finish` they refuse.
  */
 import { randomUUID } from 'node:crypto';
-import { isRunning, killAgent, loadConfig, patchAgentConfig, spawnAgent, type KillOrigin } from './agent.js';
+import { isRunning, killAgent, loadConfig, spawnAgent, type KillOrigin } from './agent.js';
 import { isAuthFailureEvent } from './backend-breaker.js';
 import { defaultBackendName } from './backends/index.js';
 import { bus, type BusEvent } from './bus.js';
@@ -38,21 +38,6 @@ export const SETUP_AVATAR_ANSWERED_EVENT = 'setup_avatar_answered';
 function publish(missionId: string, type: string, payload: object): void {
   const row = dbApi.insertEvent(missionId, type, payload);
   bus.publish({ kind: 'event', missionId, type, timestamp: row.timestamp, payload });
-}
-
-/**
- * The model a fresh install's main agent starts on, by the backend it runs on.
- * Not a promise about quality: a sensible default so the first conversation is
- * neither the cheapest nor the slowest. Anything not listed keeps its seed.
- */
-export const SETUP_DEFAULT_MODELS: ReadonlyArray<{ backend: RegExp; model: string }> = [
-  { backend: /^claude/i, model: 'sonnet' },
-  { backend: /^codex/i, model: 'gpt-5.6-sol' },
-];
-
-export function setupDefaultModel(backend: string | null | undefined): string | null {
-  if (!backend) return null;
-  return SETUP_DEFAULT_MODELS.find((m) => m.backend.test(backend))?.model ?? null;
 }
 
 /** The interface language, named in English for the brief (`fr` → `French`); the tag itself when unknown. */
@@ -161,13 +146,12 @@ async function spawnSetupChat(
   opts: { firstTurnMs?: number },
 ): Promise<{ missionId: string; agent: string; resumed: boolean }> {
 
-  // One provider, the seat's own. The welcome never silently runs on another
-  // provider: a seat configured for the selected account stays on it, and a
-  // provider that cannot answer is the honest unavailable state the UI shows.
+  // One provider, the seat's own, on the model the owner saved in the sheet: the
+  // welcome never runs on another provider, and never overrides the model choice
+  // the configuration write just stored. A provider that cannot answer is the
+  // honest unavailable state the UI shows.
   const backend = loadConfig(agent).backend ?? defaultBackendName();
   const config = loadConfig(agent);
-  const model = setupDefaultModel(config.backend);
-  if (model && config.model !== model) patchAgentConfig(agent, { model });
 
   // The card the person just filled in, read back from the agent's config: the
   // conversation starts from it instead of asking again. The name is given here

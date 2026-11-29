@@ -34,10 +34,24 @@ function hasEntries(path: string): boolean {
   return existsSync(path) && readdirSync(path).length > 0;
 }
 
+/**
+ * Rows the build itself seeds before anyone has done anything. A fresh home
+ * already holds `timon-backup-nightly` (`routines.ts` enables the default
+ * backup at boot), and that must not read as work the owner did: the team step
+ * would never be `pending`, and the welcome could never start.
+ */
+const BUNDLED_ROUTINES: readonly string[] = ['timon-backup-nightly'];
+
 export function hasUserWork(): boolean {
-  return ['projects', 'missions', 'tasks', 'routines', 'triggers'].some((table) =>
-    Boolean(db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()),
-  ) || hasEntries(PROJECTS_DIR);
+  if (['projects', 'missions', 'tasks'].some((table) => Boolean(db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()))) {
+    return true;
+  }
+  // `routines` is a view over the schedule rows of `triggers`: excluding the
+  // bundled ids there covers both tables.
+  const ownTrigger = db.prepare(
+    `SELECT 1 FROM triggers WHERE id NOT IN (${BUNDLED_ROUTINES.map(() => '?').join(', ')}) LIMIT 1`,
+  ).get(...BUNDLED_ROUTINES);
+  return Boolean(ownTrigger) || hasEntries(PROJECTS_DIR);
 }
 
 /** Called before any stock agent is seeded. Existing installs never opt in. */

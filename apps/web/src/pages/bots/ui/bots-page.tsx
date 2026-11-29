@@ -10,12 +10,12 @@ import { sessionQuery } from '../../session/index.ts';
 import { missionHistoryQuery } from '../api/get-mission-history-queries.ts';
 import { missionListKeys, missionListQuery } from '../api/list-missions-queries.ts';
 import { sendMessageMutation } from '../api/send-message-queries.ts';
+import { liveTurnQuery } from '../api/live-turn-queries.ts';
 import { startWelcomeMutation } from '../api/start-welcome-queries.ts';
 
 import { Composer } from './composer.tsx';
 import { MessageList } from './message-list.tsx';
 import { messagesOf } from './message-text.ts';
-import { liveTurnQuery } from './live-turn.ts';
 import { useMissionStream } from './use-mission-stream.ts';
 
 /**
@@ -65,7 +65,7 @@ export function BotsPage() {
           void queryClient.invalidateQueries({ queryKey: missionListKeys.agent(agent) });
         },
         onError: (error) => {
-          setFailure(error instanceof ApiError ? error.message : 'The welcome could not start.');
+          setFailure(startFailureText(error instanceof ApiError ? error.code : null));
         },
       },
     );
@@ -188,6 +188,18 @@ export function BotsPage() {
       </footer>
     </main>
   );
+}
+
+function startFailureText(code: string | null): string {
+  switch (code) {
+    case 'chat_unavailable':
+      return 'Your assistant cannot start yet: the selected provider could not be reached. Check that its account is connected, then try again.';
+    case 'step_not_pending':
+    case 'config_not_saved':
+      return 'The welcome is not open yet: finish the main agent’s setup, then come back.';
+    default:
+      return 'The welcome could not start.';
+  }
 }
 
 function sendFailureText(code: string): string {

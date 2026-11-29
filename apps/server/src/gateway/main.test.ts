@@ -8,7 +8,8 @@ import { createGateway } from './main.ts';
 /**
  * A real upstream on the loopback, not a mock: the relay's job is to preserve
  * what another HTTP server actually sends — status, headers, each Set-Cookie and
- * the shape of a stream while it is still open.
+ * the shape of a stream while it is still open — and to project what it returns
+ * to the documented browser contract.
  */
 type Seen = { method: string; url: string; headers: IncomingMessage['headers']; body: string };
 type Handler = (req: IncomingMessage, res: import('node:http').ServerResponse) => void;
@@ -51,6 +52,19 @@ async function relay(path: string, init: RequestInit = {}, host = 'localhost:300
   return gateway().handle(new Request(`http://localhost:3000${path}`, { ...init, headers }));
 }
 
+const jsonBody = (body: unknown, extra: Record<string, string> = {}) => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json', origin: 'http://localhost:3000', ...extra },
+  body: JSON.stringify(body),
+});
+
+function answer(body: unknown) {
+  handler = (_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+}
+
 describe('the gateway', () => {
   it('answers the infrastructure health probe without touching the daemon', async () => {
     const response = await relay('/api/health');
@@ -69,10 +83,23 @@ describe('the gateway', () => {
   });
 
   it('refuses a listed path with the wrong method and names the ones it relays', async () => {
-    const response = await relay('/api/auth/me', { method: 'DELETE' });
+    const response = await relay('/api/auth/me', { method: 'DELETE', headers: { origin: 'http://localhost:3000' } });
+    // A mutation that hid its Origin is refused earlier, as the contract orders it.
+    const bare = await relay('/api/auth/me', { method: 'DELETE' });
 
     expect(response.status).toBe(405);
     expect(response.headers.get('allow')).toBe('GET');
+    expect(bare.status).toBe(403);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('relays only the agents methods and paths of the Surface', async () => {
+    const patchName = await relay('/api/agents/Nova', { method: 'PATCH', headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' }, body: '{}' });
+    const getConfig = await relay('/api/agents/Nova/config');
+
+    expect(patchName.status).toBe(405);
+    // `GET …/config` is not the listed method of a listed path: 405, never a relay.
+    expect(getConfig.status).toBe(405);
     expect(seen).toHaveLength(0);
   });
 
@@ -81,6 +108,15 @@ describe('the gateway', () => {
 
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toMatchObject({ code: 'origin_forbidden' });
+    expect(seen).toHaveLength(0);
+  });
+
+  it('checks Host and Origin before the route and the method', async () => {
+    const wrongHost = await relay('/api/not-listed', {}, 'rebind.evil.example');
+    const crossSite = await relay('/api/not-listed', { headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' } });
+    const crossSiteWrongMethod = await relay('/api/auth/me', { method: 'DELETE', headers: { 'sec-fetch-site': 'cross-site' } });
+
+    for (const response of [wrongHost, crossSite, crossSiteWrongMethod]) expect(response.status).toBe(403);
     expect(seen).toHaveLength(0);
   });
 
@@ -97,21 +133,20 @@ describe('the gateway', () => {
     const bare = await relay('/api/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: '{}',
+      body: '{"email":"owner@example.com","password":"local-password"}',
     });
     expect(bare.status).toBe(403);
     expect(seen).toHaveLength(0);
 
     const answered = await relay('/api/auth/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', cookie: 'robot_session=abc', origin: 'http://localhost:3000' },
-      body: '{"email":"owner@example.com"}',
+      ...jsonBody({ email: 'owner@example.com', password: 'local-password' }),
+      headers: { 'content-type': 'application/json', cookie: 'timon_session=abc', origin: 'http://localhost:3000' },
     });
     expect(answered.status).toBe(200);
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.headers.cookie).toBe('robot_session=abc');
+    expect(seen[0]?.headers.cookie).toBe('timon_session=abc');
     expect(seen[0]?.headers['x-forwarded-host']).toBe('localhost:3000');
-    expect(seen[0]?.body).toBe('{"email":"owner@example.com"}');
+    expect(seen[0]?.body).toBe('{"email":"owner@example.com","password":"local-password"}');
   });
 
   it('never forwards a browser bearer upstream', async () => {
@@ -120,25 +155,172 @@ describe('the gateway', () => {
     expect(seen[0]?.headers.authorization).toBeUndefined();
   });
 
+  it('refuses a mutation whose content type is not JSON', async () => {
+    const response = await relay('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', origin: 'http://localhost:3000' },
+      body: '{"email":"owner@example.com","password":"local-password"}',
+    });
+
+    expect(response.status).toBe(415);
+    await expect(response.json()).resolves.toMatchObject({ code: 'unsupported_media_type' });
+    expect(seen).toHaveLength(0);
+  });
+
+  it('refuses a field the Surface does not list, on setup and on a mutation', async () => {
+    const forced = await relay('/api/setup', jsonBody({
+      edition: 'expert', profile: 'linux-desktop', supervisor: 'systemd-user', appEnabled: false, force: true,
+    }));
+    const binaries = await relay('/api/setup', jsonBody({
+      edition: 'expert', profile: 'linux-desktop', supervisor: 'systemd-user', appEnabled: false, binaries: { codex: '/bin/true' },
+    }));
+    const role = await relay('/api/agents/Nova/config', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ role: 'orchestrator' }),
+    });
+
+    for (const response of [forced, binaries, role]) {
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ code: 'invalid_request' });
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  it('accepts only the two onboarding actions, and the signed-in install refuses', async () => {
+    const installBinary = await relay('/api/onboarding', jsonBody({ action: 'install-binary', name: 'codex' }));
+    const anonymousInstall = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }));
+    const signedInInstall = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }, { cookie: 'timon_session=abc' }));
+    const status = await relay('/api/onboarding', jsonBody({ action: 'service-status' }));
+
+    expect(installBinary.status).toBe(400);
+    await expect(installBinary.json()).resolves.toMatchObject({ code: 'invalid_request' });
+    expect(anonymousInstall.status).toBe(401);
+    await expect(anonymousInstall.json()).resolves.toMatchObject({ code: 'unauthorized' });
+    expect(signedInInstall.status).toBe(409);
+    await expect(signedInInstall.json()).resolves.toMatchObject({ code: 'service_mode_unavailable' });
+    expect(status.status).toBe(200);
+    // Only the read-only status reached the daemon: nothing installed anything.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe('/api/onboarding');
+  });
+
+  it('refuses a query parameter the Surface does not name', async () => {
+    const response = await relay('/api/missions?agent=Nova&limit=20&force=1');
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ code: 'invalid_query' });
+    expect(seen).toHaveLength(0);
+  });
+
   it('preserves the status, Retry-After and each distinct Set-Cookie header', async () => {
     handler = (_req, res) => {
       res.writeHead(429, {
         'content-type': 'application/json',
         'retry-after': '7',
-        'set-cookie': ['robot_session=one; Path=/; HttpOnly; SameSite=Lax', 'robot_prefs=two; Path=/; SameSite=Lax'],
+        'set-cookie': ['timon_session=one; Path=/; HttpOnly; SameSite=Lax', 'robot_prefs=two; Path=/; SameSite=Lax'],
       });
       res.end('{"error":"too many attempts","code":"throttled"}');
     };
-    const response = await relay('/api/auth/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000', cookie: 'robot_session=old' },
-      body: '{}',
-    });
+    const response = await relay('/api/auth/login', jsonBody({ email: 'owner@example.com', password: 'wrong-password' }, { cookie: 'timon_session=old' }));
 
     expect(response.status).toBe(429);
     expect(response.headers.get('retry-after')).toBe('7');
     expect(response.headers.getSetCookie()).toHaveLength(2);
     await expect(response.json()).resolves.toMatchObject({ code: 'throttled' });
+  });
+
+  it('normalizes a daemon error and drops its internal details', async () => {
+    handler = (_req, res) => {
+      res.writeHead(409, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'step_not_pending', detail: '/home/owner/.robotyard/timon.db is locked' }));
+    };
+    const response = await relay('/api/setup/main-agent/chat', jsonBody({ locale: 'en' }));
+
+    expect(response.status).toBe(409);
+    const body = await response.json() as Record<string, unknown>;
+    expect(body).toEqual({ error: 'step_not_pending', code: 'step_not_pending' });
+    expect(JSON.stringify(body)).not.toContain('/home/owner');
+  });
+
+  it('projects the session answer to the documented fields', async () => {
+    answer({
+      user: { id: 'u-1', email: 'owner@example.com', name: 'Owner', status: 'active', is_superadmin: true, created_at: 'x', last_login_at: null, avatar_url: null, password_hash: 'scrypt$secret' },
+      needsSetup: false, setupRequiresToken: false, setupRequiresLicense: true, setupRequiresEmailCode: true,
+      prefs: { scheme: 'light', theme: 'theme-timon', layout: '@timon/ui-layout' },
+      emailUnverified: true, can: { 'agents:manage': true }, welcome: { seen: true },
+    });
+    const response = await relay('/api/auth/me');
+
+    const body = await response.json() as Record<string, unknown>;
+    expect(body).toEqual({
+      user: { id: 'u-1', email: 'owner@example.com', name: 'Owner', status: 'active', is_superadmin: true, created_at: 'x', last_login_at: null, avatar_url: null },
+      needsSetup: false,
+      setupRequiresToken: false,
+      setupRequiresLicense: false,
+      setupRequiresEmailCode: false,
+      prefs: { scheme: 'light' },
+      emailUnverified: false,
+    });
+  });
+
+  it('projects the provider inventory: no paths, no install commands, one lane', async () => {
+    answer({
+      backends: [
+        { provider: 'claude', name: 'claude', label: 'Claude Code', path: '/home/owner/.local/bin/claude', installCommand: 'curl -fsSL https://claude.ai/install.sh | bash', installDocs: 'https://docs', signedIn: true, version: '2.1.310', latest: '2.1.312', updateAvailable: true, unsupportedVersion: false },
+        { provider: 'codex', name: 'codex', label: 'Codex', path: '/home/owner/.local/bin/codex', installCommand: null, installDocs: 'https://docs', signedIn: true, version: '0.159.0', latest: null, updateAvailable: false, unsupportedVersion: false },
+      ],
+      jobs: { claude: { state: 'running', command: 'curl …' } },
+      updateCheck: true,
+    });
+    const response = await relay('/api/host/provider-clis/check', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' }, body: '{}' });
+
+    const body = await response.json() as { backends: Record<string, unknown>[]; jobs: unknown; updateCheck: boolean };
+    expect(body.updateCheck).toBe(false);
+    expect(body.jobs).toEqual({});
+    expect(body.backends[0]).toEqual({ provider: 'claude', name: 'claude', label: 'Claude Code', installed: true, ready: false, reason: 'This build runs the selected provider only.' });
+    expect(body.backends[1]).toEqual({ provider: 'codex', name: 'codex', label: 'Codex', installed: true, ready: true, reason: null });
+    expect(JSON.stringify(body)).not.toContain('/home/owner');
+    expect(JSON.stringify(body)).not.toContain('curl');
+  });
+
+  it('projects the accounts answer to the one lane and the account fields', async () => {
+    answer({
+      accounts: [{ id: 'a-1', instance: 'codex@a-1', backend: 'codex', name: 'RobotYard', ownerUserId: 'u-1', mine: true, state: 'ready', connected: true, identity: 'owner@example.com', createdAt: 1, grantedTo: [] }],
+      backends: ['claude', 'codex'],
+    });
+    const response = await relay('/api/backends/accounts');
+
+    await expect(response.json()).resolves.toEqual({
+      accounts: [{ id: 'a-1', instance: 'codex@a-1', backend: 'codex', name: 'RobotYard', state: 'ready', connected: true, ready: true }],
+      backends: ['codex'],
+    });
+  });
+
+  it('projects an agent to the sheet fields, dropping its prompt', async () => {
+    answer({ name: 'Nova', role: 'orchestrator', backend: 'codex', model: 'gpt-5.5', cwd: '/home/owner/work', system_prompt: 'secret prompt', has_system_prompt: true, allowed_tools: [], roles: [], created_by: null });
+    const response = await relay('/api/agents/Nova');
+
+    await expect(response.json()).resolves.toEqual({
+      name: 'Nova', role: 'orchestrator', backend: 'codex', model: 'gpt-5.5', cwd: '/home/owner/work',
+    });
+  });
+
+  it('projects the mission list and its events to the documented shape', async () => {
+    answer({ missions: [{ id: 'm-1', agent_name: 'Nova', mission: 'long prompt', status: 'running', started_at: 1, ended_at: null, exit_code: null, source_channel: 'setup', origin: 'user', owner: { id: 'u-1' }, last_event_at: 2 }], has_more: false, next_cursor: null });
+    const list = await relay('/api/missions?agent=Nova&limit=20');
+    await expect(list.json()).resolves.toEqual({
+      missions: [{ id: 'm-1', agent_name: 'Nova', source_channel: 'setup', started_at: 1, last_event_at: 2, status: 'running' }],
+      has_more: false,
+      next_cursor: null,
+    });
+
+    answer({ id: 'm-1', agent_name: 'Nova', status: 'running', running: true, turn_active: false, turn_complete: false, cwd: '/home/owner', events: [{ id: 1, type: 'assistant', timestamp: 3, payload: { text: 'hi' }, internals: 'x' }] });
+    const view = await relay('/api/missions/m-1?view=chat');
+    await expect(view.json()).resolves.toEqual({
+      id: 'm-1', agent_name: 'Nova', status: 'running', running: true, turn_active: false, turn_complete: false,
+      events: [{ id: 1, type: 'assistant', timestamp: 3, payload: { text: 'hi' } }],
+    });
   });
 
   it('omits a JSON body from the shared cache', async () => {
@@ -198,6 +380,9 @@ describe('the gateway', () => {
     const unlisted = await app.handle(
       new Request('http://localhost/pantheon', { headers: { host: 'localhost:3000' } }),
     );
+    const rebound = await app.handle(
+      new Request('http://localhost/', { headers: { host: 'rebind.evil.example' } }),
+    );
     const asset = await app.handle(
       new Request('http://localhost/assets/app.js', { headers: { host: 'localhost:3000' } }),
     );
@@ -206,6 +391,7 @@ describe('the gateway', () => {
     expect(document.headers.get('content-type')).toBe('text/html; charset=utf-8');
     await expect(document.text()).resolves.toContain('<div id="root">');
     expect(unlisted.status).toBe(404);
+    expect(rebound.status).toBe(403);
     expect(asset.status).toBe(200);
     await expect(asset.text()).resolves.toContain('robotyard');
   });

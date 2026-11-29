@@ -1348,10 +1348,11 @@ export function registerRoutes(app: express.IRouter): void {
         }
       }
       const next = patchAgentConfig(req.params.name, patch);
-      // The main seat's sheet was saved: that write, and only that one, lets the
-      // welcome open (AD-013). A failed write never reaches this line, so the
+      // The main seat's sheet was saved: that write, and only a write that
+      // actually carried a field, lets the welcome open (AD-013). A failed write
+      // never reaches this line, and an empty patch writes nothing at all, so the
       // wizard reopens the same named seat.
-      if (req.params.name === mainAgentName()) markMainAgentConfigured();
+      if (req.params.name === mainAgentName() && Object.keys(patch).length > 0) markMainAgentConfigured();
       // Skills, MCP servers and allowed_tools all affect how claude is spawned
       // (--append-system-prompt content, --mcp-config, --allowedTools). The
       // running process was started with the old values, so kill it to force
