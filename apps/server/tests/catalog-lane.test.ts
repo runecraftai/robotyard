@@ -11,7 +11,7 @@
  * lane does not own.
  */
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -34,7 +34,6 @@ for (const name of WITNESSES) {
   chmodSync(file, 0o755);
 }
 process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? ''}`;
-mkdirSync(bin, { recursive: true });
 
 await import('./helpers/official-providers.js').then((mount) => mount.mountOfficialProviders());
 
