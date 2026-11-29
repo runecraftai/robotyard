@@ -84,14 +84,20 @@ const plugin = {
       create(context) {
         const filename = context.filename ?? '';
         if (streamHook(filename)) return {};
+        // `EventSource` and every qualified spelling of it (`window.EventSource`).
+        const isStream = (node) => node?.type === 'Identifier'
+          ? node.name === 'EventSource'
+          : node?.type === 'MemberExpression'
+            && (node.computed
+              ? (node.property.type === 'Literal' || node.property.type === 'StringLiteral') && node.property.value === 'EventSource'
+              : node.property.type === 'Identifier' && node.property.name === 'EventSource');
         return {
           NewExpression(node) {
-            if (node.callee.type === 'Identifier' && node.callee.name === 'EventSource') {
-              context.report({
-                node,
-                message: 'EventSource outside a dedicated `use-*-stream` subscription hook: the stream hands its events to the query cache, never to a view',
-              });
-            }
+            if (!isStream(node.callee)) return;
+            context.report({
+              node,
+              message: 'EventSource outside a dedicated `use-*-stream` subscription hook: the stream hands its events to the query cache, never to a view',
+            });
           },
         };
       },

@@ -12,6 +12,7 @@
       }
     ],
     "robotyard-api-only/no-fetch-outside-api": "error",
+    "robotyard-api-only/no-stream-outside-hook": "error",
     "robotyard-factory/factory-fed-query": "error",
     "robotyard-slices/slice-import-boundary": "error"
   },
