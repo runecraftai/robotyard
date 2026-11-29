@@ -84,7 +84,7 @@ const { mainAgentStatus } = await import('../src/daemon/onboarding-main-agent.js
 const { SESSION_COOKIE } = await import('../src/daemon/users/session.js');
 const { agentDir } = await import('../src/daemon/paths.js');
 const { createGateway } = await import('../src/gateway/main.ts');
-const { entryRedirect } = await import('../../web/src/pages/session/landing.ts');
+const { entryRedirect, signedInLanding } = await import('../../web/src/pages/session/landing.ts');
 const { providerReadiness } = await import('../../web/src/pages/onboarding/ui/provider-step.tsx');
 
 import type { MeResponse, ProviderAccount } from '@robotyard/contracts';
@@ -227,6 +227,19 @@ test('a second tab shares the same session and finds the same account', async ()
   const secondUser = (second.body as MeResponse).user;
   assert.equal(firstUser?.id, secondUser?.id);
   assert.equal(dbApi.countUsers(), 1);
+});
+
+test('a signed-in owner whose first run is unfinished lands on the onboarding, not the welcome', async () => {
+  // The amended order (Commander D1=O1, 2026-11-29) keeps the signed-in owner in
+  // the onboarding until the run is finished: the service step, which the old
+  // order put before the account, is still open on this home.
+  const capabilities = await browser('/api/capabilities', { cookie });
+  assert.equal(capabilities.status, 200);
+  assert.equal((capabilities.body as { firstRun: boolean }).firstRun, true);
+  assert.equal(signedInLanding(true), '/onboarding');
+  const status = await browser('/api/onboarding', { method: 'POST', body: { action: 'service-status' }, cookie });
+  assert.equal(status.status, 200);
+  assert.equal((status.body as { installed: boolean }).installed, false);
 });
 
 test('the gateway refuses a foreign host, a cross-site source and a mutation without Origin before any upstream call', async () => {

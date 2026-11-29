@@ -1,7 +1,7 @@
 import type { MeResponse } from '@robotyard/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { entryRedirect } from './landing.ts';
+import { entryRedirect, signedInLanding } from './landing.ts';
 
 /** The two answers the daemon actually gives a fresh and a configured home. */
 const fresh: MeResponse = {
@@ -65,5 +65,18 @@ describe('the entry decision', () => {
 
   it('has no decision for a path that is not a document of this slice', () => {
     expect(entryRedirect(owner, '/anything-else')).toBeNull();
+  });
+});
+
+describe('the signed-in landing', () => {
+  it('lands a signed-in owner whose first run is unfinished on the onboarding, not on the welcome', () => {
+    // `firstRun` is the daemon's `timon.config.json` fact. While it is true the
+    // onboarding resumes the earliest unfinished step in the amended order — a
+    // missing service step included — so `/bots` is not the landing.
+    expect(signedInLanding(true)).toBe('/onboarding');
+  });
+
+  it('lands a finished installation on the main agent’s welcome', () => {
+    expect(signedInLanding(false)).toBe('/bots');
   });
 });

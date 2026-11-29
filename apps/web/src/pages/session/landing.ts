@@ -5,8 +5,8 @@ import type { MeResponse } from '@robotyard/contracts';
  *
  * `/` is an entry, never a board: a fresh home goes to the onboarding, an
  * installation whose account is signed out goes to the local sign-in, and a
- * signed-in owner goes to the main agent's welcome. A protected document
- * without a session goes to the sign-in and comes back to itself.
+ * signed-in owner goes to the main agent's welcome — once the first run is
+ * finished (`signedInLanding`).
  *
  * `step` on the onboarding URL is a suggestion, not permission: the views decide
  * from daemon state which step is genuinely reachable (`onboarding-page.tsx`).
@@ -26,4 +26,16 @@ export function entryRedirect(me: MeResponse, pathname: string): string | null {
   // step that is actually reachable.
   if (pathname === '/login' && user !== null) return '/onboarding';
   return null;
+}
+
+/**
+ * Where a signed-in browser actually lands. The welcome exists only once the
+ * first run is finished, and `firstRun` is the daemon's fact for exactly that
+ * (`/api/capabilities`: `false` from the moment `timon.config.json` exists).
+ * While it is unfinished the owner lands on the onboarding, which resumes the
+ * earliest unfinished step in the amended order (account, service, provider) —
+ * never on `/bots`, and never past a step that is still open.
+ */
+export function signedInLanding(firstRun: boolean): '/bots' | '/onboarding' {
+  return firstRun ? '/onboarding' : '/bots';
 }

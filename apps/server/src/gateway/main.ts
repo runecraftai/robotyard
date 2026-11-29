@@ -339,12 +339,13 @@ const RELAYED: readonly Relayed[] = [
     guard: (body, request) => {
       if (body.action === 'service-status') return null;
       if (body.mode !== 'session') return { status: 400, code: 'invalid_request' };
-      // `install-service` is the signed-in (A) action of the Surface. While the
-      // service-order decision is open it refuses for everyone: the plan's state
-      // diagram puts the choice before the account, its Surface makes install
-      // signed-in only, and that contradiction is the commander's to settle.
+      // `install-service` is the signed-in (A) action of the Surface. The
+      // Commander's decision of 2026-11-29 (D1=O1) settled the order — the local
+      // account first, the service choice after it — so a session is exactly what
+      // the install needs: without one it is refused here, before any upstream
+      // call, and with one the daemon answers it.
       if (!hasSessionCookie(request)) return { status: 401, code: 'unauthorized' };
-      return { status: 409, code: 'service_mode_unavailable' };
+      return null;
     },
     project: projectService,
   },

@@ -14,6 +14,8 @@ import {
   serviceStatusQuery,
 } from '../index.ts';
 
+import { firstOnboardingStep } from '../onboarding-order.ts';
+
 import { AccountStep } from './account-step.tsx';
 import { AgentStep } from './agent-step.tsx';
 import { ProviderStep, providerReadiness } from './provider-step.tsx';
@@ -36,20 +38,22 @@ export function configurationAlreadyWritten(seen: {
 }
 
 /**
- * The first-run flow of slice S1, in Timon's order: the service question, the
- * local account, the provider, the main seat's sheet — then the welcome.
+ * The first-run flow of slice S1, in the amended order of the Commander's
+ * decision of 2026-11-29 (`onboarding-order.ts`): the local account, the service
+ * question, the provider, the main seat's sheet — then the welcome.
  *
  * Which step is on screen is decided by the daemon's answers, never by the URL:
  * `?step=` suggests where the owner meant to go, and is honoured only when the
- * state allows it. A reload after the account landed continues at the provider;
+ * state allows it. A reload after the account landed continues at the service;
  * a reload during the sheet reopens the same named seat.
  */
 export function OnboardingPage() {
   const navigate = useNavigate();
   const me = useQuery(sessionQuery());
-  const freshHome = me.data?.needsSetup === true;
-  const service = useQuery(serviceStatusQuery(freshHome));
   const signedIn = me.data?.user != null;
+  // The service answer is read only once a session exists: the step is signed-in
+  // by the Surface, so a fresh owner must not meet it at all.
+  const service = useQuery(serviceStatusQuery(signedIn));
   const accounts = useQuery(providerAccountsQuery(signedIn));
   const catalog = useQuery(providerCatalogQuery(signedIn));
   const main = useQuery(mainAgentQuery(signedIn));
@@ -77,9 +81,17 @@ export function OnboardingPage() {
   }, [readyModel, accounts.data, catalog.data]);
 
   const configured = main.data?.configured === true;
+  const serviceReady = serviceInstalled || service.data?.installed === true;
+  const first = firstOnboardingStep({
+    signedIn,
+    needsSetup: me.data?.needsSetup === true,
+    serviceInstalled: serviceReady,
+    servicePending: service.isPending,
+  });
   useEffect(() => {
-    if (configured) void navigate({ to: '/bots' });
-  }, [configured, navigate]);
+    // The welcome is only the next step once the service step is behind it.
+    if (configured && first === 'ready') void navigate({ to: '/bots' });
+  }, [configured, first, navigate]);
 
   if (me.isPending || me.data === undefined) {
     return (
@@ -89,29 +101,8 @@ export function OnboardingPage() {
     );
   }
 
-  if (me.data.user === null) {
-    if (freshHome) {
-      if (service.isPending) {
-        return (
-          <section className="ry-column" aria-busy="true">
-            <p className="ry-loading">Checking the machine…</p>
-          </section>
-        );
-      }
-      if (service.data?.installed !== true && !serviceInstalled) {
-        return (
-          <ServiceStep
-            onDone={(status) => {
-              // The unit is registered even when the running daemon still holds
-              // the old port, so the answer, not a later read, moves the step on.
-              if (status.installed === true) setServiceInstalled(true);
-              void service.refetch();
-            }}
-          />
-        );
-      }
-      return <AccountStep onDone={() => void me.refetch()} />;
-    }
+  if (first === 'account') return <AccountStep onDone={() => void me.refetch()} />;
+  if (first === 'sign-in') {
     return (
       <section className="ry-column">
         <h1 className="ry-title">Welcome back</h1>
@@ -122,6 +113,25 @@ export function OnboardingPage() {
           </Link>
         </div>
       </section>
+    );
+  }
+  if (first === 'checking') {
+    return (
+      <section className="ry-column" aria-busy="true">
+        <p className="ry-loading">Checking the machine…</p>
+      </section>
+    );
+  }
+  if (first === 'service') {
+    return (
+      <ServiceStep
+        onDone={(status) => {
+          // The unit is registered even when the running daemon still holds
+          // the old port, so the answer, not a later read, moves the step on.
+          if (status.installed === true) setServiceInstalled(true);
+          void service.refetch();
+        }}
+      />
     );
   }
 

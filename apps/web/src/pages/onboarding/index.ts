@@ -36,6 +36,7 @@ export { agentConfigQuery, agentConfigKeys } from './api/get-agent-config-querie
 export { saveAgentConfig, type AgentConfigPatch } from './api/save-agent-config.ts';
 export { saveAgentConfigMutation } from './api/save-agent-config-queries.ts';
 export { accountDraftProblem, accountNameFrom, looksLikeEmail, MIN_PASSWORD } from './account-draft.ts';
+export { firstOnboardingStep, type FirstOnboardingStep } from './onboarding-order.ts';
 export type { ServiceStatus } from '@robotyard/contracts';
 export { OnboardingPage } from './ui/onboarding-page.tsx';
 export { SetupAgentPage } from './ui/setup-agent-page.tsx';

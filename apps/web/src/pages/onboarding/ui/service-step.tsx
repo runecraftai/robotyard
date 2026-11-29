@@ -15,9 +15,7 @@ export function ServiceStep({ onDone }: { onDone: (status: ServiceStatus) => voi
   const install = useMutation(installServiceMutation());
   const failure =
     install.error instanceof ApiError
-      ? install.error.code === 'service_mode_unavailable'
-        ? 'The service choice is not open in this build yet: the installation order is not settled. Nothing was installed.'
-        : install.error.message
+      ? install.error.message
       : install.error === null
         ? null
         : 'The service could not be installed.';

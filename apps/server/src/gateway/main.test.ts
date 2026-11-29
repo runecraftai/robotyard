@@ -223,22 +223,29 @@ describe('the gateway', () => {
     expect(seen).toHaveLength(0);
   });
 
-  it('accepts only the two onboarding actions, and the signed-in install refuses', async () => {
+  it('accepts only the two onboarding actions, and the install needs a session', async () => {
     const installBinary = await relay('/api/onboarding', jsonBody({ action: 'install-binary', name: 'codex' }));
     const anonymousInstall = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }));
+    expect(seen).toHaveLength(0);
+
+    answer({ ok: false, installed: false, offSession: null, lingering: false, sessionMode: null, sessionModeSupported: true, reason: 'no_systemd' });
     const signedInInstall = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }, { cookie: 'timon_session=abc' }));
     const status = await relay('/api/onboarding', jsonBody({ action: 'service-status' }));
 
     expect(installBinary.status).toBe(400);
     await expect(installBinary.json()).resolves.toMatchObject({ code: 'invalid_request' });
+    // The `A` rule of the Surface: no session, no install, and nothing upstream.
     expect(anonymousInstall.status).toBe(401);
     await expect(anonymousInstall.json()).resolves.toMatchObject({ code: 'unauthorized' });
-    expect(signedInInstall.status).toBe(409);
-    await expect(signedInInstall.json()).resolves.toMatchObject({ code: 'service_mode_unavailable' });
+    // With the account first (Commander D1=O1, 2026-11-29) the session is what
+    // the install needs: the daemon's own answer reaches the browser.
+    expect(signedInInstall.status).toBe(200);
+    await expect(signedInInstall.json()).resolves.toMatchObject({ installed: false, reason: 'no_systemd' });
     expect(status.status).toBe(200);
-    // Only the read-only status reached the daemon: nothing installed anything.
-    expect(seen).toHaveLength(1);
-    expect(seen[0]?.url).toBe('/api/onboarding');
+    expect(seen.map((call) => call.body)).toEqual([
+      JSON.stringify({ action: 'install-service', mode: 'session' }),
+      JSON.stringify({ action: 'service-status' }),
+    ]);
   });
 
   it('refuses a query parameter the Surface does not name', async () => {
