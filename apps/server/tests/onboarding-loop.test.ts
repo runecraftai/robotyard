@@ -221,9 +221,17 @@ test('the provider card is not ready without a RobotYard account, whatever the m
 });
 
 test('the configuration write lands on the fresh home, and the seat is not configured yet', async () => {
+  // The provider is pinned to the executable the test already runs on: the same
+  // value the wizard writes when it pins a binary, and no host install assumed.
   const written = await browser('/api/setup', {
     method: 'POST',
-    body: { edition: 'expert', profile: 'linux-desktop', supervisor: 'systemd-user', appEnabled: false },
+    body: {
+      edition: 'expert',
+      profile: 'linux-desktop',
+      supervisor: 'systemd-user',
+      appEnabled: false,
+      binaries: { claude: process.execPath },
+    },
     cookie,
   });
   assert.equal(written.status, 200, JSON.stringify(written.body));
