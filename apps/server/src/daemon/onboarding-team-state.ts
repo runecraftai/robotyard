@@ -36,21 +36,22 @@ function hasEntries(path: string): boolean {
 
 /**
  * Rows the build itself seeds before anyone has done anything. A fresh home
- * already holds `timon-backup-nightly` (`routines.ts` enables the default
- * backup at boot), and that must not read as work the owner did: the team step
- * would never be `pending`, and the welcome could never start.
+ * already holds the nightly backup (`enableBackupRoutine`): the build creates it
+ * with no owner (`created_by = 'routine'`, `owner_user_id` null), while a routine
+ * a person or an agent adds always carries its author. Provenance, not a literal
+ * id: the next bundled seed is covered without touching this file.
  */
-const BUNDLED_ROUTINES: readonly string[] = ['timon-backup-nightly'];
+function bundledSeedPredicate(): string {
+  return "NOT (source = 'schedule' AND created_by = 'routine' AND owner_user_id IS NULL)";
+}
 
 export function hasUserWork(): boolean {
   if (['projects', 'missions', 'tasks'].some((table) => Boolean(db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()))) {
     return true;
   }
-  // `routines` is a view over the schedule rows of `triggers`: excluding the
-  // bundled ids there covers both tables.
-  const ownTrigger = db.prepare(
-    `SELECT 1 FROM triggers WHERE id NOT IN (${BUNDLED_ROUTINES.map(() => '?').join(', ')}) LIMIT 1`,
-  ).get(...BUNDLED_ROUTINES);
+  // `routines` is a view over the schedule rows of `triggers`: the predicate
+  // there covers both tables.
+  const ownTrigger = db.prepare(`SELECT 1 FROM triggers WHERE ${bundledSeedPredicate()} LIMIT 1`).get();
   return Boolean(ownTrigger) || hasEntries(PROJECTS_DIR);
 }
 

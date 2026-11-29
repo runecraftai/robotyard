@@ -488,6 +488,35 @@ export function ephemeralOwner(req: Pick<express.Request, 'auth'>, sourceMeta: u
   return req.auth?.user?.id ?? null;
 }
 
+/**
+ * `skills` and `mcp_servers` name things this daemon lists: a string id, and one
+ * that exists. An inline server definition used to be persisted and then broke
+ * every later spawn (`invalid mcp id: [object Object]`), so it never reaches the
+ * config.
+ */
+function listedIdsRefusal(patch: Record<string, unknown>): string | null {
+  for (const key of ['skills', 'mcp_servers'] as const) {
+    if (!(key in patch)) continue;
+    const value = patch[key];
+    if (!Array.isArray(value) || value.some((id) => typeof id !== 'string' || id.trim() === '')) {
+      return `${key} must be a list of ids`;
+    }
+  }
+  if (Array.isArray(patch.mcp_servers)) {
+    let known: Set<string>;
+    try { known = new Set(listMcp().map((server) => server.id)); } catch { return null; }
+    const unknown = (patch.mcp_servers as string[]).filter((id) => !known.has(id));
+    if (unknown.length) return `unknown MCP server: ${unknown.join(', ')}`;
+  }
+  if (Array.isArray(patch.skills)) {
+    let known: Set<string>;
+    try { known = new Set(listAllSkills({}).map((skill) => skill.id)); } catch { return null; }
+    const unknown = (patch.skills as string[]).filter((id) => !known.has(id));
+    if (unknown.length) return `unknown skill: ${unknown.join(', ')}`;
+  }
+  return null;
+}
+
 export function registerRoutes(app: express.IRouter): void {
   // The writer of an agent, for the `agent_*` events its write causes.
   app.use('/api/agents', recordWriteOrigin);
@@ -1313,6 +1342,8 @@ export function registerRoutes(app: express.IRouter): void {
         if (!icon.success) { res.status(400).json(apiError('agent_icon_url_refused', ICON_URL_REFUSAL)); return; }
       }
       if ('cwd' in patch) validateCwd(patch.cwd);
+      const listed = listedIdsRefusal(patch);
+      if (listed) { res.status(400).json(apiError('agent_update_refused', listed, { detail: listed })); return; }
       if ('browser_profile_id' in patch || 'project' in patch || 'cwd' in patch) validateBrowserAssignment(req, req.params.name, { ...loadConfig(req.params.name), ...patch });
       const configured = (() => {
         try { return loadConfig(req.params.name); } catch { return null; }
@@ -1347,12 +1378,17 @@ export function registerRoutes(app: express.IRouter): void {
           }
         }
       }
-      const next = patchAgentConfig(req.params.name, patch);
+      let next = patchAgentConfig(req.params.name, patch);
       // The main seat's sheet was saved: that write, and only a write that
       // actually carried a field, lets the welcome open (AD-013). A failed write
       // never reaches this line, and an empty patch writes nothing at all, so the
-      // wizard reopens the same named seat.
-      if (req.params.name === mainAgentName() && Object.keys(patch).length > 0) markMainAgentConfigured();
+      // wizard reopens the same named seat. That write also binds the seat to the
+      // RobotYard-held account (`onboarding-main-agent.ts`), so the answer below
+      // is re-read instead of describing a backend the seat no longer runs on.
+      if (req.params.name === mainAgentName() && Object.keys(patch).length > 0) {
+        markMainAgentConfigured();
+        next = getAgent(req.params.name) ?? next;
+      }
       // Skills, MCP servers and allowed_tools all affect how claude is spawned
       // (--append-system-prompt content, --mcp-config, --allowedTools). The
       // running process was started with the old values, so kill it to force

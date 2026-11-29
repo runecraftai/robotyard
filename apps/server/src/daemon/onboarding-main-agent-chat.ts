@@ -14,7 +14,7 @@
  * setup — and only while the step is pending. After `setup_finish` they refuse.
  */
 import { randomUUID } from 'node:crypto';
-import { isRunning, killAgent, loadConfig, spawnAgent, type KillOrigin } from './agent.js';
+import { killAgent, loadConfig, spawnAgent, type KillOrigin } from './agent.js';
 import { isAuthFailureEvent } from './backend-breaker.js';
 import { defaultBackendName } from './backends/index.js';
 import { bus, type BusEvent } from './bus.js';
@@ -22,7 +22,8 @@ import { dbApi, type MissionRow } from './db.js';
 import { composeChatTurn } from './chat-attachments.js';
 import { deliverLate } from './late-delivery.js';
 import { mainAgentName } from './main-agent.js';
-import { mainAgentConfigured, mainAgentOnboardingPending, MainAgentSetupError } from './onboarding-main-agent.js';
+import { mainAgentConfigured, mainAgentOnboardingPending, MainAgentSetupError, setupLaneSignIn } from './onboarding-main-agent.js';
+import { SELECTED_PROVIDER } from '@robotyard/contracts';
 import { expandSlashCommand } from './slash.js';
 
 export const SETUP_CHAT_SKILL = 'timon-main-agent-setup';
@@ -89,18 +90,15 @@ export function setupChatMission(mission: MissionRow | undefined | null, ownerUs
 
 /**
  * The setup conversation this account already has open with the main agent:
- * the newest one whose process still runs. A second tab, a reload that lost its
- * session storage, or the person coming back to the TIMs page later finds it
- * instead of meeting a second agent that greets them again. A conversation
- * whose process is gone is not one: starting over is what the page offers then.
+ * the newest running one. A second tab, a reload that lost its session storage,
+ * or the person coming back to the TIMs page later finds it instead of meeting a
+ * second agent that greets them again. Resumed by MISSION STATE, not by process
+ * liveness: a `codex exec` turn exits after each answer, so the process being
+ * gone never meant the conversation was (`200 resumed`, never a second mission).
  */
-export function openSetupMission(
-  ownerUserId: string,
-  agent: string,
-  live: (missionId: string) => boolean = isRunning,
-): string | null {
+export function openSetupMission(ownerUserId: string, agent: string): string | null {
   const open = dbApi.listRunningMissions()
-    .filter((m) => m.source_channel === SETUP_CHANNEL && m.agent_name === agent && m.owner_user_id === ownerUserId && live(m.id))
+    .filter((m) => m.source_channel === SETUP_CHANNEL && m.agent_name === agent && m.owner_user_id === ownerUserId)
     .sort((a, b) => b.started_at - a.started_at);
   return open[0]?.id ?? null;
 }
@@ -150,8 +148,15 @@ async function spawnSetupChat(
   // welcome never runs on another provider, and never overrides the model choice
   // the configuration write just stored. A provider that cannot answer is the
   // honest unavailable state the UI shows.
-  const backend = loadConfig(agent).backend ?? defaultBackendName();
   const config = loadConfig(agent);
+  const backend = config.backend ?? defaultBackendName();
+  // Door 4, criterion 18: the welcome runs on the sign-in RobotYard holds
+  // (`codex@<id>`, under the 0700 account root), never on the host's own
+  // `~/.codex/auth.json`. Refused BEFORE any spawn, so no mission row is left
+  // behind and the browser gets the honest `503 chat_unavailable`.
+  if (setupLaneSignIn(backend) === null) {
+    throw new Error(`the main seat (${backend}) has no ${SELECTED_PROVIDER} sign-in held by RobotYard: sign the account in from the provider step, not with the host's own CLI login`);
+  }
 
   // The card the person just filled in, read back from the agent's config: the
   // conversation starts from it instead of asking again. The name is given here

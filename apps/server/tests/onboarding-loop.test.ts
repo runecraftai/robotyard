@@ -8,7 +8,7 @@
  * `apps/web`. No identity is synthesised: every session here comes from the
  * daemon's own setup/login answer, and every cookie is the one it set.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -27,11 +27,35 @@ process.env.TIMON_RESOURCE_GUARD_ENABLED = '0';
 // never the owner's install, and the browser never sends an executable path.
 const PROVIDER_BIN = mkdtempSync(join(tmpdir(), 'robotyard-s1-provider-'));
 const CODEX_STUB = join(PROVIDER_BIN, 'codex');
+/**
+ * A sign-in the CLI would write: the daemon reads who it is from the id token,
+ * so the witness hands it the same shape a real login lands in `CODEX_HOME`.
+ */
+function witnessAuthJson(email: string): string {
+  const part = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return JSON.stringify({
+    tokens: {
+      id_token: `${part({ alg: 'none' })}.${part({
+        email,
+        sub: `sub-${email}`,
+        'https://api.openai.com/auth': { chatgpt_account_id: `acct-${email}`, chatgpt_user_id: `user-${email}` },
+      })}.sig`,
+    },
+  });
+}
+const CODEX_AUTH_JSON = witnessAuthJson('owner@example.com');
 writeFileSync(CODEX_STUB, [
   '#!/bin/sh',
   'case "$1" in',
   '  --version) echo "codex-cli 0.159.0"; exit 0 ;;',
-  '  login) echo "Logged in"; exit 0 ;;',
+  '  login)',
+  '    # The account signs in through RobotYard: the CLI keeps the credential in',
+  '    # `CODEX_HOME`, the daemon staging folder under its 0700 account root.',
+  '    mkdir -p "$CODEX_HOME"',
+  `    printf '%s' '${CODEX_AUTH_JSON}' > "$CODEX_HOME/auth.json"`,
+  '    echo "https://auth.openai.com/codex/device"',
+  '    echo "ABCD-12345"',
+  '    exit 0 ;;',
   'esac',
   'echo \'{"type":"thread.started","thread_id":"stub-thread"}\'',
   'echo \'{"type":"turn.started"}\'',
@@ -275,7 +299,7 @@ test('renaming succeeds, and the welcome refuses to open before the sheet is sav
 
   const refused = await browser('/api/setup/main-agent/chat', { method: 'POST', body: { locale: 'en' }, cookie });
   assert.equal(refused.status, 409);
-  assert.equal((refused.body as { error: string }).error, 'config_not_saved');
+  assert.equal((refused.body as { code: string }).code, 'config_not_saved');
   const missions = db.prepare('SELECT COUNT(*) AS n FROM missions').get() as { n: number };
   assert.equal(missions.n, 0, 'no welcome mission was started');
 });
@@ -332,6 +356,19 @@ test('the saved sheet marks the same seat configured, and only then', async () =
   assert.equal(existsSync(agentDir('_main')), false);
 });
 
+test('the welcome refuses with an honest 503 when RobotYard holds no sign-in, and starts nothing', async () => {
+  // Only the host's own `~/.codex` could answer here, and door 4 (criterion 18)
+  // forbids reading it: the screen gets the documented unavailable state, and
+  // no mission row is left behind for the reaper (R3).
+  const refused = await browser('/api/setup/main-agent/chat', { method: 'POST', body: { locale: 'en' }, cookie });
+  assert.equal(refused.status, 503);
+  assert.equal((refused.body as { code: string }).code, 'chat_unavailable');
+  // The browser shows gateway-owned copy, never a raw code or the daemon's prose.
+  assert.match((refused.body as { error: string }).error, /not available/);
+  const missions = db.prepare('SELECT COUNT(*) AS n FROM missions').get() as { n: number };
+  assert.equal(missions.n, 0, 'no welcome mission was started');
+});
+
 test('signing out expires the cookie; a wrong password and an unknown address read the same', async () => {
   const out = await browser('/api/auth/logout', { method: 'POST', body: {}, cookie });
   assert.equal(out.status, 200);
@@ -359,7 +396,8 @@ test('a protected read without the session is the documented 401, with no data',
   const anonymous = await browser('/api/setup/main-agent');
 
   assert.equal(anonymous.status, 401);
-  assert.equal((anonymous.body as { error: string }).error, 'unauthorized');
+  assert.equal((anonymous.body as { code: string }).code, 'unauthorized');
+  assert.equal((anonymous.body as { user?: unknown }).user, undefined, 'no data of any kind');
 });
 
 // ── the shipped kernel ────────────────────────────────────────────────────────
@@ -387,10 +425,8 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
   const home = join(scratch, 'home');
   mkdirSync(fakeUser);
   mkdirSync(join(scratch, 'workspace'));
-  // The selected provider's credential fixture, in the witness home only: a
-  // fresh home has no sign-in, and the test performs none on the owner's.
-  mkdirSync(join(fakeUser, '.codex'));
-  writeFileSync(join(fakeUser, '.codex', 'auth.json'), '{"fixture":"provider-witness"}\n');
+  // No `~/.codex/auth.json` here: the welcome must run on a sign-in RobotYard
+  // holds (`backend-accounts/<id>/auth.json`), never on the host's ambient login.
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   let output = '';
@@ -455,16 +491,22 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
         const { Database } = require('bun:sqlite');
         const db = new Database(${JSON.stringify(join(home, 'timon.db'))}, { readonly: true });
         const team = db.query("SELECT value FROM settings WHERE key = 'onboarding.team.v1'").get();
-        const triggers = db.query('SELECT id, created_by FROM triggers').all();
+        const triggers = db.query('SELECT id, created_by, owner_user_id FROM triggers').all();
         console.log(JSON.stringify({ team: team?.value ?? null, triggers }));
       `]);
       let out = '';
       probe.stdout.on('data', (chunk: Buffer) => { out += chunk.toString('utf8'); });
       probe.once('exit', () => resolve(out));
     });
-    const state = JSON.parse(inspected.trim()) as { team: string | null; triggers: { id: string }[] };
+    const state = JSON.parse(inspected.trim()) as { team: string | null; triggers: { id: string; created_by: string; owner_user_id: string | null }[] };
     assert.equal(state.team, JSON.stringify({ status: 'pending' }), 'the team step is pending on a fresh home');
     assert.deepEqual(state.triggers.map((trigger) => trigger.id), ['timon-backup-nightly'], 'only the bundled routine is seeded');
+    // Read as the build's own by provenance (no owner, a routine row), not by id.
+    assert.deepEqual(
+      state.triggers.map((trigger) => [trigger.created_by, trigger.owner_user_id]),
+      [['routine', null]],
+      'the bundled seed has no owner and is a routine: the build seeded it',
+    );
 
     const written = await call('/api/setup', {
       method: 'POST',
@@ -474,6 +516,26 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
 
     const renamed = await call('/api/setup/main-agent/name', { method: 'POST', body: { name: 'Nova' } });
     assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+
+    // The one lane's account, created THROUGH the Surface and signed in through
+    // it: the file lands under the daemon's 0700 account root.
+    const created = await call('/api/backends/accounts', { method: 'POST', body: { backend: 'codex', name: 'RobotYard' } });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const providerAccount = (created.body as { account: { id: string; instanceId: string; ready: boolean } }).account;
+    assert.equal(providerAccount.ready, false, 'an account exists and is not signed in yet');
+    const loginStarted = await call(`/api/backends/accounts/${providerAccount.id}/login`, { method: 'POST', body: {} });
+    assert.equal(loginStarted.status, 202, JSON.stringify(loginStarted.body));
+    let signedIn = false;
+    for (let i = 0; i < 100 && !signedIn; i += 1) {
+      const view = await call(`/api/backends/accounts/${providerAccount.id}/login`);
+      const state = (view.body as { login?: { state?: string } }).login?.state;
+      signedIn = state === 'connected';
+      if (!signedIn) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.ok(signedIn, `the witness account never signed in:\n${output}`);
+    assert.ok(existsSync(join(home, 'backend-accounts', providerAccount.id, 'auth.json')), 'the sign-in lives under the account root, not in the host home');
+    assert.equal(existsSync(join(fakeUser, '.codex')), false, 'nothing of the host\'s own Codex folder is created');
+
     const saved = await call('/api/agents/Nova/config', {
       method: 'PATCH',
       body: { backend: 'codex', model: 'gpt-5.5', cwd: join(scratch, 'workspace') },
@@ -491,8 +553,10 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
     assert.deepEqual(listed.missions.map((mission) => mission.id), [welcome.mission_id], 'one welcome mission');
 
     // The owner's model choice survives the welcome start: nothing overrides it.
+    // The seat is BOUND to the account instance the provider step signed in, not
+    // to the bare backend that would read the host's login.
     const config = JSON.parse(readFileSync(join(home, 'agents', 'Nova', 'config.json'), 'utf8')) as { model?: string; backend?: string };
-    assert.equal(config.backend, 'codex');
+    assert.equal(config.backend, providerAccount.instanceId);
     assert.equal(config.model, 'gpt-5.5');
 
     // The witness provider answers in the same mission: the first reply is real
@@ -505,6 +569,18 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
       if (assistant === 0) await new Promise((resolve) => setTimeout(resolve, 250));
     }
     assert.ok(assistant > 0, `the welcome mission received no reply:\n${output}`);
+
+    // The mission ran on the account RobotYard holds: the credential the provider
+    // linked is the one under the account root, not the host's home.
+    const linked = readFileSync(
+      join(home, 'provider-runs', 'provider-codex', welcome.mission_id, '.timon-auth-source'),
+      'utf8',
+    ).trim();
+    assert.equal(
+      realpathSync(linked),
+      realpathSync(join(home, 'backend-accounts', providerAccount.id, 'auth.json')),
+      'the welcome linked the RobotYard-held sign-in',
+    );
   } finally {
     child?.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 500));

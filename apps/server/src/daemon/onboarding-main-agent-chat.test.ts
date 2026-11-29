@@ -258,12 +258,10 @@ test('the first turn proves the backend works, or says it does not', async () =>
   assert.equal(await watchFirstTurn('ft-slow', 10).outcome, 'pending');
 });
 
-test('the page finds the conversation already open with its account, never another account\'s nor a dead one', () => {
-  const live = new Set(['sc-chat', 'sc-other', 'sc-plain']);
-  const isLive = (id: string): boolean => live.has(id);
-  assert.equal(openSetupMission(admin.id, '_main', isLive), 'sc-chat', 'its own setup conversation, still running');
-  assert.equal(openSetupMission(other.id, '_main', isLive), 'sc-other');
-  assert.equal(openSetupMission(admin.id, 'someone-else', isLive), null, 'only the main agent\'s');
-  live.delete('sc-chat');
-  assert.equal(openSetupMission(admin.id, '_main', isLive), null, 'a process gone is a conversation to start over');
+test('the page finds the conversation already open with its account, never another account\'s', () => {
+  // Resumed by mission state, not by process liveness: a `codex exec` turn exits
+  // after each answer, and the conversation is still the one to reopen.
+  assert.equal(openSetupMission(admin.id, '_main'), 'sc-chat', 'its own setup conversation, still open');
+  assert.equal(openSetupMission(other.id, '_main'), 'sc-other');
+  assert.equal(openSetupMission(admin.id, 'someone-else'), null, 'only the main agent\'s');
 });
