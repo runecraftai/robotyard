@@ -15,7 +15,7 @@
     "daemon": "bun run src/daemon/index.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun run src/daemon/db/migrate.ts",
-    "serve": "node bin/robotyard-serve.mjs"
+    "serve": "bun bin/robotyard-serve.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.0.1",

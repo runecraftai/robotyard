@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,15 +30,24 @@ async function freePort(): Promise<number> {
 }
 
 const scratch = mkdtempSync(join(tmpdir(), 'robotyard-serve-'));
+const pkg = JSON.parse(readFileSync(join(serverDir, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+/**
+ * The documented command, exactly as `bun run serve` runs it: parsed out of
+ * `package.json` so the test cannot drift from what an install starts (it used
+ * to spawn `process.execPath`, which hid a `node` script and its crash).
+ */
+const serveCommand = pkg.scripts.serve ?? '';
+const [serveProgram, ...serveArgs] = serveCommand.split(/\s+/).filter((part) => part !== '');
 let child: ChildProcess | undefined;
 let origin = '';
 
 test.before(async () => {
   assert.ok(existsSync(join(serverDir, 'dist', 'gateway', 'main.js')), 'the shipped gateway is built (pretest builds it)');
+  assert.equal(serveProgram, 'bun', 'the packaged entry runs under Bun: Elysia cannot listen through Node');
   const port = await freePort();
   origin = `http://127.0.0.1:${port}`;
   let output = '';
-  child = spawn(process.execPath, ['bin/robotyard-serve.mjs'], {
+  child = spawn(serveProgram!, serveArgs, {
     cwd: serverDir,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
