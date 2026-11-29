@@ -78,8 +78,12 @@ export type ProviderAccount = {
 export type CatalogBackend = {
   id: string;
   label: string;
-  models: { id: string; label: string }[];
+  models: { id: string; label: string; efforts: string[] }[];
   defaultModel: string | null;
+  /** The permission modes this backend honours; the sheet offers only these. */
+  permissionModes: string[];
+  /** Whether the machine can launch this backend; the account endpoints carry the real readiness. */
+  ready: boolean;
 };
 
 /** The existing main seat, as the onboarding and `/setup/agent` read it. */
