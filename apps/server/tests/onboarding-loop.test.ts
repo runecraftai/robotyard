@@ -581,6 +581,23 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
       realpathSync(join(home, 'backend-accounts', providerAccount.id, 'auth.json')),
       'the welcome linked the RobotYard-held sign-in',
     );
+
+    // The six writes the gateway used to shadow all reach the daemon, with the
+    // status the Surface documents for this state (R1). The welcome's skip comes
+    // last: it answers the step the assertions above are about.
+    assert.equal((await call('/api/onboarding/profile', { method: 'PUT', body: { profile: 'developer' } })).status, 200);
+    assert.equal((await call('/api/onboarding/usage-kind', { method: 'PUT', body: { usageKind: 'solo' } })).status, 200);
+    // `200` once a restart is due, `409 setup_restart_steps_pending` while the
+    // wizard still holds a step: both are the Surface's, and neither is a `405`.
+    const restart = await call('/api/setup/restart', { method: 'POST', body: {} });
+    assert.ok([200, 409].includes(restart.status), `POST /api/setup/restart -> ${restart.status} ${JSON.stringify(restart.body)}`);
+    if (restart.status === 409) assert.equal((restart.body as { code?: string }).code, 'setup_restart_steps_pending');
+    const conversation = await call('/api/missions', { method: 'POST', body: { agent_name: 'Nova', mission: 'A plain question.' } });
+    assert.equal(conversation.status, 201, JSON.stringify(conversation.body));
+    assert.equal(typeof (conversation.body as { mission_id?: unknown }).mission_id, 'string');
+    const skipped = await call('/api/setup/main-agent', { method: 'POST', body: { skip: true } });
+    assert.equal(skipped.status, 200, JSON.stringify(skipped.body));
+    assert.equal((skipped.body as { status: string }).status, 'complete');
   } finally {
     child?.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 500));
