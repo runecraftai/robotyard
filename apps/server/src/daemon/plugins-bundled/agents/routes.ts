@@ -1342,8 +1342,6 @@ export function registerRoutes(app: express.IRouter): void {
         if (!icon.success) { res.status(400).json(apiError('agent_icon_url_refused', ICON_URL_REFUSAL)); return; }
       }
       if ('cwd' in patch) validateCwd(patch.cwd);
-      const listed = listedIdsRefusal(patch);
-      if (listed) { res.status(400).json(apiError('agent_update_refused', listed, { detail: listed })); return; }
       if ('browser_profile_id' in patch || 'project' in patch || 'cwd' in patch) validateBrowserAssignment(req, req.params.name, { ...loadConfig(req.params.name), ...patch });
       const configured = (() => {
         try { return loadConfig(req.params.name); } catch { return null; }
@@ -1378,6 +1376,11 @@ export function registerRoutes(app: express.IRouter): void {
           }
         }
       }
+      // After the widening and authority refusals, never before them: an id this
+      // caller may not use at all is their 403, and only what survives those
+      // rules is then checked against what the daemon actually lists.
+      const listed = listedIdsRefusal(patch);
+      if (listed) { res.status(400).json(apiError('agent_update_refused', listed, { detail: listed })); return; }
       let next = patchAgentConfig(req.params.name, patch);
       // The main seat's sheet was saved: that write, and only a write that
       // actually carried a field, lets the welcome open (AD-013). A failed write
