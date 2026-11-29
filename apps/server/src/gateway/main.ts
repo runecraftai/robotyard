@@ -669,7 +669,7 @@ function refuseQuery(url: URL, route: Relayed): Response | null {
   for (const key of url.searchParams.keys()) {
     if (!allowed.includes(key)) {
       const code = route.queryCode ?? 'invalid_request';
-      return json(400, code, code);
+      return json(400, code, errorText(400, code));
     }
   }
   return null;
@@ -828,7 +828,7 @@ async function relay(request: Request, url: URL, upstreamBase: string): Promise<
     const checked = checkBody(route.body, raw);
     if (checked instanceof Response) return checked;
     const guard = route.guard?.(checked.body, request) ?? null;
-    if (guard !== null) return json(guard.status, guard.code, guard.code);
+    if (guard !== null) return json(guard.status, guard.code, errorText(guard.status, guard.code));
   }
 
   const target = `${upstreamBase.replace(/\/+$/, '')}${url.pathname}${url.search}`;
