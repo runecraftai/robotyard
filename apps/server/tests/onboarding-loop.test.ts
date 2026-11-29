@@ -451,7 +451,7 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
 
     // The seeded trigger of the bundled backup must not read as the owner's work.
     const inspected = await new Promise<string>((resolve) => {
-      const probe = spawn('bun', ['-e', `
+      const probe = spawn(process.execPath, ['-e', `
         const { Database } = require('bun:sqlite');
         const db = new Database(${JSON.stringify(join(home, 'timon.db'))}, { readonly: true });
         const team = db.query("SELECT value FROM settings WHERE key = 'onboarding.team.v1'").get();
