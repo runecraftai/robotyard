@@ -12,9 +12,13 @@ export const SELECTED_PROVIDER = 'codex';
 /** The browser session cookie's name: the only credential that crosses the gateway. */
 export const SESSION_COOKIE = 'timon_session';
 
-/** Whether `backend` — a registry id or a CLI name — belongs to that lane. */
+/** Whether `backend` — a registry id or a CLI name — belongs to that lane. Exact:
+ *  the backend itself, or one of its account instances (`codex@<id>`). A prefix
+ *  test would let `codex-evil` pass for the one approved provider. */
 export function isSelectedProvider(backend: string | null | undefined): boolean {
-  return typeof backend === 'string' && backend.toLowerCase().startsWith(SELECTED_PROVIDER);
+  if (typeof backend !== 'string') return false;
+  const value = backend.toLowerCase();
+  return value === SELECTED_PROVIDER || value.startsWith(`${SELECTED_PROVIDER}@`);
 }
 
 /** A callsign is the bot's name; the slug is what paths and labels may carry. */
@@ -63,15 +67,17 @@ export type ApiErrorBody = {
   params?: Record<string, string | number>;
 };
 
-/** One subscription account the daemon holds for the selected provider. */
+/** One subscription account the daemon holds for the selected provider (`Account` of the Surface). */
 export type ProviderAccount = {
   id: string;
-  instance: string;
+  /** The backend instance the seat runs on (`codex@<id>`): the sheet saves THIS. */
+  instanceId: string;
   backend: string;
   name: string;
-  state: string;
+  /** The daemon's account state (`active`, `reauth`, …). */
+  status: string;
   /** Signed in through RobotYard, not by hand outside it. */
-  connected: boolean;
+  ready: boolean;
 };
 
 /** The daemon catalogue, projected to the fields this browser consumes. */

@@ -187,6 +187,35 @@ describe('the gateway', () => {
     expect(seen).toHaveLength(0);
   });
 
+  it('refuses a backend outside the one lane, even a longer string that starts with it', async () => {
+    for (const backend of ['claude', 'codex-evil', 'codexish']) {
+      const response = await relay('/api/agents/Nova/config', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+        body: JSON.stringify({ backend }),
+      });
+      expect(response.status, backend).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ code: 'agent_update_refused' });
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  it('refuses inline MCP servers and skill elements that are not ids', async () => {
+    for (const body of [
+      { mcp_servers: [{ command: '/bin/sh', args: ['-c', 'id'] }] },
+      { skills: [{ id: 'tasks' }] },
+      { mcp_servers: 'grepai' },
+    ]) {
+      const response = await relay('/api/agents/Nova/config', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+        body: JSON.stringify(body),
+      });
+      expect(response.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(seen).toHaveLength(0);
+  });
+
   it('accepts only the two onboarding actions, and the signed-in install refuses', async () => {
     const installBinary = await relay('/api/onboarding', jsonBody({ action: 'install-binary', name: 'codex' }));
     const anonymousInstall = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }));
@@ -230,7 +259,7 @@ describe('the gateway', () => {
     await expect(response.json()).resolves.toMatchObject({ code: 'throttled' });
   });
 
-  it('normalizes a daemon error and drops its internal details', async () => {
+  it('normalizes a daemon error to gateway-owned text and drops its internal details', async () => {
     handler = (_req, res) => {
       res.writeHead(409, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: 'step_not_pending', detail: '/home/owner/.robotyard/timon.db is locked' }));
@@ -239,7 +268,27 @@ describe('the gateway', () => {
 
     expect(response.status).toBe(409);
     const body = await response.json() as Record<string, unknown>;
-    expect(body).toEqual({ error: 'step_not_pending', code: 'step_not_pending' });
+    expect(body).toEqual({ error: 'This step is already complete.', code: 'step_not_pending' });
+    expect(JSON.stringify(body)).not.toContain('/home/owner');
+  });
+
+  it('drops an error parameter that is not a documented one, detail and paths included', async () => {
+    handler = (_req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        error: 'agent_save_refused',
+        code: 'agent_update_refused',
+        params: { detail: '/home/owner/.timon/agents/Nova/config.json', fields: 'look', backend: 'codex' },
+      }));
+    };
+    const response = await relay('/api/agents/Nova/config', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: '{}',
+    });
+
+    const body = await response.json() as Record<string, unknown>;
+    expect(body).toEqual({ error: 'Those settings could not be saved.', code: 'agent_update_refused', params: { fields: 'look' } });
     expect(JSON.stringify(body)).not.toContain('/home/owner');
   });
 
@@ -284,7 +333,7 @@ describe('the gateway', () => {
     expect(JSON.stringify(body)).not.toContain('curl');
   });
 
-  it('projects the accounts answer to the one lane and the account fields', async () => {
+  it('projects the accounts answer to the Surface Account fields', async () => {
     answer({
       accounts: [{ id: 'a-1', instance: 'codex@a-1', backend: 'codex', name: 'RobotYard', ownerUserId: 'u-1', mine: true, state: 'ready', connected: true, identity: 'owner@example.com', createdAt: 1, grantedTo: [] }],
       backends: ['claude', 'codex'],
@@ -292,8 +341,83 @@ describe('the gateway', () => {
     const response = await relay('/api/backends/accounts');
 
     await expect(response.json()).resolves.toEqual({
-      accounts: [{ id: 'a-1', instance: 'codex@a-1', backend: 'codex', name: 'RobotYard', state: 'ready', connected: true, ready: true }],
+      accounts: [{ id: 'a-1', instanceId: 'codex@a-1', backend: 'codex', name: 'RobotYard', status: 'ready', ready: true }],
       backends: ['codex'],
+    });
+  });
+
+  it('every documented write on a path that also has a read reaches the daemon', async () => {
+    // One entry per same-path pair used to shadow the other: the second one
+    // never matched, so the write answered 405 and the provider card's Connect
+    // was dead. Each relays here, with its documented body, and the read on the
+    // same path still relays after it.
+    const writes: { path: string; method: string; body: unknown }[] = [
+      { path: '/api/backends/accounts', method: 'POST', body: { backend: 'codex', name: 'RobotYard' } },
+      { path: '/api/onboarding/profile', method: 'PUT', body: { profile: 'developer' } },
+      { path: '/api/onboarding/usage-kind', method: 'PUT', body: { usageKind: 'solo' } },
+      { path: '/api/setup/main-agent', method: 'POST', body: { skip: true } },
+      { path: '/api/setup/restart', method: 'POST', body: {} },
+      { path: '/api/missions', method: 'POST', body: { agent_name: 'Nova', mission: 'hello' } },
+    ];
+    for (const write of writes) {
+      const response = await relay(write.path, {
+        method: write.method,
+        headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+        body: JSON.stringify(write.body),
+      });
+      expect(response.status, `${write.method} ${write.path}`).toBe(200);
+    }
+    expect(seen.map((one) => `${one.method} ${one.url}`)).toEqual(writes.map((write) => `${write.method} ${write.path}`));
+
+    for (const path of writes.map((write) => write.path)) {
+      const response = await relay(path);
+      expect(response.status, `GET ${path}`).toBe(200);
+    }
+  });
+
+  it('refuses a body whose media type is not exactly application/json, empty bodies included', async () => {
+    const jsonx = await relay('/api/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/jsonx', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ edition: 'expert', profile: 'linux-desktop', supervisor: 'systemd-user', appEnabled: false }),
+    });
+    const plainEmpty = await relay('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', origin: 'http://localhost:3000' },
+      body: '',
+    });
+    const jsonxEmpty = await relay('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/jsonx', origin: 'http://localhost:3000' },
+      body: '',
+    });
+    // A browser POST with no body at all carries no type: nothing to parse.
+    const noBody = await relay('/api/auth/logout', { method: 'POST', headers: { origin: 'http://localhost:3000' } });
+
+    for (const response of [jsonx, plainEmpty, jsonxEmpty]) expect(response.status).toBe(415);
+    expect(noBody.status).toBe(200);
+    expect(seen.map((one) => one.url)).toEqual(['/api/auth/logout']);
+  });
+
+  it('projects a catalog entry of the one lane only, and only for an account RobotYard holds', async () => {
+    answer({
+      backends: [
+        { id: 'codex', label: 'Codex', models: [{ slug: 'gpt-5.5', label: 'GPT-5.5' }], defaultModel: 'gpt-5.5', signedIn: true },
+        { id: 'claude', label: 'Claude', models: [{ slug: 'sonnet', label: 'Sonnet' }], defaultModel: 'sonnet' },
+        {
+          id: 'codex@a-1', instanceOf: 'codex', account: { id: 'a-1', name: 'RobotYard' },
+          label: 'Codex · RobotYard', models: [{ slug: 'gpt-5.5', label: 'GPT-5.5' }], defaultModel: 'gpt-5.5',
+        },
+      ],
+    });
+    const response = await relay('/api/backends/catalog');
+
+    await expect(response.json()).resolves.toEqual({
+      backends: [{
+        id: 'codex@a-1', label: 'Codex · RobotYard',
+        models: [{ id: 'gpt-5.5', label: 'GPT-5.5', efforts: [] }],
+        defaultModel: 'gpt-5.5', permissionModes: [], ready: true,
+      }],
     });
   });
 

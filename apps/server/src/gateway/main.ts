@@ -37,7 +37,7 @@ export type GatewayOptions = {
 };
 
 /** How one field of a documented body may be typed. */
-type FieldType = 'string' | 'array' | 'object' | 'boolean';
+type FieldType = 'string' | 'array' | 'strings' | 'object' | 'boolean';
 
 /** The body a listed route accepts: these keys, these types, these literals. */
 type BodyShape = {
@@ -65,8 +65,7 @@ type Relayed = {
 };
 
 const USER_FIELDS = ['id', 'email', 'name', 'status', 'is_superadmin', 'created_at', 'last_login_at', 'avatar_url'] as const;
-const ACCOUNT_FIELDS = ['id', 'instance', 'backend', 'name', 'state', 'connected'] as const;
-const AGENT_FIELDS = ['name', 'look', 'role', 'backend', 'model', 'reasoningEffort', 'permission_mode', 'skills', 'mcp_servers', 'directives', 'cwd'] as const;
+const AGENT_FIELDS = ['name', 'look', 'role', 'backend', 'model', 'permission_mode', 'skills', 'mcp_servers', 'directives', 'cwd'] as const;
 const MISSION_FIELDS = ['id', 'agent_name', 'source_channel', 'started_at', 'last_event_at', 'status'] as const;
 const MISSION_VIEW_FIELDS = ['id', 'agent_name', 'status', 'running', 'turn_active', 'turn_complete', 'has_more', 'oldest_event_id', 'newest_event_id', 'reset', 'prelude', 'resolutions'] as const;
 const LOGIN_FIELDS = ['state', 'verificationUrl', 'userCode', 'expiresAt', 'reason'] as const;
@@ -93,10 +92,17 @@ const text = (value: unknown): string | null => (typeof value === 'string' ? val
 const number = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 const projectUser = (value: unknown) => pick(value, USER_FIELDS);
+/** The Surface's `Account`: `{id,instanceId,backend,name,status,ready}`, from the daemon's own names. */
 const projectAccount = (value: unknown) => {
-  const account = pick(value, ACCOUNT_FIELDS);
-  if (account === null) return null;
-  return { ...account, ready: account.connected === true };
+  if (!isObject(value)) return null;
+  return {
+    id: text(value.id),
+    instanceId: text(value.instance),
+    backend: text(value.backend),
+    name: text(value.name),
+    status: text(value.state),
+    ready: value.connected === true,
+  };
 };
 
 const projectLogin = (value: unknown) => {
@@ -124,7 +130,11 @@ function projectMainAgent(value: unknown): unknown {
 }
 
 function projectAgent(value: unknown): unknown {
-  return pick(value, [...AGENT_FIELDS, '_killed', 'warnings']);
+  const agent = pick(value, [...AGENT_FIELDS, '_killed', 'warnings']);
+  if (agent === null || !isObject(value)) return agent;
+  // The daemon spells it `reasoning_effort`; the Surface documents `reasoningEffort`.
+  const effort = text(value.reasoningEffort ?? value.reasoning_effort);
+  return effort === null ? agent : { ...agent, reasoningEffort: effort };
 }
 
 function projectService(value: unknown): unknown {
@@ -167,8 +177,10 @@ function projectProviderClis(value: unknown): unknown {
 
 function projectCatalog(value: unknown): unknown {
   if (!isObject(value)) return null;
+  // The one lane, on the account RobotYard holds: the bare backend would run on
+  // the host's own CLI login, so it is not a choice this catalogue offers.
   const backends = pickList(value.backends, (entry) => {
-    if (!isObject(entry)) return null;
+    if (!isObject(entry) || !isObject(entry.account) || !isSelectedProvider(text(entry.id))) return null;
     return {
       id: entry.id,
       label: entry.label,
@@ -182,8 +194,10 @@ function projectCatalog(value: unknown): unknown {
       }),
       defaultModel: text(entry.defaultModel),
       permissionModes: Array.isArray(entry.supportedPermissionModes) ? entry.supportedPermissionModes : [],
-      // A discovered executable is not readiness: the account endpoints say that.
-      ready: entry.signedIn !== false && Array.isArray(entry.models) && entry.models.length > 0,
+      // Readiness of the lane is the account's, and the account endpoints carry
+      // it (a discovered executable is not readiness). An entry outside the lane
+      // is not offered at all.
+      ready: true,
     };
   });
   return { backends };
@@ -453,7 +467,7 @@ const RELAYED: readonly Relayed[] = [
       keys: ['look', 'backend', 'model', 'reasoningEffort', 'permission_mode', 'skills', 'mcp_servers', 'directives', 'cwd'],
       types: {
         look: 'object', backend: 'string', model: 'string', reasoningEffort: 'string',
-        permission_mode: 'string', skills: 'array', mcp_servers: 'array', directives: 'string', cwd: 'string',
+        permission_mode: 'string', skills: 'strings', mcp_servers: 'strings', directives: 'string', cwd: 'string',
       },
       nullish: ['look', 'reasoningEffort', 'directives', 'model'],
     },
@@ -470,7 +484,8 @@ const RELAYED: readonly Relayed[] = [
         path: text(answer.path),
         parent: text(answer.parent),
         home: text(answer.home),
-        directories: pickList(answer.directories, (entry) => (isObject(entry) ? pick(entry, ['path', 'name', 'hidden']) : null)),
+        // The daemon lists `entries`; the browser contract calls them `directories`.
+        directories: pickList(answer.entries ?? answer.directories, (entry) => (isObject(entry) ? pick(entry, ['path', 'name', 'hidden']) : null)),
       };
     },
   },
@@ -622,8 +637,15 @@ function refuse(request: Request, url: URL): Response | null {
   return MUTATING(request.method) ? forbidden : null;
 }
 
-function findRoute(pathname: string): Relayed | undefined {
-  return RELAYED.find((route) => route.path.test(pathname));
+function findRoute(pathname: string, method: string): { route: Relayed } | { allow: string[] } | undefined {
+  const onPath = RELAYED.filter((route) => route.path.test(pathname));
+  if (onPath.length === 0) return undefined;
+  // Path AND method: two entries on the same path are two routes, never one
+  // shadowing the other (the second one used to answer 405 to every write it
+  // documented, the provider card's Connect among them).
+  const exact = onPath.find((route) => route.methods.includes(method));
+  if (exact !== undefined) return { route: exact };
+  return { allow: [...new Set(onPath.flatMap((route) => route.methods))] };
 }
 
 /** Copy the session cookie and each distinct `Set-Cookie` header, never folding them into one. */
@@ -669,9 +691,10 @@ function checkBody(shape: BodyShape, raw: string): { body: Record<string, unknow
     if (value === undefined) continue;
     if (value === null && (shape.nullish ?? []).includes(key)) continue;
     const matches = type === 'array' ? Array.isArray(value)
-      : type === 'object' ? isObject(value)
-        : type === 'boolean' ? typeof value === 'boolean'
-          : typeof value === 'string';
+      : type === 'strings' ? Array.isArray(value) && value.every((item) => typeof item === 'string')
+        : type === 'object' ? isObject(value)
+          : type === 'boolean' ? typeof value === 'boolean'
+            : typeof value === 'string';
     if (!matches) return invalidRequest();
   }
   for (const [key, allowed] of Object.entries(shape.values ?? {})) {
@@ -683,19 +706,57 @@ function checkBody(shape: BodyShape, raw: string): { body: Record<string, unknow
 
 /**
  * The daemon's error body, normalized to the browser contract without altering
- * the status, `Retry-After` or `Set-Cookie`: `{error, code, params?}`. The
- * daemon's `detail` and any other extra field stay on the private hop, because
- * they can carry a path or a command's output.
+ * the status, `Retry-After` or `Set-Cookie`: `{error, code, params?}`. The TEXT
+ * is the gateway's own, keyed by the code: the daemon's prose can name a path, a
+ * command's output or a credential, so only its `code` crosses, and the only
+ * parameters that cross are the documented, structural ones.
  */
 function normalizeError(status: number, body: unknown): unknown {
-  if (!isObject(body)) return { error: 'request failed', code: 'request_failed' };
+  if (!isObject(body)) return { error: errorText(status, null), code: 'request_failed' };
   const code = text(body.code) ?? text(body.error) ?? 'request_failed';
-  const error = text(body.error) ?? text(body.code) ?? 'request failed';
   const params = isObject(body.params)
     ? Object.fromEntries(Object.entries(body.params).filter((entry): entry is [string, string | number] =>
-      typeof entry[1] === 'string' || typeof entry[1] === 'number'))
+      SAFE_PARAMS.includes(entry[0]) && (typeof entry[1] === 'string' || typeof entry[1] === 'number')))
     : undefined;
-  return params === undefined ? { error, code } : { error, code, params };
+  return params === undefined || Object.keys(params).length === 0
+    ? { error: errorText(status, code), code }
+    : { error: errorText(status, code), code, params };
+}
+
+/** The parameters a refusal may carry to the browser: names of body fields, never a value. */
+const SAFE_PARAMS: readonly string[] = ['fields'];
+
+/** The browser-facing text of a refusal, by the status and the code the daemon named. */
+function errorText(status: number, code: string | null): string {
+  const known: Readonly<Record<string, string>> = {
+    unauthorized: 'Sign in again to continue.',
+    origin_forbidden: 'This request was refused.',
+    not_found: 'Not found.',
+    method_not_allowed: 'That action is not available in this version.',
+    invalid_request: 'Some details are missing or invalid.',
+    invalid_fields: 'Some details are missing or invalid.',
+    setup_fields_required: 'Some details are missing or invalid.',
+    unsupported_media_type: 'This request was refused.',
+    too_many_attempts: 'Too many attempts. Try again in a moment.',
+    throttled: 'Too many attempts. Try again in a moment.',
+    chat_unavailable: 'The AI provider is not available right now. Check its connection and try again.',
+    provider_not_ready: 'The AI provider is not connected yet.',
+    service_mode_unavailable: 'The background service cannot be installed in this version.',
+    config_not_saved: 'Save your agent\u2019s settings first.',
+    step_not_pending: 'This step is already complete.',
+    agent_update_refused: 'Those settings could not be saved.',
+    name_taken: 'That name is already taken.',
+    upstream_unavailable: 'The local daemon did not answer.',
+    request_failed: 'The request failed. Try again.',
+  };
+  if (code !== null && known[code] !== undefined) return known[code];
+  if (status === 401) return known.unauthorized!;
+  if (status === 403) return known.origin_forbidden!;
+  if (status === 404) return known.not_found!;
+  if (status === 405) return known.method_not_allowed!;
+  if (status === 429) return known.too_many_attempts!;
+  if (status >= 500) return 'The local daemon did not answer.';
+  return known.request_failed!;
 }
 
 async function projectResponse(upstream: Response, route: Relayed): Promise<Response> {
@@ -732,13 +793,14 @@ async function relay(request: Request, url: URL, upstreamBase: string): Promise<
   const refusal = refuse(request, url);
   if (refusal !== null) return refusal;
 
-  const route = findRoute(url.pathname);
-  if (route === undefined) {
+  const match = findRoute(url.pathname, request.method);
+  if (match === undefined) {
     return json(404, 'not_found', 'not found');
   }
-  if (!route.methods.includes(request.method)) {
-    return json(405, 'method_not_allowed', 'method not allowed', { allow: route.methods.join(', ') });
+  if ('allow' in match) {
+    return json(405, 'method_not_allowed', 'method not allowed', { allow: match.allow.join(', ') });
   }
+  const route = match.route;
   const badQuery = refuseQuery(url, route);
   if (badQuery !== null) return badQuery;
 
@@ -755,9 +817,12 @@ async function relay(request: Request, url: URL, upstreamBase: string): Promise<
   let raw: string | undefined;
   if (MUTATING(request.method) && route.body !== undefined) {
     raw = await request.text();
-    // A body the browser sent is JSON or it does not cross: a `text/plain`
-    // mutation is the classic form-post bypass of an Origin check.
-    if (raw.trim() !== '' && !(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) {
+    // A body the browser sent is `application/json` or it does not cross. The
+    // media type is compared exactly (`application/jsonx` is not JSON), and any
+    // declared type must be JSON even when the body is empty: a `text/plain`
+    // form-post is the classic bypass of an Origin check.
+    const declared = (request.headers.get('content-type') ?? '').toLowerCase().split(';')[0]!.trim();
+    if (declared !== 'application/json' && (declared !== '' || raw.trim() !== '')) {
       return json(415, 'unsupported_media_type', 'unsupported content type');
     }
     const checked = checkBody(route.body, raw);
