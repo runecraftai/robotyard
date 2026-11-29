@@ -139,17 +139,24 @@ export type CatalogBackend = {
  *
  * Deliberate side effect: each read re-primes a refresh if the TTL
  * has elapsed. It is asynchronous, the current call returns the previous state.
+ * The refresh obeys the lane `primeModelDiscovery` was given: a read never
+ * starts a provider's CLI outside it (a discovery probe is a process).
  */
 export function backendCatalog(): CatalogBackend[] {
-  refreshAll(profiles());
+  refreshAll(discoveryLane === undefined ? profiles() : profiles().filter((entry) => discoveryLane!(entry.profile.id)));
   return currentBackends();
 }
+
+/** The lane every discovery probe is confined to, once a composition named one. */
+let discoveryLane: ((backend: string) => boolean) | undefined;
 
 /** Primes the discovery at start, so that the first read of the catalogue
  *  already has the up-to-date list. No await: the boot does not depend on the network.
  *  `only` narrows the probe to some providers: the RobotYard composition starts
- *  no other provider's CLI on its own (`kernel/composition.ts`). */
+ *  no other provider's CLI on its own (`kernel/composition.ts`). It is kept, not
+ *  just applied: the reads that follow (`backendCatalog`) are narrowed too. */
 export function primeModelDiscovery(only?: (backend: string) => boolean): void {
+  discoveryLane = only;
   const sources = profiles();
   refreshAll(only === undefined ? sources : sources.filter((entry) => only(entry.profile.id)), true);
 }
