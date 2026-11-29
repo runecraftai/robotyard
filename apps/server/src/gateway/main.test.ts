@@ -21,7 +21,14 @@ let handler: Handler;
 
 beforeEach(async () => {
   seen = [];
-  handler = (_req, res) => {
+  handler = (req, res) => {
+    // The main seat's gate reads the daemon before a mission may start (F1-ter,
+    // F1-quater): a default upstream has already written the configuration.
+    if (req.method === 'GET' && req.url === '/api/setup/main-agent') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ configured: true }));
+      return;
+    }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end('{}');
   };
@@ -379,7 +386,8 @@ describe('the gateway', () => {
       });
       expect(response.status, `${write.method} ${write.path}`).toBe(200);
     }
-    expect(seen.map((one) => `${one.method} ${one.url}`)).toEqual(writes.map((write) => `${write.method} ${write.path}`));
+    expect(seen.filter((one) => !(one.method === 'GET' && one.url === '/api/setup/main-agent'))
+      .map((one) => `${one.method} ${one.url}`)).toEqual(writes.map((write) => `${write.method} ${write.path}`));
 
     for (const path of writes.map((write) => write.path)) {
       const response = await relay(path);
@@ -431,6 +439,65 @@ describe('the gateway', () => {
         defaultModel: 'gpt-5.5', permissionModes: [], ready: true,
       }],
     });
+  });
+
+  it('refuses POST /api/missions until the daemon says the seat is configured (F1-ter, F1-quater)', async () => {
+    handler = (req, res) => {
+      if (req.method === 'GET' && req.url === '/api/setup/main-agent') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ status: 'pending', named: true, configured: false }));
+        return;
+      }
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ mission_id: 'm-1', agent_name: 'Nova' }));
+    };
+    const response = await relay('/api/missions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ agent_name: 'Nova', mission: 'before the sheet' }),
+    });
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({ error: 'Save your agent\u2019s settings first.', code: 'config_not_saved' });
+    // The mission door never reached the daemon: only the gate's own read did.
+    expect(seen.map((one) => `${one.method} ${one.url}`)).toEqual(['GET /api/setup/main-agent']);
+  });
+
+  it('relays POST /api/missions once the daemon reports the configuration written', async () => {
+    handler = (req, res) => {
+      if (req.method === 'GET' && req.url === '/api/setup/main-agent') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ configured: true }));
+        return;
+      }
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ mission_id: 'm-1', agent_name: 'Nova', prompt: 'internal' }));
+    };
+    const response = await relay('/api/missions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ agent_name: 'Nova', mission: 'hello' }),
+    });
+
+    expect(response.status).toBe(201);
+    await expect(response.json()).resolves.toEqual({ mission_id: 'm-1', agent_name: 'Nova' });
+  });
+
+  it('keeps the daemon’s 401 on a mission door opened while signed out (criterion 14)', async () => {
+    handler = (req, res) => {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+    };
+    const response = await relay('/api/missions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ agent_name: 'Nova', mission: 'hello' }),
+    });
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: 'Sign in again to continue.', code: 'unauthorized' });
+    // Only the gate's own read was made: the mission door never reached the daemon.
+    expect(seen).toHaveLength(1);
   });
 
   it('projects an agent to the sheet fields, dropping its prompt', async () => {

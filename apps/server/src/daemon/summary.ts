@@ -35,6 +35,8 @@ import { closeLaunchSeal, openLaunchSeal } from './backends/launch-seal.js';
 import { disposeProviderScratch } from './backends/provider-scratch.js';
 import { backendRunsReadOnlyTools, backendTrust } from './backends/registry.js';
 import { assertSpawnPinned, buildSealedSpawn } from './backends/sealed-spawn.js';
+import { assertLaneLaunch } from './backends/account-launch.js';
+import { inLaunchLane, launchLaneRecorded } from './backends/launch-lane.js';
 import { runSessionOneShot } from './session-one-shot.js';
 import { recordOneShotProcess } from './mission-fence-state.js';
 import type { BuildSpawnOpts, SpawnResult } from './backends/types.js';
@@ -367,11 +369,18 @@ export function oneShotTarget(
   model: string | null | undefined,
 ): { backend: Backend; model: string | undefined; movedFrom: string | null } {
   const requested = getBackend(backend);
+  // Inside a composed daemon the daemon's own tasks run in the lane, like every
+  // other launch (door 4): an agent config that names another provider is
+  // refused here, before anything is built or spawned (F1-quater-b).
+  if (launchLaneRecorded() && !inLaunchLane(requested.name)) {
+    throw new Error(`this build runs its own tasks on one provider, and ${requested.name} is not it`);
+  }
   if (!requested.openRemoteSession) return { backend: requested, model: model ?? undefined, movedFrom: null };
   let preferred: string | null = null;
   try { preferred = defaultBackendName(); } catch { preferred = null; }
   const local = [...new Set([preferred, ...backendNames()])]
     .filter((name): name is string => !!name)
+    .filter((name) => !launchLaneRecorded() || inLaunchLane(name))
     .map((name) => getBackend(name))
     .find((candidate) => candidate.name !== requested.name && !candidate.openRemoteSession);
   if (!local) {
@@ -498,6 +507,12 @@ async function runOneShot(
     ...(extraAllowedTools && extraAllowedTools.length ? { allowed_tools: extraAllowedTools } : {}),
   };
   const missionId = 'summary-' + randomUUID().slice(0, 8);
+  // The same lane rule every mission passes, run again at the spawn itself: a
+  // caller that resolved its backend some other way (a title model, an agent
+  // config, a sweep of the catalogue) must not start a provider outside the lane,
+  // nor a bare lane id with no sign-in RobotYard holds. Before any build, any
+  // seal and any spawn (F1-quater-b).
+  assertLaneLaunch(backend.name);
   const spawnOpts: BuildSpawnOpts = {
     agentName,
     systemPrompt,

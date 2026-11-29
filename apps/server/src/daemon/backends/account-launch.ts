@@ -28,7 +28,7 @@ import {
 } from './accounts.js';
 import { isAccountInstanceId, splitBackendInstance } from './instance-id.js';
 import { hostSignInHeld } from './host-sign-in.js';
-import { inLaunchLane } from './launch-lane.js';
+import { inLaunchLane, launchLaneRecorded } from './launch-lane.js';
 import { BackendAccountError } from './account-error.js';
 
 db.exec(`
@@ -67,6 +67,7 @@ function usable(account: BackendAccountRow, launcher: Launcher): LaunchBackend {
     throw new BackendAccountError('reauth',
       `The ${account.backend} account "${account.name}" must sign in again before it can run missions. ${NO_FALLBACK}`);
   }
+  requireLaneAccountSignIn(account.backend, account);
   const owner = launcher.kind === 'system' ? null : launcher.id;
   return { backend: accountInstance(account), account, foreign: account.owner_user_id !== owner };
 }
@@ -77,19 +78,34 @@ function allowed(account: BackendAccountRow, launcher: Launcher): boolean {
   return account.owner_user_id === launcher.id || isBackendAccountGrantedTo(account.id, launcher.id);
 }
 
+/** The refusal of a provider this build does not run, whoever named it. */
+function outsideLane(backend: string): BackendAccountError {
+  return new BackendAccountError('unavailable',
+    `This build runs its missions on one provider, and ${backend} is not it. `
+    + 'Choose the account of the provider this installation runs on.');
+}
+
 /**
  * Door 4 and criterion 18, at the ONE place every launch resolves its backend:
  * the composition's lane runs on a sign-in RobotYard holds (`codex@<id>`, or the
  * host's kept sign-in under the account root), never on the host's own CLI
- * login (`~/.codex/auth.json`). A bare id with no kept sign-in is refused
- * BEFORE any spawn, for every door (`spawnAgent`, `POST /api/missions`, `/send`,
- * a resume, a compaction), so the provider's own fallback path is never
- * reached. A seat left on the bare id is refused too: an account RobotYard
- * holds is not silently bound in its place. The lane itself is recorded by the
- * boot (`launch-lane.ts`, same seam as `primeModelDiscovery`).
+ * login (`~/.codex/auth.json`). Two refusals, both BEFORE any spawn:
+ *
+ * - a backend OUTSIDE the lane is refused outright. The lane is the one
+ *   provider this build may start (`launch-lane.ts`), and a host with a second
+ *   CLI installed (claude, copilot…) must never run the seat on it, on the
+ *   host's own ambient sign-in.
+ * - a bare lane id with no kept sign-in is refused, for every door
+ *   (`spawnAgent`, `POST /api/missions`, `/send`, a resume, a compaction), so the
+ *   provider's own fallback path is never reached. A seat left on the bare id is
+ *   refused too: an account RobotYard holds is not silently bound in its place.
+ *
+ * The lane itself is recorded by the boot (`launch-lane.ts`, same seam as
+ * `primeModelDiscovery`); outside a composed daemon nothing is confined.
  */
 function requireLaneSignIn(backend: string): void {
-  if (!inLaunchLane(backend)) return;
+  if (!launchLaneRecorded()) return;
+  if (!inLaunchLane(backend)) throw outsideLane(backend);
   if (hostSignInHeld(backend) !== null) return;
   throw new BackendAccountError('unavailable',
     `The ${backend} lane has no sign-in RobotYard holds: sign the account in from the provider step. `
@@ -97,14 +113,36 @@ function requireLaneSignIn(backend: string): void {
 }
 
 /**
+ * The same rule for an account RobotYard holds, whichever provider it is on: an
+ * account outside the lane is refused like its bare backend, and a lane account
+ * that was created but never signed in holds no credential, so its launch would
+ * reach the provider's own folder. Both refused here, before the mission row
+ * exists, with the lane's own `unavailable` (503 `chat_unavailable`), never a
+ * spawn that fails.
+ */
+function requireLaneAccountSignIn(backend: string, account: BackendAccountRow): void {
+  if (!launchLaneRecorded()) return;
+  if (!inLaunchLane(backend)) throw outsideLane(backend);
+  if (account.identity_key !== null) return;
+  throw new BackendAccountError('unavailable',
+    `The ${backend} account "${account.name}" is not signed in yet: connect it from the provider step. `
+    + 'RobotYard never runs on the host\'s own CLI login.');
+}
+
+/**
  * The lane rule alone, for a door that must refuse BEFORE it writes anything
- * (`spawnAgent` creates the mission row first): an account instance is a
- * sign-in RobotYard holds and always passes, a bare selected backend passes
- * only with the kept sign-in.
+ * (`spawnAgent` creates the mission row first): a bare selected backend passes
+ * only with the kept sign-in, and an account instance only when RobotYard holds
+ * its sign-in. Anything else is refused while no row exists yet.
  */
 export function assertLaneLaunch(name: string): void {
   const { backend, accountId } = splitBackendInstance(name);
-  if (accountId === null) requireLaneSignIn(backend);
+  if (accountId === null) {
+    requireLaneSignIn(backend);
+    return;
+  }
+  const account = getBackendAccount(accountId);
+  if (account) requireLaneAccountSignIn(backend, account);
 }
 
 /** Whether this mission already carries a frozen launch (a resumed conversation keeps it). */

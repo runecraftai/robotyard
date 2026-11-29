@@ -68,6 +68,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { apiError } from '../../api-error.js';
 import { launchErrorStatus, missionLaunchErrorBody } from '../../resources.js';
+import { accountInstanceRefusal } from '../../backends/account-launch.js';
 
 /**
  * Aggregate "agents worth showing right now" — derives a single visual
@@ -1381,6 +1382,14 @@ export function registerRoutes(app: express.IRouter): void {
       // rules is then checked against what the daemon actually lists.
       const listed = listedIdsRefusal(patch);
       if (listed) { res.status(400).json(apiError('agent_update_refused', listed, { detail: listed })); return; }
+      // The sheet may only bind the seat to an account this caller holds (R11): an
+      // id that names no account, or someone else's, would otherwise be saved and
+      // the configuration marked done, and the welcome would then run on a sign-in
+      // that does not exist. Refused before anything is written.
+      if (req.params.name === mainAgentName() && typeof patch.backend === 'string') {
+        const refusal = accountInstanceRefusal(patch.backend, req.auth?.user?.id ?? null);
+        if (refusal) { res.status(409).json(apiError('provider_not_ready', refusal)); return; }
+      }
       let next = patchAgentConfig(req.params.name, patch);
       // The main seat's sheet was saved: that write, and only a write that
       // actually carried a field, lets the welcome open (AD-013). A failed write

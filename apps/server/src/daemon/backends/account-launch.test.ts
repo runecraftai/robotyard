@@ -20,9 +20,9 @@ const { setLaunchLane } = await import('./launch-lane.js');
 const { isSelectedProvider } = await import('@robotyard/contracts');
 
 // What the product composition records at boot (`kernel-boot.ts`): the lane at
-// launch resolution. Without it the shared library keeps its inherited behaviour
-// (the test at the end proves that seam too).
-setLaunchLane(isSelectedProvider);
+// launch resolution. These tests exercise the shared library's own rules, so no
+// lane is recorded here — the composition's confinement is proven by the lane
+// test at the end, which records one (`setLaunchLane`).
 
 // RobotYard keeps the one lane's host sign-in in a folder of its own: with it, a
 // bare `codex` runs on THAT folder, never on the host's `~/.codex` (door 4,
@@ -160,15 +160,47 @@ test('the one lane refuses a bare backend with no sign-in RobotYard holds, even 
   assert.equal(forgetHostSignIn('codex'), true);
   // A mount that recorded no lane (no product boot) keeps the inherited rule: the
   // refusal is the composition's, recorded once at boot (`setLaunchLane`).
-  setLaunchLane(() => false);
+  setLaunchLane(undefined);
   assert.deepEqual(resolveLaunchBackend('codex', admin.id), { backend: 'codex', account: null, foreign: false });
   setLaunchLane(isSelectedProvider);
   refusal(() => resolveLaunchBackend('codex', admin.id), 'unavailable');
   refusal(() => resolveLaunchBackend('codex', null), 'unavailable');
   refusal(() => launchForMission('mission-lane', 'codex', admin.id), 'unavailable');
   assert.equal(missionAccountId('mission-lane'), null, 'nothing was frozen');
-  // The account instance is the way in: no account, no launch.
+  // The account instance is the way in: no account, no launch. It must be signed
+  // in through the provider step too (R11), or it holds no credential either.
   const instance = accounts.createBackendAccount({ backend: 'codex', name: 'Zone again', ownerUserId: owner.id, createdBy: owner.id });
+  accounts.setBackendAccountIdentity(instance.id, { key: 'k-zone', label: 'owner@example.com' });
   assert.equal(resolveLaunchBackend(`codex@${instance.id}`, owner.id).backend, `codex@${instance.id}`);
   accounts.deleteBackendAccount(instance.id);
+});
+
+test('the one lane refuses a backend outside it, bare or by account (F1-quater)', () => {
+  // A host with a second CLI installed: its provider is active in the catalogue
+  // and the host's own sign-in is there, which is exactly how the fresh seat
+  // used to become `claude` and be spawned on it (door 4). Refused at the one
+  // place every door resolves its backend, before any spawn.
+  setLaunchLane(isSelectedProvider);
+  const host = accounts.createBackendAccount({ backend: 'claude', name: 'Host', ownerUserId: admin.id, createdBy: admin.id });
+  refusal(() => resolveLaunchBackend('claude', admin.id), 'unavailable');
+  refusal(() => resolveLaunchBackend('claude', null), 'unavailable');
+  refusal(() => resolveLaunchBackend(`claude@${host.id}`, admin.id), 'unavailable');
+  refusal(() => launchForMission('mission-claude', 'claude', admin.id), 'unavailable');
+  assert.equal(missionAccountId('mission-claude'), null, 'nothing was frozen');
+  assert.equal(launchBackendName('claude', admin.id), 'claude', 'a comparison keeps the name it would have run on');
+  accounts.deleteBackendAccount(host.id);
+});
+
+test('the one lane refuses an account created but never signed in (R11)', () => {
+  // A row exists, no credential does: its launch would reach the provider's own
+  // folder. Refused as the lane's `unavailable` (503 `chat_unavailable`), so no
+  // mission row is created and no spawn is attempted.
+  setLaunchLane(isSelectedProvider);
+  const owner = user('unsigned@example.com');
+  const unsigned = accounts.createBackendAccount({ backend: 'codex', name: 'Unsigned', ownerUserId: owner.id, createdBy: owner.id });
+  assert.equal(unsigned.identity_key, null);
+  refusal(() => resolveLaunchBackend(`codex@${unsigned.id}`, owner.id), 'unavailable');
+  accounts.setBackendAccountIdentity(unsigned.id, { key: 'k-unsigned', label: 'owner@example.com' });
+  assert.equal(resolveLaunchBackend(`codex@${unsigned.id}`, owner.id).backend, `codex@${unsigned.id}`);
+  accounts.deleteBackendAccount(unsigned.id);
 });

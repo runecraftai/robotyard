@@ -23,3 +23,17 @@ export function setLaunchLane(only: Lane | undefined): void {
 export function inLaunchLane(backend: string): boolean {
   return lane?.(backend) === true;
 }
+
+/** Whether a composition recorded a lane at all: only then does its confinement bind. */
+export function launchLaneRecorded(): boolean {
+  return lane !== undefined;
+}
+
+/**
+ * `names` limited to the lane, the way discovery is: a default backend or a
+ * one-shot target is picked inside the one provider this build runs, never from
+ * every active profile. No lane recorded = every name, as before.
+ */
+export function confineToLaunchLane<T extends string>(names: readonly T[]): readonly T[] {
+  return lane === undefined ? names : names.filter((name) => inLaunchLane(name));
+}

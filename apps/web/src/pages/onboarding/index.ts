@@ -11,6 +11,8 @@ export { installService } from './api/install-service.ts';
 export { installServiceMutation } from './api/install-service-queries.ts';
 export { applySetup } from './api/apply-setup.ts';
 export { applySetupMutation } from './api/apply-setup-queries.ts';
+export { getCapabilities, type Capabilities } from './api/get-capabilities.ts';
+export { capabilitiesQuery, capabilitiesKeys } from './api/get-capabilities-queries.ts';
 export { listProviderAccounts } from './api/list-provider-accounts.ts';
 export { providerAccountsQuery, providerAccountKeys } from './api/list-provider-accounts-queries.ts';
 export { createProviderAccount } from './api/create-provider-account.ts';

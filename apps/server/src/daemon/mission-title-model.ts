@@ -24,6 +24,7 @@
  */
 import { z } from 'zod';
 import { backendCatalog, backendNames, catalogBackend, catalogClaimsModel, getBackend, tryDefaultBackendName } from './backends/index.js';
+import { confineToLaunchLane } from './backends/launch-lane.js';
 import type { CatalogModel, ModelTier } from './backends/catalog-model.js';
 import { dbApi, type MissionRow } from './db.js';
 import { loadConfig } from './agent-config.js';
@@ -152,11 +153,11 @@ function missionBackend(mission: MissionRow): string | null {
   try { return loadConfig(mission.agent_name).backend ?? tryDefaultBackendName(); } catch { return tryDefaultBackendName(); }
 }
 
-/** The first eligible backend: the default one if it can, else any that can. */
+/** The first eligible backend: the default one if it can, else any that can, inside the lane. */
 function anyEligibleBackend(): string | null {
   const preferred = tryDefaultBackendName();
   if (preferred && titleBackendEligibility(preferred).eligible) return preferred;
-  return backendNames().find((name) => titleBackendEligibility(name).eligible) ?? null;
+  return confineToLaunchLane(backendNames()).find((name) => titleBackendEligibility(name).eligible) ?? null;
 }
 
 /**

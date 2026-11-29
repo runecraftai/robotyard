@@ -50,6 +50,12 @@ type BodyShape = {
   values?: Readonly<Record<string, readonly (string | number | boolean)[]>>;
 };
 
+/** What a guard may read besides the body: the daemon it is about to relay to. */
+type GuardContext = { upstream: string };
+
+/** A refusal of its own (`status`, `code`), or `null` when the request may pass. */
+type GuardVerdict = { status: number; code: string } | null;
+
 type Relayed = {
   methods: readonly string[];
   path: RegExp;
@@ -60,7 +66,7 @@ type Relayed = {
   /** The JSON body the Surface names, for the methods that carry one. */
   body?: BodyShape;
   /** A refusal decided from the (validated) body, with its documented code. */
-  guard?: (body: Record<string, unknown>, request: Request) => { status: number; code: string } | null;
+  guard?: (body: Record<string, unknown>, request: Request, context: GuardContext) => GuardVerdict | Promise<GuardVerdict>;
   /** The documented projection of the daemon's answer. */
   project: (body: unknown) => unknown;
 };
@@ -534,6 +540,18 @@ const RELAYED: readonly Relayed[] = [
   {
     methods: ['POST'], path: /^\/api\/missions$/, query: [],
     body: { keys: ['agent_name', 'mission'], required: ['agent_name', 'mission'], types: { agent_name: 'string', mission: 'string' } },
+    // The seat's sheet comes first: its save is what binds the provider account
+    // to the main agent and writes the configuration (`configured.v1`). A door
+    // opened before it would start whatever provider the fresh seat happens to
+    // name, on no sign-in of this product (F1-ter, F1-quater). The fact is read
+    // from the daemon, never inferred here.
+    guard: async (_body, request, context) => {
+      const seat = await mainSeatConfigured(request, context.upstream);
+      if (seat === null) return { status: 502, code: 'upstream_unavailable' };
+      if (seat.status === 401) return { status: 401, code: 'unauthorized' };
+      if (seat.status !== 200) return { status: 502, code: 'upstream_unavailable' };
+      return seat.configured ? null : { status: 409, code: 'config_not_saved' };
+    },
     project: (body) => {
       const answer = isObject(body) ? body : {};
       return { mission_id: text(answer.mission_id), agent_name: text(answer.agent_name) };
@@ -776,6 +794,7 @@ function errorText(status: number, code: string | null): string {
     throttled: 'Too many attempts. Try again in a moment.',
     chat_unavailable: 'The AI provider is not available right now. Check its connection and try again.',
     provider_not_ready: 'The AI provider is not connected yet.',
+    setup_already_configured: 'This installation is already configured.',
     steps_pending: 'Finish the previous setup steps first.',
     backend_account_conflict: 'An account of this provider already exists: sign that one in.',
     service_mode_unavailable: 'The background service cannot be installed in this version.',
@@ -794,6 +813,35 @@ function errorText(status: number, code: string | null): string {
   if (status === 429) return known.too_many_attempts!;
   if (status >= 500) return 'The local daemon did not answer.';
   return known.request_failed!;
+}
+
+/** The daemon's answer for a route that carries the caller's own session cookie. */
+async function relayedRead(upstream: string, path: string, request: Request): Promise<{ status: number; body: unknown } | null> {
+  const cookie = request.headers.get('cookie');
+  try {
+    const answer = await fetch(`${upstream.replace(/\/+$/, '')}${path}`, {
+      headers: cookie === null ? {} : { cookie },
+      redirect: 'manual',
+    });
+    const body = answer.status === 200 ? await answer.json() : null;
+    return { status: answer.status, body };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the daemon has already written the main seat's configuration — the
+ * sheet's save, the fact `GET /api/setup/main-agent` reports as `configured`.
+ * Read from the daemon with the caller's own cookie: the gateway holds no state
+ * of its own about it. A signed-out caller keeps the daemon's own `401` (the
+ * route's auth posture is not this gate's to change).
+ */
+async function mainSeatConfigured(request: Request, upstream: string): Promise<{ status: number; configured: boolean } | null> {
+  const seen = await relayedRead(upstream, '/api/setup/main-agent', request);
+  if (seen === null) return null;
+  if (seen.status !== 200) return { status: seen.status, configured: false };
+  return { status: 200, configured: isObject(seen.body) && seen.body.configured === true };
 }
 
 async function projectResponse(upstream: Response, route: Relayed): Promise<Response> {
@@ -864,7 +912,7 @@ async function relay(request: Request, url: URL, upstreamBase: string): Promise<
     }
     const checked = checkBody(route.body, raw);
     if (checked instanceof Response) return checked;
-    const guard = route.guard?.(checked.body, request) ?? null;
+    const guard = await (route.guard?.(checked.body, request, { upstream: upstreamBase }) ?? null);
     if (guard !== null) return json(guard.status, guard.code, errorText(guard.status, guard.code));
   }
 

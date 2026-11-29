@@ -139,6 +139,14 @@ export function registerRoutes(app: Router): void {
     if (dbApi.countUsers() > 0 && !requireSuperadmin(req, res)) return;
     try {
       const body = (req.body ?? {}) as SetupInput & { force?: boolean };
+      // The configuration is already written: this is not a first run any more,
+      // and the Surface answers the second write with its own code instead of a
+      // refusal the screen cannot act on (R10/R12). `force` keeps the operator's
+      // explicit re-save, unchanged.
+      if (!isFirstRun() && body.force !== true) {
+        res.status(409).json(apiError('setup_already_configured', 'This installation is already configured.'));
+        return;
+      }
       const missing = noProviderForSetup(body);
       if (missing) {
         res.status(409).json(apiError('no_provider', missing));

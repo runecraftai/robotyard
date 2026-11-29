@@ -65,6 +65,7 @@ import {
   type PermissionModel,
   type SpanState,
 } from './backends/index.js';
+import { inLaunchLane, launchLaneRecorded } from './backends/launch-lane.js';
 import { ROLE_REGISTRY, getRole, withCurrentCloseFlags, type AgentRoleId } from './agent-roles.js';
 import type { InterruptionReason } from './interruption.js';
 import { assertUsableCwd, CwdUnusableError } from './cwd-check.js';
@@ -5805,12 +5806,16 @@ function disposeEphemeralAgentIfDone(agentName: string): void {
 
 type SeededLlmDefault = { backend: BackendName; model: string | null };
 
-/** Every built-in backend that can really be executed on this host, in seeding order. */
+/** Every built-in backend that can really be executed on this host, in seeding order.
+ *  Inside a composed daemon only the lane is offered: a host with a second CLI
+ *  installed (claude, copilot…) must not have its main seat seeded on it and
+ *  started on that CLI's own sign-in (door 4, F1-quater). */
 export function availableSeededLlmDefaults(): SeededLlmDefault[] {
   const host = getHost();
   const found: SeededLlmDefault[] = [];
   for (const [backend, declared] of Object.entries(BUILTIN_DECLARATIONS)) {
     if (!declared.seedsMainAgent || !declared.binary) continue;
+    if (launchLaneRecorded() && !inLaunchLane(backend)) continue;
     try {
       host.bin(declared.binary.names[0]!);
       found.push({ backend, model: catalogBackend(backend)?.defaultModel ?? null });

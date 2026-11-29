@@ -4,8 +4,10 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 
 import { sessionQuery } from '../../session/index.ts';
+import { ApiError } from '../../../shared/api/index.ts';
 import {
   applySetupMutation,
+  capabilitiesQuery,
   mainAgentQuery,
   providerAccountsQuery,
   providerCatalogQuery,
@@ -16,6 +18,22 @@ import { AccountStep } from './account-step.tsx';
 import { AgentStep } from './agent-step.tsx';
 import { ProviderStep, providerReadiness } from './provider-step.tsx';
 import { ServiceStep } from './service-step.tsx';
+
+/**
+ * Whether the first run's configuration write already happened, decided from the
+ * daemon's answers and never from this page's own mutation history: `firstRun`
+ * is `false` exactly while `timon.config.json` exists. A reload (or a second tab)
+ * after the write must go on to the sheet instead of offering the write again —
+ * the daemon refuses a second one, and that dead end stranded the owner (R10).
+ * `setup_already_configured` is that same refusal, so it means the same thing.
+ */
+export function configurationAlreadyWritten(seen: {
+  firstRun: boolean | undefined;
+  setupStatus: string;
+  setupCode: string | null;
+}): boolean {
+  return seen.firstRun === false || seen.setupStatus === 'success' || seen.setupCode === 'setup_already_configured';
+}
 
 /**
  * The first-run flow of slice S1, in Timon's order: the service question, the
@@ -35,6 +53,7 @@ export function OnboardingPage() {
   const accounts = useQuery(providerAccountsQuery(signedIn));
   const catalog = useQuery(providerCatalogQuery(signedIn));
   const main = useQuery(mainAgentQuery(signedIn));
+  const capabilities = useQuery(capabilitiesQuery(signedIn));
   const setup = useMutation(applySetupMutation());
   const [providerModel, setProviderModel] = useState<string | null>(null);
   const [serviceInstalled, setServiceInstalled] = useState(false);
@@ -114,13 +133,25 @@ export function OnboardingPage() {
     );
   }
 
-  if (accounts.isPending || catalog.isPending || main.isPending) {
+  if (accounts.isPending || catalog.isPending || main.isPending || capabilities.isPending) {
     return (
       <section className="ry-column" aria-busy="true">
         <p className="ry-loading">Loading your profile…</p>
       </section>
     );
   }
+
+  // The write is the daemon's fact, not this page's mutation: once
+  // `timon.config.json` exists the daemon reports `firstRun: false`, and a reload
+  // (or a second tab) must go on to the sheet instead of offering the write again
+  // — a second write is refused, and that dead end stranded the owner (R10). The
+  // refusal of a stale tab that wrote anyway (`setup_already_configured`) means the
+  // same thing: the configuration is there.
+  const configurationWritten = configurationAlreadyWritten({
+    firstRun: capabilities.data?.firstRun,
+    setupStatus: setup.status,
+    setupCode: setup.error instanceof ApiError ? setup.error.code : null,
+  });
 
   // The provider card stays until the owner answers it. `providerModel` is that
   // answer (Continue, or the readiness the page loaded with): once set, the
@@ -129,7 +160,7 @@ export function OnboardingPage() {
     return <ProviderStep onReady={(model) => setProviderModel(model)} />;
   }
 
-  if (providerModel !== null && setup.status !== 'success') {
+  if (providerModel !== null && !configurationWritten) {
     // The configuration write closes the first run and is what lets the welcome
     // exist; it happens once, on the owner's Continue, and a refusal keeps the
     // provider step on screen with its reason.
