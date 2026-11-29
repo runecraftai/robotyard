@@ -262,7 +262,7 @@ const handleSpawnOnce = async (req: express.Request, res: express.Response) => {
         dbApi.setMissionLineage(missionId, lineage);
       }
     }
-    res.status(201).json({ mission_id: missionId, ...skippedAttachmentsField(skipped) });
+    res.status(201).json({ mission_id: missionId, agent_name: agent, ...skippedAttachmentsField(skipped) });
   } catch (err) {
     if (!started) discardChatAttachments(persisted);
     res.status(launchErrorStatus(err, 500)).json(missionLaunchErrorBody(err));

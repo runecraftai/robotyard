@@ -2,7 +2,7 @@
  * TODO #52 — which account a mission runs on, checked at every launch.
  */
 import { createTestAccount } from '../../../tests/helpers/accounts.js';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -13,8 +13,23 @@ await import('../../../tests/helpers/paid-license.js');
 
 const { dbApi } = await import('../db.js');
 const accounts = await import('./accounts.js');
+const { forgetHostSignIn, hostSignInDir, recordHostSignIn } = await import('./host-sign-in.js');
 const { BackendAccountError, launchBackendName, launchForMission, missionAccountId, resolveLaunchBackend } =
   await import('./account-launch.js');
+const { setLaunchLane } = await import('./launch-lane.js');
+const { isSelectedProvider } = await import('@robotyard/contracts');
+
+// What the product composition records at boot (`kernel-boot.ts`): the lane at
+// launch resolution. Without it the shared library keeps its inherited behaviour
+// (the test at the end proves that seam too).
+setLaunchLane(isSelectedProvider);
+
+// RobotYard keeps the one lane's host sign-in in a folder of its own: with it, a
+// bare `codex` runs on THAT folder, never on the host's `~/.codex` (door 4,
+// criterion 18). The refusal without it has its own test at the end.
+mkdirSync(hostSignInDir('codex'), { recursive: true });
+writeFileSync(join(hostSignInDir('codex'), 'auth.json'), '{"kept":true}');
+recordHostSignIn('codex', { key: 'k', label: 'owner@example.com' });
 
 const user = (email: string, isSuperadmin = false) =>
   createTestAccount(dbApi, { email, name: email.split('@')[0]!, passwordHash: 'x', isSuperadmin });
@@ -31,6 +46,7 @@ test('a backend without accounts runs on the host sign-in for everyone', () => {
     assert.deepEqual(resolveLaunchBackend('codex', owner), { backend: 'codex', account: null, foreign: false });
   }
 });
+
 
 const adaClaude = accounts.createBackendAccount({ backend: 'claude', name: 'Ada', ownerUserId: ada.id });
 const bobClaude = accounts.createBackendAccount({ backend: 'claude', name: 'Bob', ownerUserId: bob.id });
@@ -131,4 +147,28 @@ test('the host sign-in is frozen too: an account set up later does not move a ru
   refusal(() => launchForMission('mission-cron-2', 'codex', null), 'reauth');
   accounts.deleteBackendAccount(machine.id);
   refusal(() => launchForMission('mission-cron-2', 'codex', null), 'missing');
+});
+
+test('the one lane refuses a bare backend with no sign-in RobotYard holds, even when an account exists', () => {
+  // No RobotYard-held sign-in: the only file left would be the host's own
+  // `~/.codex/auth.json`, which door 4 and criterion 18 forbid reading. The
+  // refusal comes BEFORE any spawn, and an account of the owner's own is not
+  // silently bound in the bare seat's place.
+  const owner = user('zone@example.com');
+  const own = accounts.createBackendAccount({ backend: 'codex', name: 'Zone', ownerUserId: owner.id, createdBy: owner.id });
+  accounts.deleteBackendAccount(own.id);
+  assert.equal(forgetHostSignIn('codex'), true);
+  // A mount that recorded no lane (no product boot) keeps the inherited rule: the
+  // refusal is the composition's, recorded once at boot (`setLaunchLane`).
+  setLaunchLane(() => false);
+  assert.deepEqual(resolveLaunchBackend('codex', admin.id), { backend: 'codex', account: null, foreign: false });
+  setLaunchLane(isSelectedProvider);
+  refusal(() => resolveLaunchBackend('codex', admin.id), 'unavailable');
+  refusal(() => resolveLaunchBackend('codex', null), 'unavailable');
+  refusal(() => launchForMission('mission-lane', 'codex', admin.id), 'unavailable');
+  assert.equal(missionAccountId('mission-lane'), null, 'nothing was frozen');
+  // The account instance is the way in: no account, no launch.
+  const instance = accounts.createBackendAccount({ backend: 'codex', name: 'Zone again', ownerUserId: owner.id, createdBy: owner.id });
+  assert.equal(resolveLaunchBackend(`codex@${instance.id}`, owner.id).backend, `codex@${instance.id}`);
+  accounts.deleteBackendAccount(instance.id);
 });

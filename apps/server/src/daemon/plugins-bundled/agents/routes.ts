@@ -1389,7 +1389,7 @@ export function registerRoutes(app: express.IRouter): void {
       // RobotYard-held account (`onboarding-main-agent.ts`), so the answer below
       // is re-read instead of describing a backend the seat no longer runs on.
       if (req.params.name === mainAgentName() && Object.keys(patch).length > 0) {
-        markMainAgentConfigured();
+        markMainAgentConfigured(req.auth?.user?.id ?? null);
         next = getAgent(req.params.name) ?? next;
       }
       // Skills, MCP servers and allowed_tools all affect how claude is spawned

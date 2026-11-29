@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { SELECTED_PROVIDER, isSelectedProvider } from '@robotyard/contracts';
 
@@ -8,7 +8,9 @@ import { ApiError } from '../../../shared/api/index.ts';
 import {
   cancelProviderLoginMutation,
   createProviderAccountMutation,
+  providerAccountKeys,
   providerAccountsQuery,
+  providerCatalogKeys,
   providerCatalogQuery,
   providerLoginQuery,
   startProviderLoginMutation,
@@ -64,6 +66,19 @@ export function ProviderStep({ onReady }: { onReady: (model: string) => void }) 
   const [accountId, setAccountId] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const login = useQuery(providerLoginQuery(accountId, 2_000));
+  const queryClient = useQueryClient();
+  // The sign-in turned `connected`: the accounts and the catalogue are now stale
+  // and nothing else refetches them (`refetchOnWindowFocus` is off), so the card
+  // kept saying "Sign in again" until a reload (criterion 6). One invalidation
+  // per transition, after the poll has stopped (`providerLoginQuery`).
+  const reconciled = useRef(false);
+  useEffect(() => {
+    if (login.data?.login?.state !== 'connected') return;
+    if (reconciled.current) return;
+    reconciled.current = true;
+    void queryClient.invalidateQueries({ queryKey: providerAccountKeys.root });
+    void queryClient.invalidateQueries({ queryKey: providerCatalogKeys.root });
+  }, [login.data, queryClient]);
   const readiness = providerReadiness({
     accounts: accounts.data?.accounts ?? [],
     catalog: catalog.data?.backends ?? [],

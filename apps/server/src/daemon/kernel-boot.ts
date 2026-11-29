@@ -68,6 +68,7 @@ import { inspectListenPort } from './host/listen-port.js';
 import { endRecordedMissionProcesses, missionProcessDir, sweepOpsFor } from './host/mission-processes.js';
 import { bus } from './bus.js';
 import { backendNames, onBackendsChanged, primeModelDiscovery } from './backends/index.js';
+import { setLaunchLane } from './backends/launch-lane.js';
 import { onProviderSignInChanged, primeProviderSignIn, setSignInEnv } from './backends/sign-in-state.js';
 import { mainAgentAuthEnv } from './doctor.js';
 import { reportBackendBinaries } from './backends/binary-check.js';
@@ -277,6 +278,10 @@ export async function boot(opts: { listen?: boolean; catalog?: readonly ModuleDe
   try { noticeSuspendedAccounts(); } catch (err) { console.warn('[users] suspended accounts notice failed:', (err as Error).message); }
   // Before anything picks a default backend (main agent seeding waits on `providersLoaded`).
   setSignInEnv(mainAgentAuthEnv);
+  // The composition's lane, recorded FIRST: the boot sign-in probe below must obey it
+  // like every launch and every later read does (door 4 — the probe would otherwise
+  // open the host's own `~/.codex/auth.json`).
+  setLaunchLane(isSelectedProvider);
   // Only the selected provider lane is asked at boot: another provider's CLI is
   // never started by the daemon on its own (`kernel/composition.ts`).
   await primeProviderSignIn(selectedProviders(backendNames()));

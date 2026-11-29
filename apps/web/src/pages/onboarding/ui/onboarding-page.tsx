@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -38,6 +38,24 @@ export function OnboardingPage() {
   const setup = useMutation(applySetupMutation());
   const [providerModel, setProviderModel] = useState<string | null>(null);
   const [serviceInstalled, setServiceInstalled] = useState(false);
+
+  // Already ready on load (a reload after Connect, criterion 6): the provider is
+  // still the choice being continued, so the configuration write is NOT skipped
+  // (R7). `providerModel` is the Continue answer; here it is the readiness one.
+  // Seeded ONCE, when the first answers land: a Connect that flips readiness while
+  // the page is mounted still shows its ready card (`[data-continue]`) instead of
+  // jumping past it.
+  const readyModel = providerReadiness({
+    accounts: accounts.data?.accounts ?? [],
+    catalog: catalog.data?.backends ?? [],
+  });
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (seeded.current) return;
+    if (accounts.data === undefined || catalog.data === undefined) return;
+    seeded.current = true;
+    if (readyModel.kind === 'ready') setProviderModel(readyModel.model);
+  }, [readyModel, accounts.data, catalog.data]);
 
   const configured = main.data?.configured === true;
   useEffect(() => {
@@ -104,12 +122,10 @@ export function OnboardingPage() {
     );
   }
 
-  const readiness = providerReadiness({
-    accounts: accounts.data?.accounts ?? [],
-    catalog: catalog.data?.backends ?? [],
-  });
-
-  if (readiness.kind !== 'ready' && providerModel === null) {
+  // The provider card stays until the owner answers it. `providerModel` is that
+  // answer (Continue, or the readiness the page loaded with): once set, the
+  // configuration write is next — never the sheet, and never a skip of it (R7).
+  if (providerModel === null) {
     return <ProviderStep onReady={(model) => setProviderModel(model)} />;
   }
 

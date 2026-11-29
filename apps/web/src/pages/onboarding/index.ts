@@ -24,7 +24,7 @@ export { cancelProviderLoginMutation } from './api/cancel-provider-login-queries
 export { submitProviderLoginCode } from './api/submit-provider-login-code.ts';
 export { submitProviderLoginCodeMutation } from './api/submit-provider-login-code-queries.ts';
 export { getProviderCatalog } from './api/get-provider-catalog.ts';
-export { providerCatalogQuery } from './api/get-provider-catalog-queries.ts';
+export { providerCatalogQuery, providerCatalogKeys } from './api/get-provider-catalog-queries.ts';
 export { getMainAgent } from './api/get-main-agent.ts';
 export { mainAgentQuery, mainAgentKeys } from './api/get-main-agent-queries.ts';
 export { renameMainAgent } from './api/rename-main-agent.ts';

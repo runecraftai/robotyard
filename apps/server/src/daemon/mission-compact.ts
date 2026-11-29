@@ -34,6 +34,7 @@ import {
 import type { RunNativeCompactOpts } from './backends/types.js';
 import { existingMissionScratchPath } from './backends/provider-scratch.js';
 import { backendOwnerPlugin } from './backends/registry.js';
+import { assertLaneLaunch } from './backends/account-launch.js';
 import { bus, type BusEvent } from './bus.js';
 import { dbApi } from './db.js';
 import { settingNum } from './settings.js';
@@ -427,6 +428,10 @@ export function defaultCompactDeps(): CompactDeps {
       if (!mission) throw new Error(`mission ${missionId} not found`);
       const cfg = missionLlmConfig(mission);
       const backend = cfg.backend ?? defaultBackendName();
+      // Door 4, criterion 18: a compaction runs a CLI too. One on the bare lane id
+      // with no sign-in RobotYard holds is refused here, before the provider's own
+      // fallback could be handed the host's `~/.codex`.
+      assertLaneLaunch(backend);
       return {
         agent: mission.agent_name,
         backend,

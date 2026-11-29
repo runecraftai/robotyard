@@ -376,3 +376,28 @@ test('whether the name was given is said by the status, never read from the agen
   dbApi.setSetting(MAIN_AGENT_KEY, '_main');
   assert.equal(mainAgentStatus().named, true);
 });
+
+test('a bare backend written to the seat is bound to the owner\'s account, never another user\'s', async () => {
+  // An older sheet or a direct API write can still land `codex` (the bare id) on
+  // the seat. The daemon binds it to the sign-in RobotYard keeps (door 4), so the
+  // welcome and every later launch run on `codex@<id>`, never on `~/.codex`. The
+  // account must be the person's own (or an instance account): another user's
+  // subscription is never bound into someone's seat (S3).
+  reset();
+  const accounts = await import('./backends/accounts.js');
+  const { markMainAgentConfigured } = await import('./onboarding-main-agent.js');
+  // Owner ids only: the binding compares who owns the account, it does not need the rows.
+  const owner = 'seat-owner';
+  applyMainAgent({ name: 'Nova' });
+  patchAgentConfig('Nova', { backend: 'codex' });
+  const foreign = accounts.createBackendAccount({ backend: 'codex', name: 'Theirs', ownerUserId: 'seat-other', createdBy: 'seat-other' });
+  accounts.setBackendAccountIdentity(foreign.id, { key: 'other@example.com', label: 'other@example.com' });
+  const mine = accounts.createBackendAccount({ backend: 'codex', name: 'Mine', ownerUserId: owner, createdBy: owner });
+  accounts.setBackendAccountIdentity(mine.id, { key: 'owner@example.com', label: 'owner@example.com' });
+
+  markMainAgentConfigured(owner);
+
+  assert.equal(getAgent('Nova')?.backend, `codex@${mine.id}`);
+  accounts.deleteBackendAccount(foreign.id);
+  accounts.deleteBackendAccount(mine.id);
+});

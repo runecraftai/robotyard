@@ -34,6 +34,8 @@ import { config } from './config/load.js';
 import { BUILTIN_DECLARATIONS, signInLine, type SignInEnv } from './backends/builtin-declarations.js';
 import { cliVersionInfo, type CliVersionInfo } from './provider-cli-versions.js';
 import { authStatusNow, installedProfiles } from './backends/registry.js';
+import { listBackendAccounts } from './backends/accounts.js';
+import { hostSignInHeld } from './backends/host-sign-in.js';
 import { isSelectedProvider } from './kernel/composition.js';
 import { refreshProviderSignIn } from './backends/sign-in-state.js';
 import { BINARY_NAMES, mainAgentAuthEnv, systemdPresent, whichBin } from './doctor.js';
@@ -281,10 +283,27 @@ export function desktopBundled(name: string, path: string, platform: NodeJS.Plat
   return isDesktopBuildPath(name, path, { platform });
 }
 
+/**
+ * The day-one lane's sign-in is the ACCOUNT's: a RobotYard-held sign-in under the
+ * account root (an account signed in from the provider step, or the host's kept
+ * one). A discovered binary, the host's own CLI login or a saved model string is
+ * not readiness (F6-a, door 4): nothing here opens `~/.codex`.
+ */
+function laneSignedIn(provider: string): boolean | null {
+  if (!isSelectedProvider(provider)) return null;
+  if (listBackendAccounts(provider).some((row) => row.identity_key !== null)) return true;
+  return hostSignInHeld(provider) !== null;
+}
+
+/** The sign-in check the setup cards read: the lane's own, the provider's own otherwise. */
+function signedInNow(provider: string): boolean | null {
+  return laneSignedIn(provider) ?? authStatusNow(provider, mainAgentAuthEnv() as Readonly<Record<string, string>>)?.ok ?? null;
+}
+
 export function setupBackends(
   platform: NodeJS.Platform = process.platform,
   locate: (name: string) => string | null = (name) => whichBin(name, config().host.binaries).path,
-  signedIn: (provider: string) => boolean | null = (provider) => authStatusNow(provider, mainAgentAuthEnv() as Readonly<Record<string, string>>)?.ok ?? null,
+  signedIn: (provider: string) => boolean | null = signedInNow,
   versions: (name: string, path: string | null) => CliVersionInfo = (name, path) => cliVersionInfo(name, path),
 ): SetupBackend[] {
   return providerClis().map((cli) => {
@@ -331,7 +350,7 @@ export async function setupBackendsNow(): Promise<SetupBackend[]> {
   const asked = present.filter((cli) => isSelectedProvider(cli.name));
   const fresh = new Map(await Promise.all(asked.map(async (cli) => [cli.provider, await refreshProviderSignIn(cli.provider, true)] as const)));
   return setupBackends(process.platform, undefined, (provider) =>
-    fresh.get(provider) ?? authStatusNow(provider, mainAgentAuthEnv() as Readonly<Record<string, string>>)?.ok ?? null);
+    laneSignedIn(provider) ?? fresh.get(provider) ?? authStatusNow(provider, mainAgentAuthEnv() as Readonly<Record<string, string>>)?.ok ?? null);
 }
 
 /**

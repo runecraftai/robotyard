@@ -187,8 +187,8 @@ describe('the gateway', () => {
     expect(seen).toHaveLength(0);
   });
 
-  it('refuses a backend outside the one lane, even a longer string that starts with it', async () => {
-    for (const backend of ['claude', 'codex-evil', 'codexish']) {
+  it('refuses a backend outside the one lane, and the bare lane id itself (only its account instance is a seat)', async () => {
+    for (const backend of ['claude', 'codex', 'codex-evil', 'codexish', 'codex@bad id']) {
       const response = await relay('/api/agents/Nova/config', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
@@ -333,6 +333,18 @@ describe('the gateway', () => {
     expect(JSON.stringify(body)).not.toContain('curl');
   });
 
+  it('never claims a lane ready from a discovered binary alone (F6-a)', async () => {
+    for (const signedIn of [false, null]) {
+      answer({ backends: [{ provider: 'codex', name: 'codex', label: 'Codex', path: '/usr/bin/codex', signedIn }] });
+      const response = await relay('/api/host/provider-clis');
+      const body = await response.json() as { backends: Record<string, unknown>[] };
+      expect(body.backends[0]).toEqual({
+        provider: 'codex', name: 'codex', label: 'Codex', installed: true, ready: false,
+        reason: 'No sign-in RobotYard holds: connect the provider account first.',
+      });
+    }
+  });
+
   it('projects the accounts answer to the Surface Account fields', async () => {
     answer({
       accounts: [{ id: 'a-1', instance: 'codex@a-1', backend: 'codex', name: 'RobotYard', ownerUserId: 'u-1', mine: true, state: 'ready', connected: true, identity: 'owner@example.com', createdAt: 1, grantedTo: [] }],
@@ -445,6 +457,50 @@ describe('the gateway', () => {
       id: 'm-1', agent_name: 'Nova', status: 'running', running: true, turn_active: false, turn_complete: false,
       events: [{ id: 1, type: 'assistant', timestamp: 3, payload: { text: 'hi' } }],
     });
+
+    // A tool event's arguments (paths, commands) never cross; the origin that keeps
+    // a daemon-authored `user` event out of the owner's bubbles does.
+    answer({
+      id: 'm-1', agent_name: 'Nova', status: 'running', running: true, turn_active: false, turn_complete: false,
+      events: [
+        { id: 2, type: 'user', timestamp: 4, payload: { text: 'go', origin: { kind: 'system', from: 'orchestrator', presentation: { secret: 'x' } } } },
+        { id: 3, type: 'tool_use', timestamp: 5, payload: { tool: 'Bash', input: { command: 'cat /home/owner/.ssh/id_ed25519' }, path: '/home/owner/.robotyard/timon.db' } },
+      ],
+    });
+    const secretView = await relay('/api/missions/m-1?view=chat');
+    const secretBody = await secretView.text();
+    expect(secretBody).not.toContain('/home/owner');
+    expect(secretBody).not.toContain('id_ed25519');
+    expect(JSON.parse(secretBody)).toMatchObject({
+      events: [
+        { id: 2, type: 'user', payload: { text: 'go', origin: { kind: 'system', from: 'orchestrator' } } },
+        { id: 3, type: 'tool_use', payload: {} },
+      ],
+    });
+  });
+
+  it('projects the welcome teammates to a name and a role', async () => {
+    answer({
+      status: 'pending', available: true, named: false, configured: false, name: '_main', avatarUrl: null, tour: true,
+      team: [{ name: 'Ada', role: 'coder', soul: '/home/owner/secret', owner_user_id: 'u-1' }],
+    });
+    const response = await relay('/api/setup/main-agent');
+
+    const body = await response.json() as Record<string, unknown>;
+    expect(body).toMatchObject({ team: [{ name: 'Ada', role: 'coder' }] });
+    expect(JSON.stringify(body)).not.toContain('/home/owner');
+  });
+
+  it('never promotes a daemon sentence to an error code', async () => {
+    handler = (_req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'open /home/owner/.codex/auth.json: permission denied' }));
+    };
+    const response = await relay('/api/auth/me');
+
+    const body = await response.json() as Record<string, unknown>;
+    expect(body).toEqual({ error: 'The request failed. Try again.', code: 'request_failed' });
+    expect(JSON.stringify(body)).not.toContain('/home/owner');
   });
 
   it('omits a JSON body from the shared cache', async () => {

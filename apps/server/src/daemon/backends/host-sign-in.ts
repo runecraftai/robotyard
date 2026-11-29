@@ -19,7 +19,8 @@
  *
  * A row here holds no secret: who it is signed in as, for the screen.
  */
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { db } from '../db.js';
 import { accountConfigDir, backendAccountsChanged } from './accounts.js';
 import { ACCOUNT_ID_RE, splitBackendInstance } from './instance-id.js';
@@ -55,6 +56,18 @@ export function hostSignInId(backend: string): string {
 /** Where the CLI of the host's kept sign-in keeps its configuration and its sign-in. */
 export function hostSignInDir(backend: string): string {
   return accountConfigDir(hostSignInId(backend));
+}
+
+/**
+ * The sign-in RobotYard itself holds for `backend`: a row, and the `auth.json`
+ * in the folder of its own. Null when the only one left is the host's CLI folder
+ * (`~/.codex`), which this product never opens (door 4, criterion 18). Read by
+ * the launch resolution (`account-launch.ts`) and the welcome (`setupLaneSignIn`).
+ */
+export function hostSignInHeld(backend: string): { dir: string } | null {
+  if (getHostSignIn(backend) === undefined) return null;
+  const dir = hostSignInDir(backend);
+  return existsSync(join(dir, 'auth.json')) ? { dir } : null;
 }
 
 export function getHostSignIn(backend: string): HostSignIn | undefined {

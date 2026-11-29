@@ -94,6 +94,7 @@ import {
 import type { FenceMechanism, HostFence, HostFenceWitness } from './host/types.js';
 import { fenceMechanismName, fenceRefusalMessage, type FenceRefusal } from './fence-refusal.js';
 import { argsUnderFence, type NestedSandboxDeclaration } from './backends/permission-models.js';
+import { BackendAccountError } from './backends/account-error.js';
 import { hasSystemd, systemctl, systemctlCallCount } from './host/systemd.js';
 import type { LaunchInterpreter } from './host/launch-path.js';
 import { instancePrefix, isOwnMissionScope, missionScopePattern, missionSlice } from './host/units.js';
@@ -475,6 +476,10 @@ export class MissionFenceBlockedError extends MissionFenceRefusedError {
  */
 export function launchErrorStatus(err: unknown, otherwise: number): number {
   if (err instanceof MissionFenceRefusedError) return 503;
+  // The provider lane has no sign-in RobotYard holds: the request is fine, the
+  // setup is not (door 4, criterion 18) — the honest unavailable state, never
+  // the host's own CLI login.
+  if (err instanceof BackendAccountError && err.code === 'unavailable') return 503;
   // The agent's folder is gone or closed: the request is fine, the setup is not (TIM-0148).
   if (err instanceof CwdUnusableError) return 409;
   return otherwise;
@@ -486,6 +491,7 @@ export function missionLaunchErrorBody(err: unknown): { error: string; code?: st
     return { ...apiError('mission_fence_blocked', err.message, { path: display, access, mechanism: fenceMechanismName(mechanism) }) };
   }
   if (err instanceof MissionFenceRefusedError) return { ...apiError('mission_fence_refused', err.message) };
+  if (err instanceof BackendAccountError && err.code === 'unavailable') return { ...apiError('chat_unavailable', err.message) };
   if (err instanceof CwdUnusableError) return { ...apiError('cwd_unusable', err.message, { path: err.path }) };
   return { error: err instanceof Error ? err.message : String(err) };
 }

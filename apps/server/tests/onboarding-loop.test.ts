@@ -337,9 +337,29 @@ test('a failed config write leaves the same named seat open, unconfigured', asyn
 
 test('the saved sheet marks the same seat configured, and only then', async () => {
   const seat = mainAgentName();
-  const saved = await browser(`/api/agents/${encodeURIComponent(seat)}/config`, {
+  // The sheet's backend is the account RobotYard holds, never the bare lane id:
+  // a bare `codex` seat would launch on the host's own CLI login (door 4), so the
+  // gateway refuses it and nothing is marked configured.
+  const bare = await browser(`/api/agents/${encodeURIComponent(seat)}/config`, {
     method: 'PATCH',
     body: { backend: 'codex', model: 'gpt-5.5' },
+    cookie,
+  });
+  assert.equal(bare.status, 400);
+  assert.equal((bare.body as { code: string }).code, 'agent_update_refused');
+  assert.equal(mainAgentStatus().configured, false);
+
+  const created = await browser('/api/backends/accounts', {
+    method: 'POST',
+    body: { backend: 'codex', name: 'RobotYard' },
+    cookie,
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const account = (created.body as { account: ProviderAccount }).account;
+
+  const saved = await browser(`/api/agents/${encodeURIComponent(seat)}/config`, {
+    method: 'PATCH',
+    body: { backend: account.instanceId, model: 'gpt-5.5' },
     cookie,
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
@@ -357,9 +377,10 @@ test('the saved sheet marks the same seat configured, and only then', async () =
 });
 
 test('the welcome refuses with an honest 503 when RobotYard holds no sign-in, and starts nothing', async () => {
-  // Only the host's own `~/.codex` could answer here, and door 4 (criterion 18)
-  // forbids reading it: the screen gets the documented unavailable state, and
-  // no mission row is left behind for the reaper (R3).
+  // The account exists and is not signed in; the only file left would be the
+  // host's own `~/.codex`, and door 4 (criterion 18) forbids reading it: the
+  // screen gets the documented unavailable state, and no mission row is left
+  // behind for the reaper (R3).
   const refused = await browser('/api/setup/main-agent/chat', { method: 'POST', body: { locale: 'en' }, cookie });
   assert.equal(refused.status, 503);
   assert.equal((refused.body as { code: string }).code, 'chat_unavailable');
@@ -538,7 +559,7 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
 
     const saved = await call('/api/agents/Nova/config', {
       method: 'PATCH',
-      body: { backend: 'codex', model: 'gpt-5.5', cwd: join(scratch, 'workspace') },
+      body: { backend: providerAccount.instanceId, model: 'gpt-5.5', cwd: join(scratch, 'workspace') },
     });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
 
@@ -557,8 +578,9 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
     assert.deepEqual(listed.missions.map((mission) => mission.id), [welcome.mission_id], `one welcome mission: ${JSON.stringify(missions.body)}\n${output}`);
 
     // The owner's model choice survives the welcome start: nothing overrides it.
-    // The seat is BOUND to the account instance the provider step signed in, not
-    // to the bare backend that would read the host's login.
+    // The sheet saved the account instance the provider step signed in — the
+    // bare backend would read the host's login, so neither the browser nor the
+    // daemon accepts it as a seat.
     const config = JSON.parse(readFileSync(join(home, 'agents', 'Nova', 'config.json'), 'utf8')) as { model?: string; backend?: string };
     assert.equal(config.backend, providerAccount.instanceId);
     assert.equal(config.model, 'gpt-5.5');
@@ -591,11 +613,11 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
     // last: it answers the step the assertions above are about.
     assert.equal((await call('/api/onboarding/profile', { method: 'PUT', body: { profile: 'developer' } })).status, 200);
     assert.equal((await call('/api/onboarding/usage-kind', { method: 'PUT', body: { usageKind: 'solo' } })).status, 200);
-    // `200` once a restart is due, `409 setup_restart_steps_pending` while the
+    // `200` once a restart is due, `409 steps_pending` while the
     // wizard still holds a step: both are the Surface's, and neither is a `405`.
     const restart = await call('/api/setup/restart', { method: 'POST', body: {} });
     assert.ok([200, 409].includes(restart.status), `POST /api/setup/restart -> ${restart.status} ${JSON.stringify(restart.body)}`);
-    if (restart.status === 409) assert.equal((restart.body as { code?: string }).code, 'setup_restart_steps_pending');
+    if (restart.status === 409) assert.equal((restart.body as { code?: string }).code, 'steps_pending');
     const conversation = await call('/api/missions', { method: 'POST', body: { agent_name: 'Nova', mission: 'A plain question.' } });
     assert.equal(conversation.status, 201, JSON.stringify(conversation.body));
     assert.equal(typeof (conversation.body as { mission_id?: unknown }).mission_id, 'string');

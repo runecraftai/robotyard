@@ -20,3 +20,19 @@ export type MissionHistory = {
 export function getMissionHistory(missionId: string, signal?: AbortSignal): Promise<MissionHistory> {
   return request<MissionHistory>(`/api/missions/${encodeURIComponent(missionId)}?view=chat`, { signal });
 }
+
+export type MissionHistoryDelta = {
+  events: MissionEvent[];
+  /** The gap is too wide for a delta: re-read the whole thread instead. */
+  reset: boolean;
+  newest_event_id: number | null;
+};
+
+/**
+ * What arrived after `after`, for a stream that dropped (criterion 16, `##
+ * Surface` `GET /api/missions/:id`): the daemon's own delta page, merged by
+ * event id, so a reconnect never duplicates a bubble and never resends a turn.
+ */
+export function getMissionHistoryAfter(missionId: string, after: number, signal?: AbortSignal): Promise<MissionHistoryDelta> {
+  return request<MissionHistoryDelta>(`/api/missions/${encodeURIComponent(missionId)}?view=chat&after=${after}`, { signal });
+}

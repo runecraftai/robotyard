@@ -10,6 +10,7 @@ import {
   SELECTED_PROVIDER,
   SESSION_COOKIE,
   isSelectedProvider,
+  isSelectedProviderAccount,
 } from '@robotyard/contracts';
 
 /**
@@ -111,7 +112,22 @@ const projectLogin = (value: unknown) => {
 };
 
 const projectMissionEvent = (value: unknown) =>
-  isObject(value) ? pick(value, ['id', 'type', 'timestamp', 'payload']) : null;
+  isObject(value) ? { ...pick(value, ['id', 'type', 'timestamp']), payload: projectEventPayload(value.payload) } : null;
+
+/**
+ * The payload of a mission event, to what the welcome reads: the message text
+ * in each dialect the daemon normalises, and the origin that keeps a
+ * daemon-authored `user` event out of the owner's bubbles. A tool event's own
+ * arguments (paths, commands) never cross.
+ */
+function projectEventPayload(payload: unknown): unknown {
+  if (typeof payload === 'string') return { text: payload };
+  if (!isObject(payload)) return null;
+  const out = pick(payload, ['text', 'result', 'content']) ?? {};
+  if (isObject(payload.message)) out.message = pick(payload.message, ['content']);
+  if (isObject(payload.origin)) out.origin = pick(payload.origin, ['kind', 'from']);
+  return out;
+}
 
 const projectMission = (value: unknown) => pick(value, MISSION_FIELDS);
 
@@ -125,7 +141,10 @@ function projectMainAgent(value: unknown): unknown {
     name: text(value.name),
     avatarUrl: text(value.avatarUrl),
     tour: value.tour !== false,
-    team: value.team ?? null,
+    // The welcome's teammates are a name and a role; nothing else of the row crosses.
+    team: Array.isArray(value.team)
+      ? pickList(value.team, (member) => (isObject(member) ? pick(member, ['name', 'role']) : null))
+      : [],
   };
 }
 
@@ -154,21 +173,28 @@ function projectService(value: unknown): unknown {
 function projectProviderClis(value: unknown): unknown {
   if (!isObject(value)) return null;
   const backends = pickList(value.backends, (card) => {
-    const picked = pick(card, [...PROVIDER_CLI_FIELDS, 'path']);
+    const picked = pick(card, [...PROVIDER_CLI_FIELDS, 'path', 'signedIn']);
     if (picked === null) return null;
     const provider = text(picked.provider) ?? text(picked.name) ?? '';
     const installed = typeof picked.path === 'string' && picked.path !== '';
     const selected = isSelectedProvider(provider);
+    // Readiness of the lane is the ACCOUNT's, never a discovered binary nor the
+    // host's own CLI login (F6-a): the daemon's answer is the one sign-in check
+    // a card may read, and it already looks only at what RobotYard holds.
+    const signedIn = picked.signedIn === true;
     return {
       provider,
       name: picked.name,
       label: picked.label,
       installed,
-      // Readiness of a lane this build runs; every other card says so instead.
-      ready: installed && selected,
-      reason: installed
-        ? (selected ? null : 'This build runs the selected provider only.')
-        : 'The CLI was not found on this machine.',
+      ready: installed && selected && signedIn,
+      reason: !installed
+        ? 'The CLI was not found on this machine.'
+        : !selected
+          ? 'This build runs the selected provider only.'
+          : signedIn
+            ? null
+            : 'No sign-in RobotYard holds: connect the provider account first.',
     };
   });
   // No vendor install job and no update probe is offered by this browser surface.
@@ -471,7 +497,7 @@ const RELAYED: readonly Relayed[] = [
       },
       nullish: ['look', 'reasoningEffort', 'directives', 'model'],
     },
-    guard: (body) => ('backend' in body && !isSelectedProvider(text(body.backend))
+    guard: (body) => ('backend' in body && !isSelectedProviderAccount(text(body.backend))
       ? { status: 400, code: 'agent_update_refused' }
       : null),
     project: projectAgent,
@@ -704,23 +730,32 @@ function checkBody(shape: BodyShape, raw: string): { body: Record<string, unknow
   return { body: parsed };
 }
 
+/** A stable API error name (`apiError`'s own grammar: snake_case, no prose). */
+const ERROR_CODE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+
 /**
  * The daemon's error body, normalized to the browser contract without altering
  * the status, `Retry-After` or `Set-Cookie`: `{error, code, params?}`. The TEXT
  * is the gateway's own, keyed by the code: the daemon's prose can name a path, a
- * command's output or a credential, so only its `code` crosses, and the only
- * parameters that cross are the documented, structural ones.
+ * command's output or a credential, so only a stable CODE crosses, and the only
+ * parameters that cross are the documented, structural ones. A body whose code
+ * field is absent (or whose `error` is a sentence) becomes `request_failed`: a
+ * message is never promoted to a code.
  */
 function normalizeError(status: number, body: unknown): unknown {
   if (!isObject(body)) return { error: errorText(status, null), code: 'request_failed' };
-  const code = text(body.code) ?? text(body.error) ?? 'request_failed';
+  const named = errorCode(text(body.code)) ?? errorCode(text(body.error)) ?? 'request_failed';
   const params = isObject(body.params)
     ? Object.fromEntries(Object.entries(body.params).filter((entry): entry is [string, string | number] =>
       SAFE_PARAMS.includes(entry[0]) && (typeof entry[1] === 'string' || typeof entry[1] === 'number')))
     : undefined;
   return params === undefined || Object.keys(params).length === 0
-    ? { error: errorText(status, code), code }
-    : { error: errorText(status, code), code, params };
+    ? { error: errorText(status, named), code: named }
+    : { error: errorText(status, named), code: named, params };
+}
+
+function errorCode(value: string | null): string | null {
+  return value !== null && ERROR_CODE.test(value) ? value : null;
 }
 
 /** The parameters a refusal may carry to the browser: names of body fields, never a value. */
@@ -741,6 +776,8 @@ function errorText(status: number, code: string | null): string {
     throttled: 'Too many attempts. Try again in a moment.',
     chat_unavailable: 'The AI provider is not available right now. Check its connection and try again.',
     provider_not_ready: 'The AI provider is not connected yet.',
+    steps_pending: 'Finish the previous setup steps first.',
+    backend_account_conflict: 'An account of this provider already exists: sign that one in.',
     service_mode_unavailable: 'The background service cannot be installed in this version.',
     config_not_saved: 'Save your agent\u2019s settings first.',
     step_not_pending: 'This step is already complete.',

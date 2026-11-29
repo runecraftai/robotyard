@@ -128,7 +128,7 @@ import { closeLaunchSeal, openLaunchSeal } from './backends/launch-seal.js';
 import { assertSpawnPinned, buildSealedSpawn } from './backends/sealed-spawn.js';
 import { parkProviderScratch } from './backends/provider-scratch.js';
 import { packageCacheEnv } from './backends/package-cache-env.js';
-import { launchBackendName, launchForMission, replaceMissionLaunch, resolveLaunchBackend } from './backends/account-launch.js';
+import { assertLaneLaunch, launchBackendName, launchForMission, missionLaunchFrozen, replaceMissionLaunch, resolveLaunchBackend } from './backends/account-launch.js';
 import { servedIconUrl } from './uploads.js';
 import { storedExtraDirs, type AgentExtraDir } from './agent-extra-dirs.js';
 import { missionExtraDirs } from './project-extra-dirs.js';
@@ -1789,6 +1789,11 @@ export async function spawnAgent(
       cwdOverride: opts.cwdOverride, agentCwd: browserCfg.cwd }),
     workflowSlug: workflow?.slug, selection });
   const missionId = opts.missionId ?? randomUUID();
+  // Door 4, criterion 18: the lane is refused HERE, before the mission row exists,
+  // so every door (`POST /api/missions`, `spawnAgent`, a resume, a compaction)
+  // answers its refusal with nothing left behind. A mission that already froze its
+  // launch keeps it: the turn's own resolution re-checks that one.
+  if (!missionLaunchFrozen(missionId)) assertLaneLaunch(opts.backendOverride ?? browserCfg.backend ?? defaultBackendName());
   dbApi.createMission(
     missionId,
     agentName,

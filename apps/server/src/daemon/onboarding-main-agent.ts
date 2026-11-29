@@ -24,8 +24,8 @@ import { CONFIG_FILE, config, expandTilde } from './config/load.js';
 import { z } from 'zod';
 import { getAgent, loadConfig, loadSoul, patchAgentConfig, renameAgent } from './agent.js';
 import { accountConfigDir, accountInstance, getBackendAccount, listBackendAccounts } from './backends/accounts.js';
+import { hostSignInHeld } from './backends/host-sign-in.js';
 import { isAccountInstanceId, splitBackendInstance } from './backends/instance-id.js';
-import { hostSignInDir } from './backends/host-sign-in.js';
 import { defaultBackendName } from './backends/index.js';
 import { hostSignInKept } from './backends/registry.js';
 import { SELECTED_PROVIDER, isSelectedProvider } from '@robotyard/contracts';
@@ -111,9 +111,9 @@ export function mainAgentConfigured(): boolean {
 }
 
 /** Called by the successful config write on the main seat, and by nothing else. */
-export function markMainAgentConfigured(): void {
+export function markMainAgentConfigured(ownerUserId: string | null = null): void {
   dbApi.setSetting(MAIN_AGENT_CONFIGURED_KEY, '1');
-  bindMainAgentAccount();
+  bindMainAgentAccount(ownerUserId);
 }
 
 /**
@@ -133,30 +133,30 @@ export function setupLaneSignIn(backend: string | null | undefined): { dir: stri
     const dir = accountConfigDir(row.id);
     return existsSync(join(dir, 'auth.json')) ? { dir } : null;
   }
-  if (!hostSignInKept(backend)) return null;
-  const dir = hostSignInDir(backend);
-  return existsSync(join(dir, 'auth.json')) ? { dir } : null;
+  return hostSignInKept(backend) ? hostSignInHeld(backend) : null;
 }
 
 /**
  * The seat runs on the account the provider step signed in, never on the bare
  * backend (which would read the host's ambient login). The oldest connected
- * account of the one lane, since this slice offers exactly one.
+ * account of the one lane OWNED by the person (or an instance account): another
+ * user's subscription is never bound into someone's seat (S3).
  */
-function mainAgentLaneAccount(): string | null {
-  const row = listBackendAccounts(SELECTED_PROVIDER).find((candidate) => candidate.identity_key !== null);
+function mainAgentLaneAccount(ownerUserId: string | null): string | null {
+  const row = listBackendAccounts(SELECTED_PROVIDER)
+    .find((candidate) => candidate.identity_key !== null && (ownerUserId === null || candidate.owner_user_id === ownerUserId || candidate.owner_user_id === null));
   return row ? accountInstance(row) : null;
 }
 
 /** The sheet's save landed: the seat's backend becomes that account instance. */
-function bindMainAgentAccount(): void {
+function bindMainAgentAccount(ownerUserId: string | null): void {
   const name = mainAgentName();
   if (!name) return;
   let config: { backend?: string };
   try { config = loadConfig(name); } catch { return; }
   const backend = config.backend ?? defaultBackendName();
   if (!isSelectedProvider(backend) || isAccountInstanceId(backend)) return;
-  const instance = mainAgentLaneAccount();
+  const instance = mainAgentLaneAccount(ownerUserId);
   if (instance === null) return;
   patchAgentConfig(name, { backend: instance });
 }

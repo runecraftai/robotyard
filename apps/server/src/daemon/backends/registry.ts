@@ -50,6 +50,7 @@ import { ProfileEnvError, probeProfileEnv, probeResolver, resolveProfileEnv } fr
 import { localEnvNames, localEnvReason } from './local-env.js';
 import { accountConfigDir, accountInstance, listBackendAccounts, onBackendAccountsChanged, type BackendAccountRow } from './accounts.js';
 import { getHostSignIn, hostSignInDir, hostSignInId } from './host-sign-in.js';
+import { inLaunchLane } from './launch-lane.js';
 import { ACCOUNT_ID_RE, baseBackendId, isAccountInstanceId } from './instance-id.js';
 
 /**
@@ -1142,9 +1143,31 @@ function keptStatus(id: string): ProviderAuthStatus | null {
   return hostSignInKept(id) ? { ok: true, detail: 'Signed in through Timon', signInCommand: null, source: 'file' } : null;
 }
 
+/**
+ * A sign-in RobotYard does not hold is not a sign-in this build may read (door
+ * 4, criterion 18). The composition's lane is therefore never asked about its
+ * provider: its file is the host's own `~/.codex/auth.json`, and no ordinary
+ * read of a screen may open it. The provider card gets the honest
+ * not-signed-in answer. Outside a composed daemon (`inLaunchLane` false) the
+ * provider's own check stands, as before.
+ */
+const LANE_NOT_HELD: ProviderAuthStatus = {
+  ok: false,
+  detail: 'No sign-in RobotYard holds for this provider: sign the account in from the provider step.',
+  signInCommand: null,
+  source: null,
+};
+
+/** The lane's answer when RobotYard holds no sign-in: no provider check is asked. */
+function laneNotHeld(id: string): ProviderAuthStatus | null {
+  return inLaunchLane(id) ? LANE_NOT_HELD : null;
+}
+
 export async function providerAuthStatus(id: string, env: Readonly<Record<string, string>> = {}): Promise<ProviderAuthStatus | null> {
   const kept = keptStatus(id);
   if (kept) return kept;
+  const lane = laneNotHeld(id);
+  if (lane) return lane;
   const authStatus = profileDeclarations(id)?.authStatus;
   return authStatus ? authStatus(env) : null;
 }
@@ -1181,6 +1204,8 @@ export function protocolOfDialect(dialectId: string): ProviderProtocol | null {
 export function authStatusNow(id: string, env: Readonly<Record<string, string>> = {}): ProviderAuthStatus | null {
   const kept = keptStatus(id);
   if (kept) return kept;
+  const lane = laneNotHeld(id);
+  if (lane) return lane;
   const authStatus = profileDeclarations(id)?.authStatus;
   if (!authStatus) return null;
   const status = authStatus(env);

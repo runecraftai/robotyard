@@ -21,6 +21,19 @@ export function isSelectedProvider(backend: string | null | undefined): boolean 
   return value === SELECTED_PROVIDER || value.startsWith(`${SELECTED_PROVIDER}@`);
 }
 
+/** Account ids are minted by the daemon (`backends/accounts.ts`). */
+const ACCOUNT_ID = /^[a-z0-9]{6,32}$/;
+
+/** Whether `backend` is an account instance of the lane (`codex@<id>`) and not
+ *  the bare backend whose launch would fall back on the host's own CLI login
+ *  (door 4, criterion 18). The browser's one backend choice is this shape. */
+export function isSelectedProviderAccount(backend: string | null | undefined): boolean {
+  if (typeof backend !== 'string') return false;
+  const value = backend.toLowerCase();
+  const prefix = `${SELECTED_PROVIDER}@`;
+  return value.startsWith(prefix) && ACCOUNT_ID.test(value.slice(prefix.length));
+}
+
 /** A callsign is the bot's name; the slug is what paths and labels may carry. */
 export type Callsign = string;
 
