@@ -549,8 +549,12 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
     assert.equal(welcome.resumed, false);
 
     const missions = await call('/api/missions?agent=Nova&limit=20');
+    // The answer, not just the shape, on failure: a CI-only refusal has to be
+    // readable from the log without a second round.
+    assert.equal(missions.status, 200, `GET /api/missions -> ${missions.status} ${JSON.stringify(missions.body)}\n${output}`);
     const listed = missions.body as { missions: { id: string; source_channel: string }[] };
-    assert.deepEqual(listed.missions.map((mission) => mission.id), [welcome.mission_id], 'one welcome mission');
+    assert.ok(Array.isArray(listed.missions), `the mission list answer: ${JSON.stringify(missions.body)}\n${output}`);
+    assert.deepEqual(listed.missions.map((mission) => mission.id), [welcome.mission_id], `one welcome mission: ${JSON.stringify(missions.body)}\n${output}`);
 
     // The owner's model choice survives the welcome start: nothing overrides it.
     // The seat is BOUND to the account instance the provider step signed in, not
