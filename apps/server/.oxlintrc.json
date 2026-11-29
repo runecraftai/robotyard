@@ -1,7 +1,9 @@
 {
   "overrides": [
     {
-      "files": ["src/gateway/**/*.ts"],
+      "files": [
+        "src/gateway/**/*.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -22,7 +24,12 @@
             ],
             "patterns": [
               {
-                "group": ["**/daemon/**", "**/sqlite-compat", "**/sqlite-compat.*", "drizzle-orm/*"],
+                "group": [
+                  "**/daemon/**",
+                  "**/sqlite-compat",
+                  "**/sqlite-compat.*",
+                  "drizzle-orm/*"
+                ],
                 "message": "the gateway must not import daemon code; that direction is the daemon's"
               }
             ]
@@ -30,5 +37,13 @@
         ]
       }
     }
-  ]
+  ],
+  "rules": {
+    "unicorn/filename-case": [
+      "error",
+      {
+        "case": "kebabCase"
+      }
+    ]
+  }
 }

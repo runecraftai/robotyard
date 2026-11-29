@@ -1,0 +1,9 @@
+{
+  "jsPlugins": ["../no-fetch-outside-api.js", "../factory-fed-query.js", "../slice-import-boundary.js"],
+  "rules": {
+    "robotyard-api-only/no-fetch-outside-api": "error",
+    "robotyard-factory/factory-fed-query": "error",
+    "robotyard-slices/slice-import-boundary": "error",
+    "unicorn/filename-case": ["error", { "case": "kebabCase" }]
+  }
+}

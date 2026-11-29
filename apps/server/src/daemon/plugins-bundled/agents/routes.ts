@@ -35,6 +35,7 @@ import { normalizeAgentName } from '../../agent-name.js';
 import { normalizeAgentNameParam } from '../../agent-name-param.js';
 import { buildInjections } from '../../prompt-injections.js';
 import { chooseMainAgent, mainAgentName, mainSeatRemovalRefusal, mainSeatState, renameAgentKeepingSeat } from '../../main-agent.js';
+import { markMainAgentConfigured } from '../../onboarding-main-agent.js';
 import { missionLiveness, type MissionLiveness } from '../../mission-liveness.js';
 import { checkReportsTo } from '../../reports-to.js';
 import { orchestratesSchema, mayDelegate } from '../../agent-orchestration.js';
@@ -1347,6 +1348,10 @@ export function registerRoutes(app: express.IRouter): void {
         }
       }
       const next = patchAgentConfig(req.params.name, patch);
+      // The main seat's sheet was saved: that write, and only that one, lets the
+      // welcome open (AD-013). A failed write never reaches this line, so the
+      // wizard reopens the same named seat.
+      if (req.params.name === mainAgentName()) markMainAgentConfigured();
       // Skills, MCP servers and allowed_tools all affect how claude is spawned
       // (--append-system-prompt content, --mcp-config, --allowedTools). The
       // running process was started with the old values, so kill it to force

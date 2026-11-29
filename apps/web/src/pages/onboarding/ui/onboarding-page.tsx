@@ -1,0 +1,140 @@
+import { useEffect, useState } from 'react';
+
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+
+import { sessionQuery } from '../../session/index.ts';
+import {
+  applySetupMutation,
+  mainAgentQuery,
+  providerAccountsQuery,
+  providerCatalogQuery,
+  serviceStatusQuery,
+} from '../index.ts';
+
+import { AccountStep } from './account-step.tsx';
+import { AgentStep } from './agent-step.tsx';
+import { ProviderStep, providerReadiness } from './provider-step.tsx';
+import { ServiceStep } from './service-step.tsx';
+
+/**
+ * The first-run flow of slice S1, in Timon's order: the service question, the
+ * local account, the provider, the main seat's sheet — then the welcome.
+ *
+ * Which step is on screen is decided by the daemon's answers, never by the URL:
+ * `?step=` suggests where the owner meant to go, and is honoured only when the
+ * state allows it. A reload after the account landed continues at the provider;
+ * a reload during the sheet reopens the same named seat.
+ */
+export function OnboardingPage() {
+  const navigate = useNavigate();
+  const me = useQuery(sessionQuery());
+  const freshHome = me.data?.needsSetup === true;
+  const service = useQuery(serviceStatusQuery(freshHome));
+  const signedIn = me.data?.user != null;
+  const accounts = useQuery(providerAccountsQuery(signedIn));
+  const catalog = useQuery(providerCatalogQuery(signedIn));
+  const main = useQuery(mainAgentQuery(signedIn));
+  const setup = useMutation(applySetupMutation());
+  const [providerModel, setProviderModel] = useState<string | null>(null);
+  const [serviceInstalled, setServiceInstalled] = useState(false);
+
+  const configured = main.data?.configured === true;
+  useEffect(() => {
+    if (configured) void navigate({ to: '/bots' });
+  }, [configured, navigate]);
+
+  if (me.isPending || me.data === undefined) {
+    return (
+      <section className="ry-column" aria-busy="true">
+        <p className="ry-loading">Loading…</p>
+      </section>
+    );
+  }
+
+  if (me.data.user === null) {
+    if (freshHome) {
+      if (service.isPending) {
+        return (
+          <section className="ry-column" aria-busy="true">
+            <p className="ry-loading">Checking the machine…</p>
+          </section>
+        );
+      }
+      if (service.data?.installed !== true && !serviceInstalled) {
+        return (
+          <ServiceStep
+            onDone={(status) => {
+              // The unit is registered even when the running daemon still holds
+              // the old port, so the answer, not a later read, moves the step on.
+              if (status.installed === true) setServiceInstalled(true);
+              void service.refetch();
+            }}
+          />
+        );
+      }
+      return <AccountStep onDone={() => void me.refetch()} />;
+    }
+    return (
+      <section className="ry-column">
+        <h1 className="ry-title">Welcome back</h1>
+        <p className="ry-subtitle">Sign in to this installation to continue setting it up.</p>
+        <div className="ry-actions">
+          <Link className="ry-button" to="/login">
+            Sign in
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  if (configured) {
+    return (
+      <section className="ry-column" aria-busy="true">
+        <p className="ry-loading">Opening your main agent…</p>
+      </section>
+    );
+  }
+
+  if (accounts.isPending || catalog.isPending || main.isPending) {
+    return (
+      <section className="ry-column" aria-busy="true">
+        <p className="ry-loading">Loading your profile…</p>
+      </section>
+    );
+  }
+
+  const readiness = providerReadiness({
+    accounts: accounts.data?.accounts ?? [],
+    catalog: catalog.data?.backends ?? [],
+  });
+
+  if (readiness.kind !== 'ready' && providerModel === null) {
+    return <ProviderStep onReady={(model) => setProviderModel(model)} />;
+  }
+
+  if (providerModel !== null && setup.status !== 'success') {
+    // The configuration write closes the first run and is what lets the welcome
+    // exist; it happens once, on the owner's Continue, and a refusal keeps the
+    // provider step on screen with its reason.
+    return (
+      <section className="ry-column" data-onboarding-step="apply-setup">
+        <h1 className="ry-title">One last thing.</h1>
+        <p className="ry-subtitle">
+          RobotYard will write the configuration for this machine: {providerModel} as the provider, the service
+          you chose, and no Next server.
+        </p>
+        <div className="ry-actions">
+          <button type="button" className="ry-button" onClick={() => void setup.mutateAsync()} disabled={setup.isPending}>
+            {setup.isPending ? 'Writing the configuration…' : 'Finish the configuration'}
+          </button>
+        </div>
+        <p role="status" aria-live="polite" className="ry-status">
+          {setup.error === null ? '' : 'The configuration could not be written. Try again — the provider stays selected.'}
+        </p>
+      </section>
+    );
+  }
+
+  return <AgentStep mode="onboarding" onDone={() => void navigate({ to: '/bots' })} />;
+}

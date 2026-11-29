@@ -14,7 +14,7 @@
  * setup — and only while the step is pending. After `setup_finish` they refuse.
  */
 import { randomUUID } from 'node:crypto';
-import { availableSeededLlmDefaults, isRunning, killAgent, loadConfig, patchAgentConfig, spawnAgent, type KillOrigin } from './agent.js';
+import { isRunning, killAgent, loadConfig, patchAgentConfig, spawnAgent, type KillOrigin } from './agent.js';
 import { isAuthFailureEvent } from './backend-breaker.js';
 import { defaultBackendName } from './backends/index.js';
 import { bus, type BusEvent } from './bus.js';
@@ -22,7 +22,7 @@ import { dbApi, type MissionRow } from './db.js';
 import { composeChatTurn } from './chat-attachments.js';
 import { deliverLate } from './late-delivery.js';
 import { mainAgentName } from './main-agent.js';
-import { mainAgentOnboardingPending, MainAgentSetupError } from './onboarding-main-agent.js';
+import { mainAgentConfigured, mainAgentOnboardingPending, MainAgentSetupError } from './onboarding-main-agent.js';
 import { expandSlashCommand } from './slash.js';
 
 export const SETUP_CHAT_SKILL = 'timon-main-agent-setup';
@@ -136,6 +136,10 @@ export async function startSetupChat(
   opts: { firstTurnMs?: number } = {},
 ): Promise<{ missionId: string; agent: string; resumed: boolean }> {
   if (!mainAgentOnboardingPending()) throw new MainAgentSetupError('step_not_pending');
+  // The sheet is saved before the welcome opens (AD-013): a failed config write
+  // reopens the same named seat instead of starting a conversation on a seat
+  // that was never configured.
+  if (!mainAgentConfigured()) throw new MainAgentSetupError('config_not_saved');
   const agent = mainAgentName();
   if (!agent) throw new MainAgentSetupError('main_agent_unavailable');
   const open = openSetupMission(input.ownerUserId, agent);
@@ -157,47 +161,40 @@ async function spawnSetupChat(
   opts: { firstTurnMs?: number },
 ): Promise<{ missionId: string; agent: string; resumed: boolean }> {
 
-  // The agent's own backend first, then every other CLI found on this machine:
-  // a person who has Codex but whose Claude is not logged in still meets an agent.
-  const current = loadConfig(agent).backend ?? defaultBackendName();
-  const others = availableSeededLlmDefaults().map((d) => d.backend).filter((b) => b !== current);
-  let lastError: unknown = null;
-  for (const [index, backend] of [current, ...others].entries()) {
-    if (index > 0) patchAgentConfig(agent, { backend });
-    const config = loadConfig(agent);
-    const model = setupDefaultModel(config.backend);
-    if (model && config.model !== model) patchAgentConfig(agent, { model });
-    else if (index > 0 && !model) patchAgentConfig(agent, { model: undefined });
+  // One provider, the seat's own. The welcome never silently runs on another
+  // provider: a seat configured for the selected account stays on it, and a
+  // provider that cannot answer is the honest unavailable state the UI shows.
+  const backend = loadConfig(agent).backend ?? defaultBackendName();
+  const config = loadConfig(agent);
+  const model = setupDefaultModel(config.backend);
+  if (model && config.model !== model) patchAgentConfig(agent, { model });
 
-    // The card the person just filled in, read back from the agent's config: the
-    // conversation starts from it instead of asking again. The name is given here
-    // too, since the instructions it boots on may still carry the seeded `_main`.
-    const owner = dbApi.getUserById(input.ownerUserId);
-    const brief = setupBrief({
-      agent, userName: owner?.name ?? null, locale: input.locale, cwd: config.cwd ?? null, directives: config.directives ?? null,
+  // The card the person just filled in, read back from the agent's config: the
+  // conversation starts from it instead of asking again. The name is given here
+  // too, since the instructions it boots on may still carry the seeded `_main`.
+  const owner = dbApi.getUserById(input.ownerUserId);
+  const brief = setupBrief({
+    agent, userName: owner?.name ?? null, locale: input.locale, cwd: config.cwd ?? null, directives: config.directives ?? null,
+  });
+  const slash = await expandSlashCommand(`/${SETUP_CHAT_SKILL} ${brief}`, { cwd: config.cwd });
+  const turn = composeChatTurn(slash, []);
+  const missionId = randomUUID();
+  const first = watchFirstTurn(missionId, opts.firstTurnMs ?? FIRST_TURN_MS);
+  try {
+    await spawnAgent(agent, turn.text, { channel: SETUP_CHANNEL }, {
+      missionId,
+      presentation: turn.presentation,
+      // Owner BEFORE the child starts: its API token is issued from this row.
+      ownerUserId: input.ownerUserId,
     });
-    const slash = await expandSlashCommand(`/${SETUP_CHAT_SKILL} ${brief}`, { cwd: config.cwd });
-    const turn = composeChatTurn(slash, []);
-    const missionId = randomUUID();
-    const first = watchFirstTurn(missionId, opts.firstTurnMs ?? FIRST_TURN_MS);
-    try {
-      await spawnAgent(agent, turn.text, { channel: SETUP_CHANNEL }, {
-        missionId,
-        presentation: turn.presentation,
-        // Owner BEFORE the child starts: its API token is issued from this row.
-        ownerUserId: input.ownerUserId,
-      });
-    } catch (error) {
-      first.cancel();
-      lastError = error;
-      continue;
-    }
-    // Still thinking at the deadline is not a failure: the wizard keeps its loader up.
-    if (await first.outcome !== 'failed') return { missionId, agent, resumed: false };
-    console.warn(`[setup-chat] ${backend} failed its first turn, trying the next backend`);
-    killAgent(missionId, { source: 'setup: first turn failed', detail: backend });
+  } catch (error) {
+    first.cancel();
+    throw error;
   }
-  throw lastError instanceof Error ? lastError : new Error('no backend answered the setup conversation');
+  // Still thinking at the deadline is not a failure: the wizard keeps its loader up.
+  if (await first.outcome !== 'failed') return { missionId, agent, resumed: false };
+  killAgent(missionId, { source: 'setup: first turn failed', detail: backend });
+  throw new Error(`the selected provider (${backend}) failed the setup conversation's first turn`);
 }
 
 /**

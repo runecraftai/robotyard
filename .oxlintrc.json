@@ -1,4 +1,15 @@
 {
+  "jsPlugins": [
+    "./tools/oxlint-rules/no-fetch-outside-api.js",
+    "./tools/oxlint-rules/factory-fed-query.js",
+    "./tools/oxlint-rules/slice-import-boundary.js"
+  ],
+  "rules": {
+    "unicorn/filename-case": ["error", { "case": "kebabCase" }],
+    "robotyard-api-only/no-fetch-outside-api": "error",
+    "robotyard-factory/factory-fed-query": "error",
+    "robotyard-slices/slice-import-boundary": "error"
+  },
   "overrides": [
     {
       "files": ["packages/*/src/**/*.{ts,tsx,js,jsx,mts,mjs,cts,cjs}"],

@@ -43,6 +43,14 @@ export const MAIN_AGENT_STEP_KEY = 'onboarding.mainAgent.v1';
 export const MAIN_AGENT_NAMED_KEY = 'onboarding.mainAgent.named';
 
 /**
+ * The sheet's save landed (`PATCH /api/agents/:name/config` on the main seat).
+ * Separate from the name marker on purpose (AD-013): a seat renamed by a write
+ * whose configuration then failed must reopen on the same name, without the
+ * wizard treating the step as complete and without a second seat being made.
+ */
+export const MAIN_AGENT_CONFIGURED_KEY = 'onboarding.mainAgent.configured.v1';
+
+/**
  * What the person answered to "Want a 2-minute tour?" at the end of the setup
  * conversation (`setup_finish {tour}`): `'0'` when they chose to get to work. Read
  * by the wizard, which arms the guided tour unless it says no.
@@ -87,6 +95,16 @@ function mainAgentNamed(): boolean {
   return settings[MAIN_AGENT_NAMED_KEY] === '1' || Boolean(settings[MAIN_AGENT_KEY]);
 }
 
+/** The configuration write of the main seat, recorded only after it landed. */
+export function mainAgentConfigured(): boolean {
+  return dbApi.getAllSettings()[MAIN_AGENT_CONFIGURED_KEY] === '1';
+}
+
+/** Called by the successful config write on the main seat, and by nothing else. */
+export function markMainAgentConfigured(): void {
+  dbApi.setSetting(MAIN_AGENT_CONFIGURED_KEY, '1');
+}
+
 /** What the screen prefills with: the orchestrator as it stands today. */
 export function mainAgentStatus() {
   const name = mainAgentName();
@@ -97,6 +115,8 @@ export function mainAgentStatus() {
     name: agent?.name ?? null,
     /** The name step is behind: the wizard resumes on the chat with `name`. */
     named: agent !== null && mainAgentNamed(),
+    /** The configuration was saved for that seat: only then may the welcome open. */
+    configured: mainAgentConfigured(),
     avatarUrl: agent?.icon_url ?? null,
     soul: name ? loadSoul(name) : '',
     /** The guided tour follows the step, unless the person declined it in the conversation. */
