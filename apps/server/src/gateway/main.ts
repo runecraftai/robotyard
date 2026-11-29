@@ -260,7 +260,9 @@ function projectMissionView(value: unknown): unknown {
 
 const projectOk = (value: unknown) => ({ ok: bool(isObject(value) ? value.ok : false) });
 
-/** A browser may only read the session cookie's name, never its value. */
+/** A browser may only read the session cookie's name, never its value. It is
+ *  a cheap pre-check — no cookie, no reason to ask the daemon who is calling —
+ *  never an authorisation: what the name is worth is the daemon's answer. */
 function hasSessionCookie(request: Request): boolean {
   const cookie = request.headers.get('cookie');
   if (cookie === null) return false;
@@ -336,15 +338,24 @@ const RELAYED: readonly Relayed[] = [
       types: { action: 'string', mode: 'string' },
       values: { action: ['service-status', 'install-service'], mode: ['session'] },
     },
-    guard: (body, request) => {
+    guard: async (body, request, context) => {
       if (body.action === 'service-status') return null;
       if (body.mode !== 'session') return { status: 400, code: 'invalid_request' };
       // `install-service` is the signed-in (A) action of the Surface. The
       // Commander's decision of 2026-11-29 (D1=O1) settled the order — the local
       // account first, the service choice after it — so a session is exactly what
-      // the install needs: without one it is refused here, before any upstream
-      // call, and with one the daemon answers it.
+      // the install needs.
+      //
+      // The NAME of a cookie is not that session: a value the browser made up is
+      // still a `timon_session` cookie. So the daemon is asked who is behind it,
+      // with the caller's own cookie, and the action is relayed only for a real
+      // account. A home with no account answers `user: null`, so a forged cookie
+      // stops here — before the relay, and so before any host command behind it
+      // (B1). No cookie at all needs no question: the same 401, no upstream call.
       if (!hasSessionCookie(request)) return { status: 401, code: 'unauthorized' };
+      const seen = await relayedRead(context.upstream, '/api/auth/me', request);
+      if (seen === null || seen.status !== 200) return { status: 502, code: 'upstream_unavailable' };
+      if (!isObject(seen.body) || !isObject(seen.body.user)) return { status: 401, code: 'unauthorized' };
       return null;
     },
     project: projectService,

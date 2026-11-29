@@ -8,10 +8,10 @@
  * `apps/web`. No identity is synthesised: every session here comes from the
  * daemon's own setup/login answer, and every cookie is the one it set.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -82,6 +82,7 @@ const { seedDefaultAgent, getAgent } = await import('../src/daemon/agent.js');
 const { mainAgentName } = await import('../src/daemon/main-agent.js');
 const { mainAgentStatus } = await import('../src/daemon/onboarding-main-agent.js');
 const { SESSION_COOKIE } = await import('../src/daemon/users/session.js');
+const { unitPath } = await import('../src/daemon/host/service-install.js');
 const { agentDir } = await import('../src/daemon/paths.js');
 const { createGateway } = await import('../src/gateway/main.ts');
 const { entryRedirect, signedInLanding } = await import('../../web/src/pages/session/landing.ts');
@@ -178,6 +179,107 @@ test('the machine is asked about its service, and nothing is installed here', as
   assert.equal(typeof answer.ok, 'boolean');
   assert.equal(typeof answer.sessionModeSupported, 'boolean');
   assert.equal(answer.sessionMode === null || answer.sessionMode === 'session' || answer.sessionMode === 'always', true);
+});
+
+/** Exists, size and mtime: an install that wrote or rewrote the unit changes one of them. */
+function unitState(file: string): string {
+  try {
+    const seen = statSync(file);
+    return `${seen.size}:${seen.mtimeMs}`;
+  } catch {
+    return 'absent';
+  }
+}
+
+/**
+ * `systemctl` and `loginctl` stand in for this machine's, as the narrow
+ * verifier's harness did: a daemon with no unit registered (`LoadState=not-found`)
+ * and a user manager that answers. If an install ever reaches a host command
+ * again, it reaches these — it writes into this account's `homedir()` only, and
+ * it says what it ran. Nothing real is ever touched.
+ */
+function hostStandIns(): { dir: string; log: string } {
+  const log = join(mkdtempSync(join(tmpdir(), 'robotyard-s1-hostcmd-')), 'calls.log');
+  const dir = dirname(log);
+  writeFileSync(join(dir, 'systemctl'), [
+    '#!/bin/sh',
+    `printf 'systemctl %s\\n' "$*" >> '${log}'`,
+    'case "$*" in',
+    '  *is-system-running*) printf \'running\\n\'; exit 0 ;;',
+    // A first run: nothing is registered, so an install writes the unit.
+    '  *LoadState*) printf \'LoadState=not-found\\nActiveState=inactive\\nUnitFileState=disabled\\n\'; exit 0 ;;',
+    'esac',
+    'exit 0',
+    '',
+  ].join('\n'));
+  writeFileSync(join(dir, 'loginctl'), [
+    '#!/bin/sh',
+    `printf 'loginctl %s\\n' "$*" >> '${log}'`,
+    // No lingering: the install has nothing to change about this account's
+    // other services. The stand-in never lets a regression disable any.
+    `printf 'no\\n'`,
+    'exit 0',
+    '',
+  ].join('\n'));
+  chmodSync(join(dir, 'systemctl'), 0o755);
+  chmodSync(join(dir, 'loginctl'), 0o755);
+  return { dir, log };
+}
+
+/** One install click with the cookie it carries, and what it did to the host.
+ *  Both doors are asked: the shipped relay, and the daemon's own, so each of the
+ *  fix's two halves is observed on its own. */
+async function clickInstall(sent: string) {
+  const unit = unitPath(homedir());
+  const unitBefore = unitState(unit);
+  const stand = hostStandIns();
+  const path = process.env.PATH ?? '';
+  const body = { action: 'install-service', mode: 'session' };
+  const headers = { 'content-type': 'application/json', cookie: sent };
+  process.env.PATH = `${stand.dir}${delimiter}${path}`;
+  let answer: Answer;
+  let direct: number;
+  try {
+    answer = await browser('/api/onboarding', { method: 'POST', body, cookie: sent });
+    const daemon = await fetch(`${upstreamBase}/api/onboarding`, { method: 'POST', headers, body: JSON.stringify(body) });
+    direct = daemon.status;
+    await daemon.text();
+  } finally {
+    process.env.PATH = path;
+  }
+  return {
+    answer,
+    direct,
+    hostCalls: existsSync(stand.log) ? readFileSync(stand.log, 'utf8').trim() : '',
+    unitBefore,
+    unitAfter: unitState(unit),
+  };
+}
+
+/**
+ * B1 of the narrow verifier (`robotyard-slice1-s1-verify-f`, §3): the install
+ * used to run for a cookie whose NAME was right. The gateway relayed on
+ * `hasSessionCookie`, and with zero users the daemon checked no session at all —
+ * so `Cookie: timon_session=forged` on a fresh home wrote the unit and ran
+ * `systemctl --user enable --now`. Executed there against the real daemon; here
+ * it is refused before any host command.
+ */
+test('a forged session cookie on a home with no account installs nothing (B1)', async () => {
+  assert.equal(dbApi.countUsers(), 0, 'this is the fresh home: no account, so no session can exist');
+  const forged = await clickInstall(`${SESSION_COOKIE}=forged`);
+
+  // The host first, because that is the harm: nothing was written, nothing ran.
+  assert.equal(forged.hostCalls, '', 'no systemctl or loginctl call ran');
+  assert.equal(forged.unitAfter, forged.unitBefore, 'no unit was written');
+  assert.equal(forged.answer.status, 401);
+  assert.equal((forged.answer.body as { code?: string }).code, 'unauthorized');
+  // The daemon refuses the same request on its own port, without the relay in
+  // front of it: no session exists on this home to authorise anything.
+  assert.equal(forged.direct, 401);
+
+  // The anonymous first-run read is untouched by the refusal.
+  const status = await browser('/api/onboarding', { method: 'POST', body: { action: 'service-status' } });
+  assert.equal(status.status, 200);
 });
 
 test('an invalid account field stays on the account step and writes no user', async () => {
@@ -297,6 +399,51 @@ test('the configuration write lands on the fresh home, and the seat is not confi
   const status = await browser('/api/setup/main-agent', { cookie });
   assert.equal(status.status, 200);
   assert.equal((status.body as { configured: boolean }).configured, false);
+});
+
+/**
+ * The same door with an account present: the forged cookie is refused, and the
+ * real superadmin session is the one the gateway relays. The daemon's own
+ * answer is what comes back (the first run is over above), so this proves the
+ * relay follows the SESSION, not the cookie's name — in both directions.
+ */
+test('with an account, a forged cookie is refused and a real superadmin session is relayed', async () => {
+  assert.equal(dbApi.countUsers(), 1);
+  const forged = await clickInstall(`${SESSION_COOKIE}=forged`);
+  assert.equal(forged.hostCalls, '');
+  assert.equal(forged.unitAfter, forged.unitBefore);
+  assert.equal(forged.answer.status, 401);
+  assert.equal((forged.answer.body as { code?: string }).code, 'unauthorized');
+  assert.equal(forged.direct, 401);
+
+  const real = await clickInstall(cookie);
+  assert.equal(real.answer.status, 409);
+  assert.equal((real.answer.body as { code?: string }).code, 'onboarding_over');
+  assert.equal(real.direct, 409);
+  assert.equal(real.hostCalls, '', 'nothing ran on the host');
+  assert.equal(real.unitAfter, real.unitBefore);
+
+  // The CLI's own credential is still a session's equal: the refusal it meets is
+  // the first run's, not the session gate's, so `timon service install` keeps
+  // working on a machine whose account already exists. Its stand-ins are in
+  // place too: no host command may run here either.
+  const stand = hostStandIns();
+  const path = process.env.PATH ?? '';
+  process.env.PATH = `${stand.dir}${delimiter}${path}`;
+  let cli: number;
+  try {
+    const answer = await fetch(`${upstreamBase}/api/onboarding`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer witness-daemon-token' },
+      body: JSON.stringify({ action: 'install-service', mode: 'session' }),
+    });
+    cli = answer.status;
+    await answer.text();
+  } finally {
+    process.env.PATH = path;
+  }
+  assert.equal(cli, 409);
+  assert.equal(existsSync(stand.log), false, 'no host command ran');
 });
 
 test('renaming succeeds, and the welcome refuses to open before the sheet is saved', async () => {

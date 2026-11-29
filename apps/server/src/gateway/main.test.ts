@@ -223,13 +223,32 @@ describe('the gateway', () => {
     expect(seen).toHaveLength(0);
   });
 
-  it('accepts only the two onboarding actions, and the install needs a session', async () => {
+  it('accepts only the two onboarding actions, and the install needs a real session', async () => {
     const installBinary = await relay('/api/onboarding', jsonBody({ action: 'install-binary', name: 'codex' }));
     const anonymousInstall = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }));
     expect(seen).toHaveLength(0);
 
-    answer({ ok: false, installed: false, offSession: null, lingering: false, sessionMode: null, sessionModeSupported: true, reason: 'no_systemd' });
-    const signedInInstall = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }, { cookie: 'timon_session=abc' }));
+    // A cookie whose name is right and whose session is invented: the daemon
+    // knows no account behind it and answers `user: null` — on a fresh home,
+    // which has no account to know. Presence alone is not authority (B1).
+    answer({ user: null, needsSetup: true });
+    const forgedInstall = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }, { cookie: 'timon_session=forged' }));
+    expect(forgedInstall.status).toBe(401);
+    await expect(forgedInstall.json()).resolves.toMatchObject({ code: 'unauthorized' });
+    // Who the caller is was asked; the install itself was not relayed.
+    expect(seen.map((call) => `${call.method} ${call.url}`)).toEqual(['GET /api/auth/me']);
+
+    handler = (req, res) => {
+      const type = { 'content-type': 'application/json' };
+      if (req.method === 'GET' && req.url === '/api/auth/me') {
+        res.writeHead(200, type);
+        res.end(JSON.stringify({ user: { id: 'u1', email: 'owner@example.com', name: 'Owner', is_superadmin: true }, needsSetup: false }));
+        return;
+      }
+      res.writeHead(200, type);
+      res.end(JSON.stringify({ ok: false, installed: false, offSession: null, lingering: false, sessionMode: null, sessionModeSupported: true, reason: 'no_systemd' }));
+    };
+    const signedInInstall = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }, { cookie: 'timon_session=real' }));
     const status = await relay('/api/onboarding', jsonBody({ action: 'service-status' }));
 
     expect(installBinary.status).toBe(400);
@@ -242,7 +261,15 @@ describe('the gateway', () => {
     expect(signedInInstall.status).toBe(200);
     await expect(signedInInstall.json()).resolves.toMatchObject({ installed: false, reason: 'no_systemd' });
     expect(status.status).toBe(200);
-    expect(seen.map((call) => call.body)).toEqual([
+    expect(seen.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'GET /api/auth/me',
+      'GET /api/auth/me',
+      'POST /api/onboarding',
+      'POST /api/onboarding',
+    ]);
+    // The relayed install is the second onboarding call; the first one upstream
+    // never ran, and the forged cookie never produced a body of its own.
+    expect(seen.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([
       JSON.stringify({ action: 'install-service', mode: 'session' }),
       JSON.stringify({ action: 'service-status' }),
     ]);
