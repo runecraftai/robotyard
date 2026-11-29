@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { missionHistoryKeys } from '../api/get-mission-history-queries.ts';
 
+import { mergeDelta, EMPTY_TURN } from './live-turn.ts';
 import { mergeEvents } from './message-text.ts';
 
 /** Where the live fragments of the open turn live, beside the persisted history. */
@@ -13,8 +14,6 @@ export const missionDraftKeys = {
 };
 
 export type LiveTurn = { text: string; done: boolean };
-
-const EMPTY: LiveTurn = { text: '', done: false };
 
 /** One stable identifier per tab, so a reload replaces its own stream instead of stacking. */
 function clientId(): string {
@@ -62,22 +61,21 @@ export function useMissionStream(missionId: string | null): void {
       }
       // The agent started speaking: the pending fragments are its answer now.
       if (body.type === 'assistant' || body.type === 'result') {
-        queryClient.setQueryData(missionDraftKeys.live(missionId), EMPTY);
+        queryClient.setQueryData(missionDraftKeys.live(missionId), EMPTY_TURN);
       }
     };
 
     const onDelta = (message: MessageEvent<string>) => {
-      const body = JSON.parse(message.data) as { payload?: { text?: unknown; mode?: unknown } };
-      const text = typeof body.payload?.text === 'string' ? body.payload.text : '';
-      if (text === '') return;
-      queryClient.setQueryData(missionDraftKeys.live(missionId), (current: LiveTurn | undefined) => {
-        const prev = current ?? EMPTY;
-        return { text: body.payload?.mode === 'replace' ? text : prev.text + text, done: false };
-      });
+      const body = JSON.parse(message.data) as { payload?: unknown };
+      if ((body.payload as { text?: unknown } | null)?.text === undefined) return;
+      queryClient.setQueryData(missionDraftKeys.live(missionId), (current: LiveTurn | undefined) =>
+        mergeDelta(current, body.payload),
+      );
     };
 
     const onComplete = () => {
-      queryClient.setQueryData(missionDraftKeys.live(missionId), EMPTY);
+      // The turn is persisted; the fragments give way to the reloaded history.
+      queryClient.setQueryData(missionDraftKeys.live(missionId), EMPTY_TURN);
       void queryClient.invalidateQueries({ queryKey: missionHistoryKeys.mission(missionId) });
     };
 
