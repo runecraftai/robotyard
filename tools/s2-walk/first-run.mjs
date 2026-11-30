@@ -71,6 +71,23 @@ const waitStep = async (name) => {
 };
 const continueButton = () => page.getByRole('button', { name: /^Continue$/ }).first();
 
+/** The owning session, when this browser has none: each unit runs in its own context. */
+async function ensureSignedIn() {
+  const me = await page.evaluate(() =>
+    fetch('/api/auth/me', { credentials: 'include' }).then((response) => response.json()).catch(() => null),
+  );
+  if (me?.user) return;
+  await page.goto(`${base}/login`, { waitUntil: 'load' });
+  await page.waitForTimeout(600);
+  if ((await page.locator('#login-email').count()) === 0) return;
+  await page.locator('#login-email').fill(process.env.S2_EMAIL ?? 'ada@example.com');
+  await page.locator('#login-password').fill(process.env.S2_PASSWORD ?? '12345678');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.waitForTimeout(1400);
+  await page.goto(`${base}/onboarding`, { waitUntil: 'load' });
+  await page.waitForTimeout(600);
+}
+
 /** The local account, when this home still shows the entry (a fresh run). */
 async function ensureAccount() {
   if ((await page.locator('[data-onboarding-step="splash"]').count()) > 0) {
@@ -100,6 +117,7 @@ async function ensureBackground() {
 }
 
 async function ensureProvider() {
+  await ensureSignedIn();
   await ensureAccount();
   await ensureBackground();
   await waitStep('provider');
@@ -116,7 +134,19 @@ if (unit === 'u1') {
   ok('u1.splash.canvas', (await page.locator('canvas').count()) >= 1, 'the mascot heap is a canvas');
   ok('u1.splash.roller', (await roller.count()) === 1);
   ok('u1.splash.locales', (await page.locator('[role="option"]').count()) === 11);
-  ok('u1.splash.cast', (await page.locator('[data-avalanche-look]').count()) > 0, 'the cast draws inside the hidden stage');
+  // The heaps are drawn from a rasterised cast: assert the scene's canvas has
+  // pixels, not just that a canvas element exists.
+  await page.waitForTimeout(1500);
+  const painted = await page.evaluate(() => {
+    const canvas = document.querySelector('.ry-avalanche');
+    if (!canvas || !(canvas instanceof HTMLCanvasElement) || canvas.width === 0) return false;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) return true;
+    return false;
+  });
+  ok('u1.splash.cast', painted, 'the mascot heap has drawn pixels');
   const title0 = await page.locator('h1').first().innerText();
   await shot('splash');
   await aria('splash');
@@ -235,6 +265,7 @@ if (unit === 'u1') {
 }
 
 if (unit === 'u2') {
+  await ensureSignedIn();
   await ensureAccount();
   await waitStep('background');
   ok('u2.background.rows', (await page.locator('[data-session-mode]').count()) === 2);
@@ -277,7 +308,13 @@ if (unit === 'u3' || unit === 'u4') {
     }
     await waitStep('profile');
     ok('u3.profile.rows', (await page.locator('[data-profile]').count()) === 3);
-    ok('u3.profile.no-recommendation-before', (await page.locator('[aria-pressed="true"][data-profile]').count()) === 0);
+    // The highlight is the endpoint's saved value, not the click: on a re-entry it
+    // may already hold an answer from an earlier unit, and that is the point.
+    const savedProfile = await page.evaluate(() =>
+      fetch('/api/onboarding/profile', { credentials: 'include' }).then((response) => response.json()).then((body) => body.profile).catch(() => null),
+    );
+    const pressedProfile = await page.locator('[data-profile][aria-pressed="true"]').first().getAttribute('data-profile').catch(() => null);
+    ok('u3.profile.restored', savedProfile === null ? pressedProfile === null : pressedProfile === savedProfile, `saved=${savedProfile} pressed=${pressedProfile}`);
     await page.locator('[data-profile="developer"]').click();
     await page.waitForTimeout(600);
     ok('u3.profile.saved', (await page.locator('[data-profile="developer"][aria-pressed="true"]').count()) === 1);
