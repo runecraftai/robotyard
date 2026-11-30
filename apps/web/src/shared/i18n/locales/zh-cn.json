@@ -1,0 +1,47 @@
+{
+  "onboarding": {
+    "back": "返回",
+    "continue": "继续",
+    "progress": "Step {current} of {total}",
+    "scheme": {
+      "label": "浅色或深色",
+      "light": "浅色",
+      "dark": "深色"
+    },
+    "splash": {
+      "title": "你的 AI 团队，就在家里。",
+      "subtitle": "用你已经在付费的 AI 订阅，让智能体在你的电脑上工作。",
+      "hint": "Psst，你可以抓住它们。"
+    },
+    "language": {
+      "title": "选择你的语言",
+      "previous": "Previous language",
+      "next": "Next language"
+    },
+    "mascot": {
+      "style": "Mascot style",
+      "3d": "3D",
+      "2d": "2D"
+    },
+    "account": {
+      "title": "Create your local account",
+      "subtitle": "You sign in to RobotYard with it. You are its administrator.",
+      "name": "First name",
+      "nameHint": "So your agents call you by your first name.",
+      "email": "Email",
+      "emailHint": "Used to sign in on this machine. No code is sent: the address stays local.",
+      "emailPlaceholder": "you@example.com",
+      "password": "Password",
+      "confirm": "Confirm the password",
+      "mismatch": "The two passwords don’t match.",
+      "tooShort": "At least {min} characters.",
+      "create": "Create my account",
+      "creating": "Creating your account…",
+      "revealShow": "Show the passwords",
+      "revealHide": "Hide the passwords",
+      "privacy": "Your account and password stay on this computer. RobotYard sends no email, no usage statistics and no lead: during onboarding, only the provider you choose receives any traffic.",
+      "setupToken": "Setup token",
+      "setupTokenHint": "This listener is reachable from the network, so it asks for the one-time token printed by robot setup-token on this machine."
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "onboarding": {
+    "back": "Atrás",
+    "continue": "Continuar",
+    "progress": "Step {current} of {total}",
+    "scheme": {
+      "label": "Claro u oscuro",
+      "light": "Claro",
+      "dark": "Oscuro"
+    },
+    "splash": {
+      "title": "Tu equipo de IA, en casa.",
+      "subtitle": "Agentes que trabajan en tu máquina, con las suscripciones de IA que ya pagas.",
+      "hint": "Psst, puedes atraparlos."
+    },
+    "language": {
+      "title": "Elige tu idioma",
+      "previous": "Previous language",
+      "next": "Next language"
+    },
+    "mascot": {
+      "style": "Mascot style",
+      "3d": "3D",
+      "2d": "2D"
+    },
+    "account": {
+      "title": "Create your local account",
+      "subtitle": "You sign in to RobotYard with it. You are its administrator.",
+      "name": "First name",
+      "nameHint": "So your agents call you by your first name.",
+      "email": "Email",
+      "emailHint": "Used to sign in on this machine. No code is sent: the address stays local.",
+      "emailPlaceholder": "you@example.com",
+      "password": "Password",
+      "confirm": "Confirm the password",
+      "mismatch": "The two passwords don’t match.",
+      "tooShort": "At least {min} characters.",
+      "create": "Create my account",
+      "creating": "Creating your account…",
+      "revealShow": "Show the passwords",
+      "revealHide": "Hide the passwords",
+      "privacy": "Your account and password stay on this computer. RobotYard sends no email, no usage statistics and no lead: during onboarding, only the provider you choose receives any traffic.",
+      "setupToken": "Setup token",
+      "setupTokenHint": "This listener is reachable from the network, so it asks for the one-time token printed by robot setup-token on this machine."
+    }
+  }
+}

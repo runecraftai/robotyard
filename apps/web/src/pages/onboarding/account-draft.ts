@@ -1,8 +1,13 @@
 /**
  * The account form's rules, kept as plain functions so the browser test can
- * exercise them without a DOM. They are Timon's (`components/auth/auth-form`):
- * eight characters minimum, the two entries must match, and a blank first name
- * falls back to the part of the address before the `@`.
+ * exercise them without a DOM. They are the source's: eight characters minimum,
+ * the two entries must match, and a blank first name falls back to the part of
+ * the address before the `@`.
+ *
+ * The draft itself is page-owned memory, never storage: it lives as long as this
+ * onboarding page (Back to the splash and forward again keeps it) and is cleared
+ * when the account is created or the page is left. Passwords are never written
+ * to `localStorage`, `sessionStorage`, the URL or the query cache.
  */
 export const MIN_PASSWORD = 8;
 
@@ -29,4 +34,26 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function looksLikeEmail(email: string): boolean {
   return EMAIL.test(email.trim());
+}
+
+/** The form's fields: an in-tab draft, one object, no persistence. */
+export type AccountDraft = {
+  name: string;
+  email: string;
+  password: string;
+  confirm: string;
+  setupToken: string;
+};
+
+export function emptyAccountDraft(): AccountDraft {
+  return { name: '', email: '', password: '', confirm: '', setupToken: '' };
+}
+
+/** Whether the form may be submitted: a real address, a matching password pair, the proof when it is asked for. */
+export function accountDraftReady(draft: AccountDraft, needsToken: boolean): boolean {
+  return (
+    looksLikeEmail(draft.email) &&
+    accountDraftProblem(draft.password, draft.confirm) === null &&
+    (!needsToken || draft.setupToken.trim() !== '')
+  );
 }

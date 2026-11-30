@@ -259,7 +259,9 @@ describe('the gateway', () => {
     // With the account first (Commander D1=O1, 2026-11-29) the session is what
     // the install needs: the daemon's own answer reaches the browser.
     expect(signedInInstall.status).toBe(200);
-    await expect(signedInInstall.json()).resolves.toMatchObject({ installed: false, reason: 'no_systemd' });
+    // A machine whose service is not installed is a step ahead, not a failure:
+    // the daemon's prose never crosses, and `reason` stays null.
+    await expect(signedInInstall.json()).resolves.toMatchObject({ installed: false, reason: null });
     expect(status.status).toBe(200);
     expect(seen.map((call) => `${call.method} ${call.url}`)).toEqual([
       'GET /api/auth/me',
@@ -427,6 +429,186 @@ describe('the gateway', () => {
       const response = await relay(path);
       expect(response.status, `GET ${path}`).toBe(200);
     }
+  });
+
+  it('round-trips profile and usage, and bounds the write before the daemon sees it', async () => {
+    answer({ profile: 'developer', at: 41 });
+    const read = await relay('/api/onboarding/profile');
+    await expect(read.json()).resolves.toEqual({ profile: 'developer', at: 41 });
+
+    const write = await relay('/api/onboarding/profile', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ profile: 'automation' }),
+    });
+    expect(write.status).toBe(200);
+    expect(JSON.parse(seen.at(-1)!.body)).toEqual({ profile: 'automation' });
+
+    // An enum outside the three, an extra key and a wrong type stop here.
+    for (const body of [{ profile: 'hacker' }, { profile: 'automation', extra: 1 }, { profile: 3 }]) {
+      const before = seen.length;
+      const refused = await relay('/api/onboarding/profile', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+        body: JSON.stringify(body),
+      });
+      expect(refused.status).toBe(400);
+      expect(seen.length).toBe(before);
+    }
+
+    // 256 bytes pass, 257 do not — and the refusal never reaches the daemon.
+    const atLimit = JSON.stringify({ profile: 'developer', pad: 'x'.repeat(256 - JSON.stringify({ profile: 'developer', pad: '' }).length) });
+    expect(Buffer.byteLength(atLimit, 'utf8')).toBe(256);
+    const accepted = await relay('/api/onboarding/profile', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: atLimit,
+    });
+    expect(accepted.status).toBe(400); // the extra key is still not the Surface's shape
+    const before = seen.length;
+    const over = await relay('/api/onboarding/profile', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ profile: 'developer', pad: 'x'.repeat(300) }),
+    });
+    expect(over.status).toBe(413);
+    await expect(over.json()).resolves.toMatchObject({ code: 'too_large' });
+    expect(seen.length).toBe(before);
+
+    // The usage row follows the same rules on its own path.
+    answer({ usageKind: 'solo', at: 42 });
+    const usage = await relay('/api/onboarding/usage-kind');
+    await expect(usage.json()).resolves.toEqual({ usageKind: 'solo', at: 42 });
+    const usageOver = await relay('/api/onboarding/usage-kind', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ usageKind: 'agency', pad: 'x'.repeat(300) }),
+    });
+    expect(usageOver.status).toBe(413);
+  });
+
+  it('keeps a domain refusal the daemon names for a profile write', async () => {
+    handler = (_req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'invalid_profile' }));
+    };
+    const refused = await relay('/api/onboarding/profile', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ profile: 'developer' }),
+    });
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toMatchObject({ code: 'invalid_profile' });
+  });
+
+  it('projects the sign-in to the Surface view: device hints only when real, no private fields', async () => {
+    const login = (over: Record<string, unknown>) => ({
+      accountId: 'acct-1', backend: 'codex', state: 'waiting', failure: null, identity: 'ada@example.com',
+      codeSent: false, startedAt: Date.now(), expiresAt: Date.now() + 600_000,
+      prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device', code: 'ABCD-12345' }, ...over,
+    });
+
+    // A real, unexpired device-code prompt of the selected lane crosses flat.
+    answer({ login: login({}) });
+    const waiting = await relay('/api/backends/accounts/acct-1/login');
+    await expect(waiting.json()).resolves.toEqual({
+      login: { state: 'waiting', verificationUrl: 'https://auth.openai.com/codex/device', userCode: 'ABCD-12345', expiresAt: expect.any(Number) },
+    });
+
+    // `verifying` is pending, with no hints; the private identity never crosses.
+    answer({ login: login({ state: 'verifying', prompt: { kind: 'paste-code', url: 'https://evil.example/x' } }) });
+    const verifying = await relay('/api/backends/accounts/acct-1/login');
+    const verifyingBody = (await verifying.json()) as { login: Record<string, unknown> };
+    expect(verifyingBody.login['state']).toBe('waiting');
+    expect(verifyingBody.login['verificationUrl']).toBeUndefined();
+    expect(verifyingBody.login['userCode']).toBeUndefined();
+    expect(JSON.stringify(verifyingBody)).not.toContain('evil');
+    expect(JSON.stringify(verifyingBody)).not.toContain('ada@example.com');
+
+    // A cancelled flow is cancelled; other failures keep a stable class, not prose.
+    answer({ login: login({ state: 'failed', failure: 'cancelled', prompt: null }) });
+    await expect((await relay('/api/backends/accounts/acct-1/login')).json()).resolves.toMatchObject({ login: { state: 'cancelled' } });
+    answer({ login: login({ state: 'failed', failure: 'cli said: token xyz', prompt: null }) });
+    const failed = (await (await relay('/api/backends/accounts/acct-1/login')).json()) as { login: Record<string, unknown> };
+    expect(failed.login['state']).toBe('failed');
+    expect(failed.login['reason']).toBeUndefined();
+    expect(JSON.stringify(failed)).not.toContain('xyz');
+
+    // A prompt outside the one provider page, another lane, an expired attempt or
+    // a malformed code fails closed: waiting, no link.
+    for (const bad of [
+      login({ prompt: { kind: 'device-code', url: 'https://auth.openai.com.evil/codex/device', code: 'ABCD-12345' } }),
+      login({ prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device?x=1', code: 'ABCD-12345' } }),
+      login({ backend: 'claude', prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device', code: 'ABCD-12345' } }),
+      login({ prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device', code: 'not a code' } }),
+      login({ expiresAt: Date.now() - 1 }),
+    ]) {
+      answer({ login: bad });
+      const closed = (await (await relay('/api/backends/accounts/acct-1/login')).json()) as { login: Record<string, unknown> };
+      expect(closed.login['state']).toBe('waiting');
+      expect(closed.login['verificationUrl']).toBeUndefined();
+      expect(closed.login['userCode']).toBeUndefined();
+    }
+
+    // Terminal success carries no hints either.
+    answer({ login: login({ state: 'connected', prompt: null, identity: 'ada@example.com' }) });
+    await expect((await relay('/api/backends/accounts/acct-1/login')).json()).resolves.toMatchObject({ login: { state: 'connected' } });
+  });
+
+  it('projects the service answer to stable codes, never the machine\'s prose', async () => {
+    const text = 'unit robotyard.service at /home/owner/.config/systemd/user: systemctl said "failed"';
+
+    answer({ ok: false, installed: false, lingering: null, sessionModeSupported: true, reason: text, lines: [text] });
+    const ahead = await relay('/api/onboarding', jsonBody({ action: 'service-status' }));
+    await expect(ahead.json()).resolves.toEqual({
+      ok: false, installed: false, offSession: null, lingering: null, sessionMode: null, sessionModeSupported: true, reason: null,
+    });
+
+    // A registered unit the machine will not call usable carries the stable code.
+    answer({ ok: false, installed: true, offSession: false, lingering: false, sessionMode: 'session', sessionModeSupported: true, reason: text });
+    const blocked = await relay('/api/onboarding', jsonBody({ action: 'service-status' }));
+    expect(blocked.status).toBe(200);
+    const body = (await blocked.json()) as Record<string, unknown>;
+    expect(body['reason']).toBe('service_not_ready');
+    expect(JSON.stringify(body)).not.toContain('systemctl');
+
+    // The install gesture is the signed-in one: no cookie, no relay at all.
+    const before = seen.length;
+    const anonymous = await relay('/api/onboarding', jsonBody({ action: 'install-service', mode: 'session' }));
+    expect(anonymous.status).toBe(401);
+    expect(seen.length).toBe(before);
+  });
+
+  it('carries the chosen scheme through setup and onto the signed-in preference', async () => {
+    // U1: the account is created with the scheme the onboarding showed, and the
+    // switch afterwards writes the account's own preference. The daemon owns
+    // both facts; the gateway only relays the documented body and re-projects it.
+    answer({ user: { id: 'u1', email: 'ada@example.com', name: 'Ada' }, scheme: 'light' });
+    const setup = await relay('/api/auth/setup', jsonBody({ email: 'ada@example.com', name: 'Ada', password: '12345678', scheme: 'light' }));
+    expect(setup.status).toBe(200);
+    expect(JSON.parse(seen.at(-1)!.body)).toEqual({ email: 'ada@example.com', name: 'Ada', password: '12345678', scheme: 'light' });
+
+    // A scheme outside the two tokens is refused here, before the daemon is asked.
+    const before = seen.length;
+    const bad = await relay('/api/auth/setup', jsonBody({ email: 'ada@example.com', name: 'Ada', password: '12345678', scheme: 'sepia' }));
+    expect(bad.status).toBe(400);
+    expect(seen.length).toBe(before);
+
+    const prefs = await relay('/api/prefs', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ scheme: 'light' }),
+    });
+    expect(prefs.status).toBe(200);
+    await expect(prefs.json()).resolves.toEqual({ scheme: 'light' });
+    expect(JSON.parse(seen.at(-1)!.body)).toEqual({ scheme: 'light' });
+
+    const refused = await relay('/api/prefs', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+      body: JSON.stringify({ scheme: 'dark', theme: 'timon' }),
+    });
+    expect(refused.status).toBe(400);
   });
 
   it('refuses a body whose media type is not exactly application/json, empty bodies included', async () => {
@@ -675,5 +857,24 @@ describe('the gateway', () => {
     expect(rebound.status).toBe(403);
     expect(asset.status).toBe(200);
     await expect(asset.text()).resolves.toContain('robotyard');
+  });
+
+  it('sends the document CSP on every approved document and on nothing else', async () => {
+    const root = new URL('../test-fixtures/web-build/', import.meta.url);
+    const app = createGateway({ upstream: base, webRoot: root.pathname });
+    const policy =
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
+    for (const path of ['/', '/onboarding', '/login', '/bots', '/setup/agent']) {
+      const document = await app.handle(new Request(`http://localhost${path}`, { headers: { host: 'localhost:3000' } }));
+      expect(document.status).toBe(200);
+      expect(document.headers.get('content-security-policy')).toBe(policy);
+    }
+
+    // The bundled assets are not documents: no policy is needed there, and none is sent.
+    const asset = await app.handle(new Request('http://localhost/assets/app.js', { headers: { host: 'localhost:3000' } }));
+    expect(asset.headers.get('content-security-policy')).toBeNull();
+    const api = await app.handle(new Request('http://localhost/api/health', { headers: { host: 'localhost:3000' } }));
+    expect(api.headers.get('content-security-policy')).toBeNull();
   });
 });
