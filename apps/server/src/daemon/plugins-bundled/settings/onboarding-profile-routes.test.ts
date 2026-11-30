@@ -21,6 +21,8 @@ const { bus } = await import('../../bus.js');
 
 const owner = createTestAccount(dbApi, { email: 'p-owner@example.com', name: 'owner', passwordHash: 'x', isSuperadmin: true });
 const stranger = createTestAccount(dbApi, { email: 'p-stranger@example.com', name: 'stranger', passwordHash: 'x', isSuperadmin: true });
+/** Its own account: the refusal cases below must not leave rows on the others. */
+const refuser = createTestAccount(dbApi, { email: 'p-refuser@example.com', name: 'refuser', passwordHash: 'x', isSuperadmin: true });
 dbApi.createMission('p-mission', 'acme.main', 'onboard me', undefined, owner.id);
 
 type Fake = { kind: 'daemon-token' | 'session' | 'api-token'; userId?: string; missionId?: string | null };
@@ -48,6 +50,7 @@ const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 test.after(() => { server.close(); });
 
 const asOwner: Fake = { kind: 'session', userId: owner.id };
+const asRefuser: Fake = { kind: 'session', userId: refuser.id };
 const asStranger: Fake = { kind: 'session', userId: stranger.id };
 const asAgent: Fake = { kind: 'api-token', userId: owner.id, missionId: 'p-mission' };
 const asForeignAgent: Fake = { kind: 'api-token', userId: stranger.id, missionId: 'p-mission' };
@@ -73,22 +76,22 @@ test('nothing chosen yet reads as null', async () => {
 });
 
 test('a refused write leaves the earlier answer in place, for both rows', async () => {
-  assert.equal((await call('PUT', asOwner, { profile: 'automation' })).status, 200);
-  assert.equal((await call('PUT', asOwner, { usageKind: 'team' }, '/api/onboarding/usage-kind')).status, 200);
-  const before = await call('GET', asOwner);
-  const beforeUsage = await call('GET', asOwner, undefined, '/api/onboarding/usage-kind');
+  assert.equal((await call('PUT', asRefuser, { profile: 'automation' })).status, 200);
+  assert.equal((await call('PUT', asRefuser, { usageKind: 'team' }, '/api/onboarding/usage-kind')).status, 200);
+  const before = await call('GET', asRefuser);
+  const beforeUsage = await call('GET', asRefuser, undefined, '/api/onboarding/usage-kind');
 
   // Wrong literal, an extra key, and a body over the route's 256 bytes.
-  assert.equal((await call('PUT', asOwner, { profile: 'hacker' })).status, 400);
-  assert.equal((await call('PUT', asOwner, { profile: 'developer', extra: 1 })).status, 400);
+  assert.equal((await call('PUT', asRefuser, { profile: 'hacker' })).status, 400);
+  assert.equal((await call('PUT', asRefuser, { profile: 'developer', extra: 1 })).status, 400);
   const tooLarge = { profile: 'developer', pad: 'x'.repeat(300) };
-  const over = await call('PUT', asOwner, tooLarge);
+  const over = await call('PUT', asRefuser, tooLarge);
   assert.equal(over.status, 413);
   assert.equal(over.json.error, 'too_large');
-  assert.equal((await call('PUT', asOwner, { usageKind: 'enterprise' }, '/api/onboarding/usage-kind')).status, 400);
+  assert.equal((await call('PUT', asRefuser, { usageKind: 'enterprise' }, '/api/onboarding/usage-kind')).status, 400);
 
-  const after = await call('GET', asOwner);
-  const afterUsage = await call('GET', asOwner, undefined, '/api/onboarding/usage-kind');
+  const after = await call('GET', asRefuser);
+  const afterUsage = await call('GET', asRefuser, undefined, '/api/onboarding/usage-kind');
   assert.equal(after.json.profile, before.json.profile);
   assert.equal(after.json.at, before.json.at);
   assert.equal(afterUsage.json.usageKind, beforeUsage.json.usageKind);
