@@ -1,6 +1,7 @@
 /**
- * "What brings you here?" (the source's `steps/profile.tsx`): three rows with
- * their mascots, and the optional usage-kind rows beneath them.
+ * "What brings you here?" (the source's `steps/profile.tsx`): three rows and the
+ * optional usage-kind rows beneath them. The rows' mascot heads are **held**
+ * with the mascot family: no substitute art is drawn here.
  *
  * Each answer is written on selection, and the highlight comes from the
  * endpoint's own query data — never from the click. A failed write leaves the
@@ -11,8 +12,6 @@ import { useState, type ReactElement } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import type { AgentLook } from './mascot/agent-look.ts';
-import { AgentMascotHost } from './mascot/agent-mascot.tsx';
 import {
   onboardingProfileQuery,
   profileKeys,
@@ -29,21 +28,18 @@ import {
 } from '../onboarding-profile.ts';
 import { UsageKindChoice } from './usage-kind-choice.tsx';
 
-const ROWS: Readonly<Record<OnboardingProfile, { title: string; description: string; look: Partial<AgentLook> }>> = {
+const ROWS: Readonly<Record<OnboardingProfile, { title: string; description: string }>> = {
   developer: {
     title: 'I write code',
     description: 'Agents that code, review and merge in my repositories.',
-    look: { shape: 'hex', color: '#7ed957', eyes: 'pill' },
   },
   automation: {
     title: 'I automate',
     description: 'Email, calendar, watch, routines: work that runs on its own.',
-    look: { shape: 'cloud', color: '#ff8a2a', eyes: 'pill' },
   },
   beginner: {
     title: "I'm discovering",
     description: 'I want to understand AI agents, step by step.',
-    look: { shape: 'tri', color: '#ff5fbf', eyes: 'big' },
   },
 };
 
@@ -131,9 +127,6 @@ export function ProfileStep({ onContinue }: { onContinue: (profile: OnboardingPr
               disabled={busy}
               onClick={() => void chooseProfile(profile)}
             >
-              <span className="ry-profile-mascot" aria-hidden>
-                <AgentMascotHost look={ROWS[profile].look} size={44} fit shadow={false} />
-              </span>
               <span>
                 <span className="ry-choice-title">{ROWS[profile].title}</span>
                 <span className="ry-choice-detail">{ROWS[profile].description}</span>

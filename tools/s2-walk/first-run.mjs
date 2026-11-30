@@ -129,37 +129,19 @@ await page.waitForTimeout(800);
 
 if (unit === 'u1') {
   await waitStep('splash');
-  // V1: the splash, the heaps and the roller are the source's, not a fixed screen.
+  // V1's stage and roller are the source's; the mascot heap is held with the
+  // mascot family (no canvas, no 3D/2D switch, no substitute art).
   const roller = page.locator('[role="listbox"]');
   ok('u1.splash.step', (await step()) === 'splash');
-  ok('u1.splash.canvas', (await page.locator('canvas').count()) >= 1, 'the mascot heap is a canvas');
   ok('u1.splash.roller', (await roller.count()) === 1);
   ok('u1.splash.locales', (await page.locator('[role="option"]').count()) === 11);
-  // The heaps are drawn from a rasterised cast: assert the scene's canvas has
-  // pixels, not just that a canvas element exists.
-  await page.waitForTimeout(1500);
-  const painted = await page.evaluate(() => {
-    const canvas = document.querySelector('.ry-avalanche');
-    if (!canvas || !(canvas instanceof HTMLCanvasElement) || canvas.width === 0) return false;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return false;
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) return true;
-    return false;
-  });
-  ok('u1.splash.cast', painted, 'the mascot heap has drawn pixels');
+  ok('u1.splash.no-fallback-art', (await page.locator('canvas').count()) === 0, 'the held family leaves no improvised picture');
   const title0 = await page.locator('h1').first().innerText();
   await shot('splash');
   await aria('splash');
 
-  // V2/branding controls: 3D/2D and light/dark change the stage without advancing.
-  const styleButtons = page.locator('[data-mascot-style]');
-  if ((await styleButtons.count()) > 0) {
-    await styleButtons.nth(1).click();
-    ok('u1.style.toggle', (await styleButtons.nth(1).getAttribute('aria-pressed')) === 'true');
-    ok('u1.style.no-advance', (await step()) === 'splash');
-    await styleButtons.nth(0).click();
-  }
+  // Light/dark changes the stage without advancing; the 3D/2D switch is held.
+  ok('u1.style.held', (await page.locator('[data-mascot-style]').count()) === 0, 'no style switch without the mascot');
   const scheme = page.locator('[data-scheme]');
   await scheme.nth(0).click();
   ok('u1.scheme.light', (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light');
@@ -205,12 +187,13 @@ if (unit === 'u1') {
   await page.reload({ waitUntil: 'load' });
   await waitStep('splash');
 
-  // 24: Continue scatters for 650 ms and lands on the local account.
+  // Continue advances to the local account; the 650 ms scatter belongs to the
+  // held mascot family and is not exercised or replaced.
   const t0 = Date.now();
   await continueButton().click();
   await waitStep('account');
   const elapsed = Date.now() - t0;
-  ok('u1.continue.650', elapsed >= 550 && elapsed < 3000, `account after ${elapsed} ms`);
+  ok('u1.continue.account', elapsed < 2000, `account after ${elapsed} ms`);
   await shot('account');
   await aria('account');
 

@@ -8,7 +8,6 @@
  */
 import type { ReactElement, ReactNode } from 'react';
 
-import { MascotStyleSwitch } from './mascot/mascot-style-switch.tsx';
 import { SchemeSwitch } from './scheme-switch.tsx';
 
 export type DotState = 'done' | 'current' | 'todo';
@@ -20,14 +19,10 @@ export type OnboardingShellProps = {
   dots: readonly DotState[] | null;
   canGoBack: boolean;
   onBack?: () => void;
-  /** The splash shows the mascot style switch; no other step does. */
-  styleSwitch?: boolean;
-  /** The splash fills the stage with its heap: the column is not centred by the shell. */
-  bare?: boolean;
   children: ReactNode;
 };
 
-export function OnboardingShell({ step, dots, canGoBack, onBack, styleSwitch = false, bare = false, children }: OnboardingShellProps): ReactElement {
+export function OnboardingShell({ step, dots, canGoBack, onBack, children }: OnboardingShellProps): ReactElement {
   const currentDot = dots === null ? -1 : dots.indexOf('current');
   return (
     <div className="ry-onboarding" data-onboarding-shell={step}>
@@ -51,10 +46,9 @@ export function OnboardingShell({ step, dots, canGoBack, onBack, styleSwitch = f
         </button>
       )}
       <div className="ry-onboarding-controls">
-        {styleSwitch && <MascotStyleSwitch />}
         <SchemeSwitch />
       </div>
-      <main className={bare ? 'ry-stage ry-stage-bare' : 'ry-stage'}>{children}</main>
+      <main className="ry-stage">{children}</main>
     </div>
   );
 }

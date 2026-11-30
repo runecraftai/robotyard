@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 
 import type { LocaleInfo } from '../../../shared/i18n/locale.ts';
-import { usePrefersReducedMotion } from './mascot/agent-mascot.tsx';
+import { usePrefersReducedMotion } from '../../../shared/ui/reduced-motion.ts';
 import { LanguageFlag } from './language-flags.tsx';
 import { languageDwell, type LanguageDwell } from '../language.ts';
 
