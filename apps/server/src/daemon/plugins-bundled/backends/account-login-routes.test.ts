@@ -198,6 +198,9 @@ const adaId = dbApi.getUserByEmail('ada@example.com')!.id;
 const bobId = dbApi.getUserByEmail('bob@example.com')!.id;
 // Signing one's own accounts in is the `accounts` level of the Providers screen.
 grantTestPermissions(dbApi, adaId, ['providers:accounts']);
+// The one lane holds ONE account per provider per owner (door 4): the codex tests
+// below share it instead of minting a second subscription node.
+let adaCodex = '';
 grantTestPermissions(dbApi, bobId, ['providers:accounts']);
 const adaPerso = await createAccount(ada, { backend: 'claude', name: 'Perso' });
 
@@ -332,6 +335,12 @@ test('an expired flow stops the CLI', async () => {
 
 test('codex signs in with a device code', async () => {
   const codex = await createAccount(ada, { backend: 'codex', name: 'GPT' });
+  adaCodex = codex;
+  // One account per provider: a second node for the same owner is the Surface's
+  // documented conflict, not a silent second subscription.
+  const second = await call('POST', '/api/backends/accounts', { cookie: ada, body: { backend: 'codex', name: 'Second' } });
+  assert.equal(second.status, 409, second.text);
+  assert.equal(second.json.code, 'backend_account_conflict');
   assert.equal((await call('POST', `/api/backends/accounts/${codex}/login`, { cookie: ada, body: {} })).status, 202);
   const waiting = await waitingFor(codex, ada);
   assert.deepEqual(waiting.prompt, { kind: 'device-code', url: 'https://auth.openai.com/codex/device', code: 'ABCD-12345' });
@@ -358,7 +367,7 @@ test('codex login gets its own folder and a node on PATH, as a mission does', { 
   const inherited = process.env.PATH;
   process.env.PATH = servicePath;
   setLoginOptions({ resolveBin: (name) => name === 'codex' ? join(cliDir!, 'codex') : name === 'node' ? join(nodeDir!, 'node') : null });
-  const codex = await createAccount(ada, { backend: 'codex', name: 'GPT launch path' });
+  const codex = adaCodex === '' ? await createAccount(ada, { backend: 'codex', name: 'GPT launch path' }) : adaCodex;
   try {
     assert.equal((await call('POST', `/api/backends/accounts/${codex}/login`, { cookie: ada, body: {} })).status, 202);
     await waitingFor(codex, ada);

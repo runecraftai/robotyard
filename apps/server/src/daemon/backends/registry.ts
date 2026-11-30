@@ -50,6 +50,8 @@ import { ProfileEnvError, probeProfileEnv, probeResolver, resolveProfileEnv } fr
 import { localEnvNames, localEnvReason } from './local-env.js';
 import { accountConfigDir, accountInstance, listBackendAccounts, onBackendAccountsChanged, type BackendAccountRow } from './accounts.js';
 import { getHostSignIn, hostSignInDir, hostSignInId } from './host-sign-in.js';
+import { BackendAccountError } from './account-error.js';
+import { inLaunchLane, launchLaneRecorded } from './launch-lane.js';
 import { ACCOUNT_ID_RE, baseBackendId, isAccountInstanceId } from './instance-id.js';
 
 /**
@@ -450,13 +452,31 @@ function keepsHostSignIn(resolved: ResolvedProfile): boolean {
   return profileAccountsDeclaration(resolved)?.host !== undefined && ACCOUNT_ID_RE.test(`host${resolved.profile.id}`);
 }
 
+/**
+ * The host's kept sign-in, read again AT THE LAUNCH. Inside a composed daemon it
+ * fails closed: an account or a refusal, never a profile with no account, whose
+ * CLI would then fall back on the host's own folder (S-race: a sign-out between
+ * the lane check and the spawn). A keep is a `host_sign_ins` ROW: a sign-out
+ * deletes the row and its folder together (`forgetHostSignIn`), so re-reading
+ * the row is what closes the race, and it asks nothing of a provider's own
+ * credential file (Claude's is not Codex's `auth.json`). Outside a lane there is
+ * no door-4 rule to keep: the shared library's inherited behaviour stands (no
+ * row, the CLI's own login — what a mount without the product composition has
+ * always done).
+ */
 function withHostSignIn(base: ResolvedProfile): ResolvedProfile {
   const id = base.profile.id;
   return {
     ...base,
     runtimeFor: async (target) => {
       const built = await base.runtimeFor(target);
-      if (!getHostSignIn(id)) return built;
+      const kept = getHostSignIn(id);
+      if (kept === undefined) {
+        if (!launchLaneRecorded()) return built;
+        throw new BackendAccountError('unavailable',
+          `The ${id} sign-in RobotYard keeps is gone: sign the account in again from the provider step. `
+          + 'RobotYard never runs on the host\'s own CLI login.');
+      }
       return {
         runtime: Object.assign({ ...built.runtime }, { account: { id: hostSignInId(id), name: base.profile.label, configDir: hostSignInDir(id) } }),
         injected: built.injected,
@@ -491,7 +511,10 @@ function withAccountInstances(resolved: ResolvedProfile[], accounts: readonly Ba
         dialect: base.dialect,
         account: { id: row.id, name: row.name, ownerUserId: row.owner_user_id, backend: row.backend },
         runtimeFor: async (target) => {
-          const { runtime, injected } = await base.runtimeFor(target);
+          // An account supplies its OWN sign-in, so it is built from the plain
+          // profile: the host sign-in wrapper's account (and its fail-closed
+          // refusal) is about the bare profile, never about this one.
+          const { runtime, injected } = await profile.runtimeFor(target);
           return {
             runtime: Object.assign({ ...runtime, id }, { account: { id: row.id, name: row.name, configDir: accountConfigDir(row.id) } }),
             injected,
@@ -1142,9 +1165,31 @@ function keptStatus(id: string): ProviderAuthStatus | null {
   return hostSignInKept(id) ? { ok: true, detail: 'Signed in through Timon', signInCommand: null, source: 'file' } : null;
 }
 
+/**
+ * A sign-in RobotYard does not hold is not a sign-in this build may read (door
+ * 4, criterion 18). The composition's lane is therefore never asked about its
+ * provider: its file is the host's own `~/.codex/auth.json`, and no ordinary
+ * read of a screen may open it. The provider card gets the honest
+ * not-signed-in answer. Outside a composed daemon (`inLaunchLane` false) the
+ * provider's own check stands, as before.
+ */
+const LANE_NOT_HELD: ProviderAuthStatus = {
+  ok: false,
+  detail: 'No sign-in RobotYard holds for this provider: sign the account in from the provider step.',
+  signInCommand: null,
+  source: null,
+};
+
+/** The lane's answer when RobotYard holds no sign-in: no provider check is asked. */
+function laneNotHeld(id: string): ProviderAuthStatus | null {
+  return inLaunchLane(id) ? LANE_NOT_HELD : null;
+}
+
 export async function providerAuthStatus(id: string, env: Readonly<Record<string, string>> = {}): Promise<ProviderAuthStatus | null> {
   const kept = keptStatus(id);
   if (kept) return kept;
+  const lane = laneNotHeld(id);
+  if (lane) return lane;
   const authStatus = profileDeclarations(id)?.authStatus;
   return authStatus ? authStatus(env) : null;
 }
@@ -1181,6 +1226,8 @@ export function protocolOfDialect(dialectId: string): ProviderProtocol | null {
 export function authStatusNow(id: string, env: Readonly<Record<string, string>> = {}): ProviderAuthStatus | null {
   const kept = keptStatus(id);
   if (kept) return kept;
+  const lane = laneNotHeld(id);
+  if (lane) return lane;
   const authStatus = profileDeclarations(id)?.authStatus;
   if (!authStatus) return null;
   const status = authStatus(env);

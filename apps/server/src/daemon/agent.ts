@@ -65,6 +65,7 @@ import {
   type PermissionModel,
   type SpanState,
 } from './backends/index.js';
+import { inLaunchLane, launchLaneRecorded } from './backends/launch-lane.js';
 import { ROLE_REGISTRY, getRole, withCurrentCloseFlags, type AgentRoleId } from './agent-roles.js';
 import type { InterruptionReason } from './interruption.js';
 import { assertUsableCwd, CwdUnusableError } from './cwd-check.js';
@@ -128,7 +129,7 @@ import { closeLaunchSeal, openLaunchSeal } from './backends/launch-seal.js';
 import { assertSpawnPinned, buildSealedSpawn } from './backends/sealed-spawn.js';
 import { parkProviderScratch } from './backends/provider-scratch.js';
 import { packageCacheEnv } from './backends/package-cache-env.js';
-import { launchBackendName, launchForMission, replaceMissionLaunch, resolveLaunchBackend } from './backends/account-launch.js';
+import { assertLaneLaunch, launchBackendName, launchForMission, missionLaunchFrozen, replaceMissionLaunch, resolveLaunchBackend } from './backends/account-launch.js';
 import { servedIconUrl } from './uploads.js';
 import { storedExtraDirs, type AgentExtraDir } from './agent-extra-dirs.js';
 import { missionExtraDirs } from './project-extra-dirs.js';
@@ -1789,6 +1790,11 @@ export async function spawnAgent(
       cwdOverride: opts.cwdOverride, agentCwd: browserCfg.cwd }),
     workflowSlug: workflow?.slug, selection });
   const missionId = opts.missionId ?? randomUUID();
+  // Door 4, criterion 18: the lane is refused HERE, before the mission row exists,
+  // so every door (`POST /api/missions`, `spawnAgent`, a resume, a compaction)
+  // answers its refusal with nothing left behind. A mission that already froze its
+  // launch keeps it: the turn's own resolution re-checks that one.
+  if (!missionLaunchFrozen(missionId)) assertLaneLaunch(opts.backendOverride ?? browserCfg.backend ?? defaultBackendName());
   dbApi.createMission(
     missionId,
     agentName,
@@ -5800,12 +5806,16 @@ function disposeEphemeralAgentIfDone(agentName: string): void {
 
 type SeededLlmDefault = { backend: BackendName; model: string | null };
 
-/** Every built-in backend that can really be executed on this host, in seeding order. */
+/** Every built-in backend that can really be executed on this host, in seeding order.
+ *  Inside a composed daemon only the lane is offered: a host with a second CLI
+ *  installed (claude, copilot…) must not have its main seat seeded on it and
+ *  started on that CLI's own sign-in (door 4, F1-quater). */
 export function availableSeededLlmDefaults(): SeededLlmDefault[] {
   const host = getHost();
   const found: SeededLlmDefault[] = [];
   for (const [backend, declared] of Object.entries(BUILTIN_DECLARATIONS)) {
     if (!declared.seedsMainAgent || !declared.binary) continue;
+    if (launchLaneRecorded() && !inLaunchLane(backend)) continue;
     try {
       host.bin(declared.binary.names[0]!);
       found.push({ backend, model: catalogBackend(backend)?.defaultModel ?? null });

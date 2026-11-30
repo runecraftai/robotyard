@@ -22,7 +22,13 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { isAbsolute, join } from 'node:path';
 import { CONFIG_FILE, config, expandTilde } from './config/load.js';
 import { z } from 'zod';
-import { getAgent, loadSoul, patchAgentConfig, renameAgent } from './agent.js';
+import { getAgent, loadConfig, loadSoul, patchAgentConfig, renameAgent } from './agent.js';
+import { accountConfigDir, accountInstance, getBackendAccount, listBackendAccounts } from './backends/accounts.js';
+import { hostSignInHeld } from './backends/host-sign-in.js';
+import { isAccountInstanceId, splitBackendInstance } from './backends/instance-id.js';
+import { defaultBackendName } from './backends/index.js';
+import { hostSignInKept } from './backends/registry.js';
+import { SELECTED_PROVIDER, isSelectedProvider } from '@robotyard/contracts';
 import { findAgentFolder } from './agent-config.js';
 import { toAgentName } from './agent-name.js';
 import { dbApi } from './db.js';
@@ -41,6 +47,18 @@ export const MAIN_AGENT_STEP_KEY = 'onboarding.mainAgent.v1';
  * by any name (a role holder found by `mainAgentName`), and `_main` is only the seed's default.
  */
 export const MAIN_AGENT_NAMED_KEY = 'onboarding.mainAgent.named';
+
+/**
+ * The sheet's save landed (`PATCH /api/agents/:name/config` on the main seat).
+ * Separate from the name marker on purpose (AD-013): a seat renamed by a write
+ * whose configuration then failed must reopen on the same name, without the
+ * wizard treating the step as complete and without a second seat being made.
+ *
+ * That write also BINDS the seat to the RobotYard-held account: the welcome then
+ * runs on `codex@<id>` and never on the host's own CLI login (door 4, criterion
+ * 18 — `setupLaneSignIn` is the one rule both reads).
+ */
+export const MAIN_AGENT_CONFIGURED_KEY = 'onboarding.mainAgent.configured.v1';
 
 /**
  * What the person answered to "Want a 2-minute tour?" at the end of the setup
@@ -87,6 +105,62 @@ function mainAgentNamed(): boolean {
   return settings[MAIN_AGENT_NAMED_KEY] === '1' || Boolean(settings[MAIN_AGENT_KEY]);
 }
 
+/** The configuration write of the main seat, recorded only after it landed. */
+export function mainAgentConfigured(): boolean {
+  return dbApi.getAllSettings()[MAIN_AGENT_CONFIGURED_KEY] === '1';
+}
+
+/** Called by the successful config write on the main seat, and by nothing else. */
+export function markMainAgentConfigured(ownerUserId: string | null = null): void {
+  dbApi.setSetting(MAIN_AGENT_CONFIGURED_KEY, '1');
+  bindMainAgentAccount(ownerUserId);
+}
+
+/**
+ * The sign-in the welcome may run on: the RobotYard-held one, under the `0700`
+ * account root — an account instance (`codex@<id>`, signed in from the browser)
+ * or the host's kept sign-in (`accounts.host`, also a folder of RobotYard's).
+ * `null` when the lane would fall back on the host's own CLI folder
+ * (`~/.codex/auth.json`): door 4 and criterion 18 forbid reading a sign-in the
+ * owner made outside RobotYard, so the welcome refuses instead (`503`).
+ */
+export function setupLaneSignIn(backend: string | null | undefined): { dir: string } | null {
+  if (typeof backend !== 'string' || !isSelectedProvider(backend)) return null;
+  if (isAccountInstanceId(backend)) {
+    const accountId = splitBackendInstance(backend).accountId;
+    const row = accountId === null ? undefined : getBackendAccount(accountId);
+    if (!row || row.backend !== SELECTED_PROVIDER || row.identity_key === null) return null;
+    const dir = accountConfigDir(row.id);
+    return existsSync(join(dir, 'auth.json')) ? { dir } : null;
+  }
+  return hostSignInKept(backend) ? hostSignInHeld(backend) : null;
+}
+
+/**
+ * The seat runs on the account the provider step signed in, never on the bare
+ * backend (which would read the host's ambient login). The oldest connected
+ * account of the one lane OWNED by the person (or an instance account): another
+ * user's subscription is never bound into someone's seat (S3).
+ */
+function mainAgentLaneAccount(ownerUserId: string | null): string | null {
+  const row = listBackendAccounts(SELECTED_PROVIDER)
+    .find((candidate) => candidate.identity_key !== null && (ownerUserId === null || candidate.owner_user_id === ownerUserId || candidate.owner_user_id === null));
+  return row ? accountInstance(row) : null;
+}
+
+/** The sheet's save landed: the seat's backend becomes that account instance. */
+function bindMainAgentAccount(ownerUserId: string | null): void {
+  const name = mainAgentName();
+  if (!name) return;
+  let config: { backend?: string };
+  try { config = loadConfig(name); } catch { return; }
+  const backend = config.backend ?? defaultBackendName();
+  if (!isSelectedProvider(backend) || isAccountInstanceId(backend)) return;
+  const instance = mainAgentLaneAccount(ownerUserId);
+  if (instance === null) return;
+  patchAgentConfig(name, { backend: instance });
+}
+
 /** What the screen prefills with: the orchestrator as it stands today. */
 export function mainAgentStatus() {
   const name = mainAgentName();
@@ -97,6 +171,8 @@ export function mainAgentStatus() {
     name: agent?.name ?? null,
     /** The name step is behind: the wizard resumes on the chat with `name`. */
     named: agent !== null && mainAgentNamed(),
+    /** The configuration was saved for that seat: only then may the welcome open. */
+    configured: mainAgentConfigured(),
     avatarUrl: agent?.icon_url ?? null,
     soul: name ? loadSoul(name) : '',
     /** The guided tour follows the step, unless the person declined it in the conversation. */

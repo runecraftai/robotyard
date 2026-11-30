@@ -1,7 +1,9 @@
 /**
  * The model list and reasoning levels the Codex CLI caches for THIS account,
- * read from the file it keeps beside its login
- * (`<CODEX_HOME>/models_cache.json`, `~/.codex` by default).
+ * read from a `CODEX_HOME` this process was given
+ * (`<CODEX_HOME>/models_cache.json`). Never from the CLI's default `~/.codex`:
+ * RobotYard holds the lane's sign-in in a folder of its own and opens the
+ * host's none (door 4, criterion 18).
  *
  * The models written in `profiles.ts` are true on the day of the commit; the
  * CLI refreshes its cache from the account and knows when new models are added
@@ -19,7 +21,6 @@
  * `paths.ts` for `TIMON_HOME`).
  */
 import { readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 /** Level names end up as a CLI argument (`-c model_reasoning_effort=…`). */
 const LEVEL_NAME = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -57,12 +58,14 @@ function parseCache(value) {
 }
 /** Where the CLI keeps its cache, or null when nothing should be read. */
 export function codexModelsCachePath() {
+    // A cache is read only from a `CODEX_HOME` this process was given, never
+    // from the CLI's default `~/.codex`: RobotYard holds the lane's sign-in in
+    // its own folder and never opens the host's (door 4, criterion 18). Without
+    // the folder, the frozen profile list is the answer.
     const fromEnv = process.env['CODEX_HOME'];
     if (fromEnv)
         return join(fromEnv, 'models_cache.json');
-    if (process.env['NODE_TEST_CONTEXT'])
-        return null;
-    return join(homedir(), '.codex', 'models_cache.json');
+    return null;
 }
 let memo = null;
 function readCache() {

@@ -250,16 +250,25 @@ export type UserRoutesOptions = {
    * The first account is created only once its email is confirmed by a
    * mailed code (`docs/EMAIL-CODES.md`). Off unless asked: the many tests that
    * bootstrap an account through `/api/auth/setup` are not about email. The
-   * bundled plugin passes `BUNDLED_USER_ROUTES` (on), and a test holds it on.
+   * bundled plugin passes `BUNDLED_USER_ROUTES` (off, local), and a test holds
+   * that choice.
    */
   emailVerification?: boolean;
   emailCodes?: EmailCodeStore;
   mailRelay?: MailRelayOptions;
 };
 
-/** What the bundled `@timon/users` plugin mounts the routes with. */
+/**
+ * What the bundled `@timon/users` plugin mounts the routes with.
+ *
+ * The first account is **local**: RobotYard's owner is at the keyboard of the
+ * machine the daemon runs on, so no code is mailed and none is asked for. That
+ * is not a relaxation of admission — an exposed listener still demands the
+ * one-time setup token that only a reader of the home can print
+ * (`users/setup-token.ts`), and the operator routes keep their own proof.
+ */
 export const BUNDLED_USER_ROUTES: UserRoutesOptions = Object.freeze({
-  emailVerification: true,
+  emailVerification: false,
 });
 
 /**

@@ -63,6 +63,17 @@ test('opening is launching: the launch payload is on stdin, and the stream alrea
   assert.deepEqual(events.map((e) => e.type), ['assistant']);
 });
 
+test('an EPIPE on the launch pipe is handled, not raised: the daemon survives a CLI that left', async () => {
+  const p = pipes();
+  const { driver } = driverOn(p, { initialStdin: 'FIRST\n' });
+  // The OS reports a write to a child that already exited on the stream itself;
+  // without a listener that is an UNCAUGHT exception (the daemon died with the
+  // mission on CI). The child's exit is what reports the turn.
+  setImmediate(() => p.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })));
+  await settle();
+  driver.close();
+});
+
 test('the first prompt is the launch: it is announced to the driver but never written twice', async () => {
   const p = pipes();
   const { driver, codec: c } = driverOn(p, { initialStdin: 'FIRST\n' });

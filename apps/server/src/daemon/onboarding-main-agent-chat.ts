@@ -14,7 +14,7 @@
  * setup — and only while the step is pending. After `setup_finish` they refuse.
  */
 import { randomUUID } from 'node:crypto';
-import { availableSeededLlmDefaults, isRunning, killAgent, loadConfig, patchAgentConfig, spawnAgent, type KillOrigin } from './agent.js';
+import { killAgent, loadConfig, spawnAgent, type KillOrigin } from './agent.js';
 import { isAuthFailureEvent } from './backend-breaker.js';
 import { defaultBackendName } from './backends/index.js';
 import { bus, type BusEvent } from './bus.js';
@@ -22,7 +22,8 @@ import { dbApi, type MissionRow } from './db.js';
 import { composeChatTurn } from './chat-attachments.js';
 import { deliverLate } from './late-delivery.js';
 import { mainAgentName } from './main-agent.js';
-import { mainAgentOnboardingPending, MainAgentSetupError } from './onboarding-main-agent.js';
+import { mainAgentConfigured, mainAgentOnboardingPending, MainAgentSetupError, setupLaneSignIn } from './onboarding-main-agent.js';
+import { SELECTED_PROVIDER } from '@robotyard/contracts';
 import { expandSlashCommand } from './slash.js';
 
 export const SETUP_CHAT_SKILL = 'timon-main-agent-setup';
@@ -38,21 +39,6 @@ export const SETUP_AVATAR_ANSWERED_EVENT = 'setup_avatar_answered';
 function publish(missionId: string, type: string, payload: object): void {
   const row = dbApi.insertEvent(missionId, type, payload);
   bus.publish({ kind: 'event', missionId, type, timestamp: row.timestamp, payload });
-}
-
-/**
- * The model a fresh install's main agent starts on, by the backend it runs on.
- * Not a promise about quality: a sensible default so the first conversation is
- * neither the cheapest nor the slowest. Anything not listed keeps its seed.
- */
-export const SETUP_DEFAULT_MODELS: ReadonlyArray<{ backend: RegExp; model: string }> = [
-  { backend: /^claude/i, model: 'sonnet' },
-  { backend: /^codex/i, model: 'gpt-5.6-sol' },
-];
-
-export function setupDefaultModel(backend: string | null | undefined): string | null {
-  if (!backend) return null;
-  return SETUP_DEFAULT_MODELS.find((m) => m.backend.test(backend))?.model ?? null;
 }
 
 /** The interface language, named in English for the brief (`fr` → `French`); the tag itself when unknown. */
@@ -104,18 +90,15 @@ export function setupChatMission(mission: MissionRow | undefined | null, ownerUs
 
 /**
  * The setup conversation this account already has open with the main agent:
- * the newest one whose process still runs. A second tab, a reload that lost its
- * session storage, or the person coming back to the TIMs page later finds it
- * instead of meeting a second agent that greets them again. A conversation
- * whose process is gone is not one: starting over is what the page offers then.
+ * the newest running one. A second tab, a reload that lost its session storage,
+ * or the person coming back to the TIMs page later finds it instead of meeting a
+ * second agent that greets them again. Resumed by MISSION STATE, not by process
+ * liveness: a `codex exec` turn exits after each answer, so the process being
+ * gone never meant the conversation was (`200 resumed`, never a second mission).
  */
-export function openSetupMission(
-  ownerUserId: string,
-  agent: string,
-  live: (missionId: string) => boolean = isRunning,
-): string | null {
+export function openSetupMission(ownerUserId: string, agent: string): string | null {
   const open = dbApi.listRunningMissions()
-    .filter((m) => m.source_channel === SETUP_CHANNEL && m.agent_name === agent && m.owner_user_id === ownerUserId && live(m.id))
+    .filter((m) => m.source_channel === SETUP_CHANNEL && m.agent_name === agent && m.owner_user_id === ownerUserId)
     .sort((a, b) => b.started_at - a.started_at);
   return open[0]?.id ?? null;
 }
@@ -136,6 +119,10 @@ export async function startSetupChat(
   opts: { firstTurnMs?: number } = {},
 ): Promise<{ missionId: string; agent: string; resumed: boolean }> {
   if (!mainAgentOnboardingPending()) throw new MainAgentSetupError('step_not_pending');
+  // The sheet is saved before the welcome opens (AD-013): a failed config write
+  // reopens the same named seat instead of starting a conversation on a seat
+  // that was never configured.
+  if (!mainAgentConfigured()) throw new MainAgentSetupError('config_not_saved');
   const agent = mainAgentName();
   if (!agent) throw new MainAgentSetupError('main_agent_unavailable');
   const open = openSetupMission(input.ownerUserId, agent);
@@ -157,47 +144,46 @@ async function spawnSetupChat(
   opts: { firstTurnMs?: number },
 ): Promise<{ missionId: string; agent: string; resumed: boolean }> {
 
-  // The agent's own backend first, then every other CLI found on this machine:
-  // a person who has Codex but whose Claude is not logged in still meets an agent.
-  const current = loadConfig(agent).backend ?? defaultBackendName();
-  const others = availableSeededLlmDefaults().map((d) => d.backend).filter((b) => b !== current);
-  let lastError: unknown = null;
-  for (const [index, backend] of [current, ...others].entries()) {
-    if (index > 0) patchAgentConfig(agent, { backend });
-    const config = loadConfig(agent);
-    const model = setupDefaultModel(config.backend);
-    if (model && config.model !== model) patchAgentConfig(agent, { model });
-    else if (index > 0 && !model) patchAgentConfig(agent, { model: undefined });
-
-    // The card the person just filled in, read back from the agent's config: the
-    // conversation starts from it instead of asking again. The name is given here
-    // too, since the instructions it boots on may still carry the seeded `_main`.
-    const owner = dbApi.getUserById(input.ownerUserId);
-    const brief = setupBrief({
-      agent, userName: owner?.name ?? null, locale: input.locale, cwd: config.cwd ?? null, directives: config.directives ?? null,
-    });
-    const slash = await expandSlashCommand(`/${SETUP_CHAT_SKILL} ${brief}`, { cwd: config.cwd });
-    const turn = composeChatTurn(slash, []);
-    const missionId = randomUUID();
-    const first = watchFirstTurn(missionId, opts.firstTurnMs ?? FIRST_TURN_MS);
-    try {
-      await spawnAgent(agent, turn.text, { channel: SETUP_CHANNEL }, {
-        missionId,
-        presentation: turn.presentation,
-        // Owner BEFORE the child starts: its API token is issued from this row.
-        ownerUserId: input.ownerUserId,
-      });
-    } catch (error) {
-      first.cancel();
-      lastError = error;
-      continue;
-    }
-    // Still thinking at the deadline is not a failure: the wizard keeps its loader up.
-    if (await first.outcome !== 'failed') return { missionId, agent, resumed: false };
-    console.warn(`[setup-chat] ${backend} failed its first turn, trying the next backend`);
-    killAgent(missionId, { source: 'setup: first turn failed', detail: backend });
+  // One provider, the seat's own, on the model the owner saved in the sheet: the
+  // welcome never runs on another provider, and never overrides the model choice
+  // the configuration write just stored. A provider that cannot answer is the
+  // honest unavailable state the UI shows.
+  const config = loadConfig(agent);
+  const backend = config.backend ?? defaultBackendName();
+  // Door 4, criterion 18: the welcome runs on the sign-in RobotYard holds
+  // (`codex@<id>`, under the 0700 account root), never on the host's own
+  // `~/.codex/auth.json`. Refused BEFORE any spawn, so no mission row is left
+  // behind and the browser gets the honest `503 chat_unavailable`.
+  if (setupLaneSignIn(backend) === null) {
+    throw new Error(`the main seat (${backend}) has no ${SELECTED_PROVIDER} sign-in held by RobotYard: sign the account in from the provider step, not with the host's own CLI login`);
   }
-  throw lastError instanceof Error ? lastError : new Error('no backend answered the setup conversation');
+
+  // The card the person just filled in, read back from the agent's config: the
+  // conversation starts from it instead of asking again. The name is given here
+  // too, since the instructions it boots on may still carry the seeded `_main`.
+  const owner = dbApi.getUserById(input.ownerUserId);
+  const brief = setupBrief({
+    agent, userName: owner?.name ?? null, locale: input.locale, cwd: config.cwd ?? null, directives: config.directives ?? null,
+  });
+  const slash = await expandSlashCommand(`/${SETUP_CHAT_SKILL} ${brief}`, { cwd: config.cwd });
+  const turn = composeChatTurn(slash, []);
+  const missionId = randomUUID();
+  const first = watchFirstTurn(missionId, opts.firstTurnMs ?? FIRST_TURN_MS);
+  try {
+    await spawnAgent(agent, turn.text, { channel: SETUP_CHANNEL }, {
+      missionId,
+      presentation: turn.presentation,
+      // Owner BEFORE the child starts: its API token is issued from this row.
+      ownerUserId: input.ownerUserId,
+    });
+  } catch (error) {
+    first.cancel();
+    throw error;
+  }
+  // Still thinking at the deadline is not a failure: the wizard keeps its loader up.
+  if (await first.outcome !== 'failed') return { missionId, agent, resumed: false };
+  killAgent(missionId, { source: 'setup: first turn failed', detail: backend });
+  throw new Error(`the selected provider (${backend}) failed the setup conversation's first turn`);
 }
 
 /**

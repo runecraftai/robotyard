@@ -104,6 +104,11 @@ export class LineSessionDriver implements SessionDriver {
 
   private attach(): void {
     const { io, codec, host } = this.opts;
+    // A CLI that exits at once (a missing sign-in, a one-shot that did not wait) may
+    // close the pipe before the launch's stdin payload lands: an unhandled `EPIPE`
+    // on that stream is an UNCAUGHT error, and it used to take the whole daemon
+    // down with the mission (seen on CI). The child's exit already reports the turn.
+    io.stdin.on('error', () => { /* reported by the process's exit */ });
     io.stdout.setEncoding('utf8');
     io.stdout.on('data', createLineSplitter((line) => {
       // Before parsing: a line the codec drops is still the agent at work.

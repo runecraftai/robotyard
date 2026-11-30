@@ -27,6 +27,9 @@ import {
   listBackendAccounts, type BackendAccountRow,
 } from './accounts.js';
 import { isAccountInstanceId, splitBackendInstance } from './instance-id.js';
+import { hostSignInHeld } from './host-sign-in.js';
+import { inLaunchLane, launchLaneRecorded } from './launch-lane.js';
+import { BackendAccountError } from './account-error.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS backend_account_missions (
@@ -37,14 +40,8 @@ CREATE TABLE IF NOT EXISTS backend_account_missions (
 );
 `);
 
-export type BackendAccountErrorCode = 'missing' | 'reauth' | 'forbidden' | 'unassigned';
-
-export class BackendAccountError extends Error {
-  constructor(readonly code: BackendAccountErrorCode, message: string) {
-    super(message);
-    this.name = 'BackendAccountError';
-  }
-}
+export type { BackendAccountErrorCode } from './account-error.js';
+export { BackendAccountError } from './account-error.js';
 
 export type LaunchBackend = {
   /** What the mission runs on: the bare backend or the account instance. */
@@ -70,6 +67,7 @@ function usable(account: BackendAccountRow, launcher: Launcher): LaunchBackend {
     throw new BackendAccountError('reauth',
       `The ${account.backend} account "${account.name}" must sign in again before it can run missions. ${NO_FALLBACK}`);
   }
+  requireLaneAccountSignIn(account.backend, account);
   const owner = launcher.kind === 'system' ? null : launcher.id;
   return { backend: accountInstance(account), account, foreign: account.owner_user_id !== owner };
 }
@@ -78,6 +76,78 @@ function allowed(account: BackendAccountRow, launcher: Launcher): boolean {
   if (launcher.kind === 'superadmin') return true;
   if (launcher.kind === 'system') return account.owner_user_id === null;
   return account.owner_user_id === launcher.id || isBackendAccountGrantedTo(account.id, launcher.id);
+}
+
+/** The refusal of a provider this build does not run, whoever named it. */
+function outsideLane(backend: string): BackendAccountError {
+  return new BackendAccountError('unavailable',
+    `This build runs its missions on one provider, and ${backend} is not it. `
+    + 'Choose the account of the provider this installation runs on.');
+}
+
+/**
+ * Door 4 and criterion 18, at the ONE place every launch resolves its backend:
+ * the composition's lane runs on a sign-in RobotYard holds (`codex@<id>`, or the
+ * host's kept sign-in under the account root), never on the host's own CLI
+ * login (`~/.codex/auth.json`). Two refusals, both BEFORE any spawn:
+ *
+ * - a backend OUTSIDE the lane is refused outright. The lane is the one
+ *   provider this build may start (`launch-lane.ts`), and a host with a second
+ *   CLI installed (claude, copilot…) must never run the seat on it, on the
+ *   host's own ambient sign-in.
+ * - a bare lane id with no kept sign-in is refused, for every door
+ *   (`spawnAgent`, `POST /api/missions`, `/send`, a resume, a compaction), so the
+ *   provider's own fallback path is never reached. A seat left on the bare id is
+ *   refused too: an account RobotYard holds is not silently bound in its place.
+ *
+ * The lane itself is recorded by the boot (`launch-lane.ts`, same seam as
+ * `primeModelDiscovery`); outside a composed daemon nothing is confined.
+ */
+function requireLaneSignIn(backend: string): void {
+  if (!launchLaneRecorded()) return;
+  if (!inLaunchLane(backend)) throw outsideLane(backend);
+  if (hostSignInHeld(backend) !== null) return;
+  throw new BackendAccountError('unavailable',
+    `The ${backend} lane has no sign-in RobotYard holds: sign the account in from the provider step. `
+    + 'RobotYard never runs on the host\'s own CLI login.');
+}
+
+/**
+ * The same rule for an account RobotYard holds, whichever provider it is on: an
+ * account outside the lane is refused like its bare backend, and a lane account
+ * that was created but never signed in holds no credential, so its launch would
+ * reach the provider's own folder. Both refused here, before the mission row
+ * exists, with the lane's own `unavailable` (503 `chat_unavailable`), never a
+ * spawn that fails.
+ */
+function requireLaneAccountSignIn(backend: string, account: BackendAccountRow): void {
+  if (!launchLaneRecorded()) return;
+  if (!inLaunchLane(backend)) throw outsideLane(backend);
+  if (account.identity_key !== null) return;
+  throw new BackendAccountError('unavailable',
+    `The ${backend} account "${account.name}" is not signed in yet: connect it from the provider step. `
+    + 'RobotYard never runs on the host\'s own CLI login.');
+}
+
+/**
+ * The lane rule alone, for a door that must refuse BEFORE it writes anything
+ * (`spawnAgent` creates the mission row first): a bare selected backend passes
+ * only with the kept sign-in, and an account instance only when RobotYard holds
+ * its sign-in. Anything else is refused while no row exists yet.
+ */
+export function assertLaneLaunch(name: string): void {
+  const { backend, accountId } = splitBackendInstance(name);
+  if (accountId === null) {
+    requireLaneSignIn(backend);
+    return;
+  }
+  const account = getBackendAccount(accountId);
+  if (account) requireLaneAccountSignIn(backend, account);
+}
+
+/** Whether this mission already carries a frozen launch (a resumed conversation keeps it). */
+export function missionLaunchFrozen(missionId: string): boolean {
+  return frozenLaunch(missionId) !== undefined;
 }
 
 export function resolveLaunchBackend(name: string, ownerUserId: string | null | undefined): LaunchBackend {
@@ -97,6 +167,7 @@ export function resolveLaunchBackend(name: string, ownerUserId: string | null | 
     return usable(account, launcher);
   }
   const host: LaunchBackend = { backend, account: null, foreign: false };
+  requireLaneSignIn(backend);
   if (launcher.kind === 'superadmin') return host;
   const accounts = listBackendAccounts(backend);
   if (launcher.kind === 'system') {
@@ -191,9 +262,15 @@ export function launchForMission(missionId: string, name: string, ownerUserId: s
   const frozen = frozenLaunch(missionId);
   const { backend, accountId } = splitBackendInstance(name);
   const kept = frozen && !accountId && splitBackendInstance(frozen.backend).backend === backend ? frozen.backend : null;
-  const launch: LaunchBackend = kept && !isAccountInstanceId(kept)
-    ? { backend: kept, account: null, foreign: false }
-    : resolveLaunchBackend(kept ?? name, ownerUserId);
+  let launch: LaunchBackend;
+  if (kept && !isAccountInstanceId(kept)) {
+    // A mission frozen on the bare id before this rule existed still refuses:
+    // resuming it must not reach the host's own CLI login.
+    requireLaneSignIn(kept);
+    launch = { backend: kept, account: null, foreign: false };
+  } else {
+    launch = resolveLaunchBackend(kept ?? name, ownerUserId);
+  }
   if (frozen?.backend === launch.backend) return launch;
   db.prepare(`INSERT INTO backend_account_missions (mission_id, backend, account_id, frozen_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(mission_id) DO UPDATE SET backend = excluded.backend, account_id = excluded.account_id, frozen_at = excluded.frozen_at`)

@@ -9,7 +9,7 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "lint": "turbo run lint",
+    "lint": "turbo run lint && oxlint tools --ignore-pattern 'tools/oxlint-rules/fixtures/**'",
     "test": "turbo run test",
     "verify": "bun run typecheck && bun run lint && bun run test && bun run build",
     "boundary": "bash tools/boundary-check/run.sh"

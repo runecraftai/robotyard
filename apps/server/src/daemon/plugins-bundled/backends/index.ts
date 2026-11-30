@@ -14,7 +14,6 @@ import { registerHostSignInRoutes } from './host-sign-in-routes.js';
 import { registerBinaryRoutes } from './binary-routes.js';
 import { registerProviderCliRoutes } from './provider-cli-routes.js';
 import { registerProviderOverviewRoutes } from './provider-overview-routes.js';
-import { startCliVersionSweep } from '../../provider-cli-versions.js';
 import { purgeLoginStaging } from '../../backends/account-login.js';
 import { watchLocalBackends } from '../../backends/local-profiles.js';
 import { acpRegistryService } from '../../providers/acp-registry/index.js';
@@ -68,10 +67,9 @@ export function apply(ctx: Context): void {
   // only when a spawn comes: an account nobody picks would otherwise stay
   // "Out of quota" until its estimate ran out (TIM-0122).
   ctx.effect(() => startQuotaRecheckSweep());
-  // The installed and published versions of the AI CLIs, for "Update available": shortly after
-  // boot, then every TIMON_CLI_UPDATE_INTERVAL_HOURS. Never on a request's path.
-  // Not under the test runner: a suite that boots the kernel must not ask npm for anything.
-  if (!process.env.NODE_TEST_CONTEXT) ctx.effect(() => startCliVersionSweep());
+  // No vendor update sweep: the RobotYard composition ships no update probe
+  // (`kernel/composition.ts`), and the readiness check reads the selected
+  // provider's installed version locally only.
   // The CLIs the machine cannot run, and the models the providers list, are looked at once the providers
   // shipped as plugins are registered: `kernel-boot.ts`, right after the plugin loader.
 }

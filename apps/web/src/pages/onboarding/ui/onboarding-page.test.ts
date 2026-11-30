@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+
+import { configurationAlreadyWritten } from './onboarding-page.tsx';
+
+/**
+ * R10: the first run's configuration write is the DAEMON's fact. A reload after
+ * "Finish the configuration" used to offer the write again (the page only knew
+ * its own mutation), the daemon refused the second write, and the owner was
+ * stranded on a dead end. These are the inputs the page may decide from.
+ */
+describe('the first run knows the configuration was already written', () => {
+  const seen = (over: Partial<Parameters<typeof configurationAlreadyWritten>[0]> = {}) =>
+    configurationAlreadyWritten({ firstRun: true, setupStatus: 'idle', setupCode: null, ...over });
+
+  it('offers the write while the daemon reports a first run', () => {
+    expect(seen()).toBe(false);
+  });
+
+  it('does not offer it once the daemon reports the configuration file exists (a reload after Finish)', () => {
+    expect(seen({ firstRun: false })).toBe(true);
+  });
+
+  it('does not offer it again on the page that wrote it', () => {
+    expect(seen({ setupStatus: 'success' })).toBe(true);
+  });
+
+  it('treats the daemon’s already-configured refusal as written, not as a failure', () => {
+    expect(seen({ setupStatus: 'error', setupCode: 'setup_already_configured' })).toBe(true);
+    // Any other refusal keeps the step on screen with its reason: the write did not land.
+    expect(seen({ setupStatus: 'error', setupCode: 'no_provider' })).toBe(false);
+    expect(seen({ setupStatus: 'error', setupCode: 'setup_failed' })).toBe(false);
+  });
+});

@@ -281,7 +281,7 @@ function combineSystemAndUser(systemPrompt, message) {
  */
 export function createCodexProvider(services, log) {
     const { runtime } = services;
-    const { getCodexAccountUsage, getCodexUsage } = createCodexUsage(runtime);
+    const { getCodexAccountUsage } = createCodexUsage(runtime);
     /** `codex --version`, once per daemon lifetime; null when unknown. */
     let cliVersion;
     /** Where each mission's CODEX_HOME is and when its running turn started: the `result` goes looking for the rollout and the pictures there. */
@@ -597,7 +597,10 @@ export function createCodexProvider(services, log) {
                     return getCodexAccountUsage(account.configDir, { force });
                 if (profile.providerConfig || Object.keys(profile.env).length > 0)
                     return null;
-                return getCodexUsage({ force });
+                // The bare profile would read the host's own `~/.codex/auth.json`:
+                // RobotYard never opens it (door 4, criterion 18). No gauge is the
+                // honest answer for a lane whose sign-in RobotYard does not hold.
+                return null;
             },
         },
         lifecycle: {

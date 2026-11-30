@@ -6,12 +6,13 @@
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint src",
+    "lint": "oxlint .",
     "test": "vitest run"
   },
   "dependencies": {
     "@robotyard/contracts": "workspace:*",
     "@robotyard/ui": "workspace:*",
+    "@tanstack/react-query": "^5.108.4",
     "@tanstack/react-router": "^1.170.46",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"

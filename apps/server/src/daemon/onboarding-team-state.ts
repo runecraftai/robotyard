@@ -34,10 +34,25 @@ function hasEntries(path: string): boolean {
   return existsSync(path) && readdirSync(path).length > 0;
 }
 
+/**
+ * Rows the build itself seeds before anyone has done anything. A fresh home
+ * already holds the nightly backup (`enableBackupRoutine`): the build creates it
+ * with no owner (`created_by = 'routine'`, `owner_user_id` null), while a routine
+ * a person or an agent adds always carries its author. Provenance, not a literal
+ * id: the next bundled seed is covered without touching this file.
+ */
+function bundledSeedPredicate(): string {
+  return "NOT (source = 'schedule' AND created_by = 'routine' AND owner_user_id IS NULL)";
+}
+
 export function hasUserWork(): boolean {
-  return ['projects', 'missions', 'tasks', 'routines', 'triggers'].some((table) =>
-    Boolean(db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()),
-  ) || hasEntries(PROJECTS_DIR);
+  if (['projects', 'missions', 'tasks'].some((table) => Boolean(db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()))) {
+    return true;
+  }
+  // `routines` is a view over the schedule rows of `triggers`: the predicate
+  // there covers both tables.
+  const ownTrigger = db.prepare(`SELECT 1 FROM triggers WHERE ${bundledSeedPredicate()} LIMIT 1`).get();
+  return Boolean(ownTrigger) || hasEntries(PROJECTS_DIR);
 }
 
 /** Called before any stock agent is seeded. Existing installs never opt in. */

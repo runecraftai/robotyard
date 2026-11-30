@@ -35,6 +35,7 @@ import { normalizeAgentName } from '../../agent-name.js';
 import { normalizeAgentNameParam } from '../../agent-name-param.js';
 import { buildInjections } from '../../prompt-injections.js';
 import { chooseMainAgent, mainAgentName, mainSeatRemovalRefusal, mainSeatState, renameAgentKeepingSeat } from '../../main-agent.js';
+import { markMainAgentConfigured } from '../../onboarding-main-agent.js';
 import { missionLiveness, type MissionLiveness } from '../../mission-liveness.js';
 import { checkReportsTo } from '../../reports-to.js';
 import { orchestratesSchema, mayDelegate } from '../../agent-orchestration.js';
@@ -67,6 +68,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { apiError } from '../../api-error.js';
 import { launchErrorStatus, missionLaunchErrorBody } from '../../resources.js';
+import { accountInstanceRefusal } from '../../backends/account-launch.js';
 
 /**
  * Aggregate "agents worth showing right now" — derives a single visual
@@ -485,6 +487,35 @@ export function ephemeralOwner(req: Pick<express.Request, 'auth'>, sourceMeta: u
     if (mission) return mission.owner_user_id ?? null;
   }
   return req.auth?.user?.id ?? null;
+}
+
+/**
+ * `skills` and `mcp_servers` name things this daemon lists: a string id, and one
+ * that exists. An inline server definition used to be persisted and then broke
+ * every later spawn (`invalid mcp id: [object Object]`), so it never reaches the
+ * config.
+ */
+function listedIdsRefusal(patch: Record<string, unknown>): string | null {
+  for (const key of ['skills', 'mcp_servers'] as const) {
+    if (!(key in patch)) continue;
+    const value = patch[key];
+    if (!Array.isArray(value) || value.some((id) => typeof id !== 'string' || id.trim() === '')) {
+      return `${key} must be a list of ids`;
+    }
+  }
+  if (Array.isArray(patch.mcp_servers)) {
+    let known: Set<string>;
+    try { known = new Set(listMcp().map((server) => server.id)); } catch { return null; }
+    const unknown = (patch.mcp_servers as string[]).filter((id) => !known.has(id));
+    if (unknown.length) return `unknown MCP server: ${unknown.join(', ')}`;
+  }
+  if (Array.isArray(patch.skills)) {
+    let known: Set<string>;
+    try { known = new Set(listAllSkills({}).map((skill) => skill.id)); } catch { return null; }
+    const unknown = (patch.skills as string[]).filter((id) => !known.has(id));
+    if (unknown.length) return `unknown skill: ${unknown.join(', ')}`;
+  }
+  return null;
 }
 
 export function registerRoutes(app: express.IRouter): void {
@@ -1346,7 +1377,30 @@ export function registerRoutes(app: express.IRouter): void {
           }
         }
       }
-      const next = patchAgentConfig(req.params.name, patch);
+      // After the widening and authority refusals, never before them: an id this
+      // caller may not use at all is their 403, and only what survives those
+      // rules is then checked against what the daemon actually lists.
+      const listed = listedIdsRefusal(patch);
+      if (listed) { res.status(400).json(apiError('agent_update_refused', listed, { detail: listed })); return; }
+      // The sheet may only bind the seat to an account this caller holds (R11): an
+      // id that names no account, or someone else's, would otherwise be saved and
+      // the configuration marked done, and the welcome would then run on a sign-in
+      // that does not exist. Refused before anything is written.
+      if (req.params.name === mainAgentName() && typeof patch.backend === 'string') {
+        const refusal = accountInstanceRefusal(patch.backend, req.auth?.user?.id ?? null);
+        if (refusal) { res.status(409).json(apiError('provider_not_ready', refusal)); return; }
+      }
+      let next = patchAgentConfig(req.params.name, patch);
+      // The main seat's sheet was saved: that write, and only a write that
+      // actually carried a field, lets the welcome open (AD-013). A failed write
+      // never reaches this line, and an empty patch writes nothing at all, so the
+      // wizard reopens the same named seat. That write also binds the seat to the
+      // RobotYard-held account (`onboarding-main-agent.ts`), so the answer below
+      // is re-read instead of describing a backend the seat no longer runs on.
+      if (req.params.name === mainAgentName() && Object.keys(patch).length > 0) {
+        markMainAgentConfigured(req.auth?.user?.id ?? null);
+        next = getAgent(req.params.name) ?? next;
+      }
       // Skills, MCP servers and allowed_tools all affect how claude is spawned
       // (--append-system-prompt content, --mcp-config, --allowedTools). The
       // running process was started with the old values, so kill it to force

@@ -16,7 +16,7 @@ import express from 'express';
 
 await import('../../tests/helpers/paid-license.js');
 const { registerSetupChatRoutes } = await import('./onboarding-main-agent-routes.js');
-const { openSetupMission, setupBrief, setupDefaultModel, SETUP_CHANNEL, watchFirstTurn } = await import('./onboarding-main-agent-chat.js');
+const { openSetupMission, setupBrief, SETUP_CHANNEL, watchFirstTurn } = await import('./onboarding-main-agent-chat.js');
 const { SETUP_TEAM_KEY, setupTeam } = await import('./onboarding-setup-team.js');
 const { SETUP_TIM_LIMIT, setupTims } = await import('./onboarding-setup-tim.js');
 const { bus } = await import('./bus.js');
@@ -73,13 +73,6 @@ async function call(method: string, path: string, who: Fake | null, body?: unkno
   });
   return { status: res.status, json: await res.json() as Record<string, unknown> };
 }
-
-test('the default model follows the backend, and a backend we do not know keeps its seed', () => {
-  assert.equal(setupDefaultModel('claude'), 'sonnet');
-  assert.equal(setupDefaultModel('codex'), 'gpt-5.6-sol');
-  assert.equal(setupDefaultModel('some-custom'), null);
-  assert.equal(setupDefaultModel(null), null);
-});
 
 test('every route refuses an anonymous caller', async () => {
   for (const path of ['/api/setup/main-agent/name', '/api/setup/main-agent/chat', '/api/setup/main-agent/avatar',
@@ -265,12 +258,10 @@ test('the first turn proves the backend works, or says it does not', async () =>
   assert.equal(await watchFirstTurn('ft-slow', 10).outcome, 'pending');
 });
 
-test('the page finds the conversation already open with its account, never another account\'s nor a dead one', () => {
-  const live = new Set(['sc-chat', 'sc-other', 'sc-plain']);
-  const isLive = (id: string): boolean => live.has(id);
-  assert.equal(openSetupMission(admin.id, '_main', isLive), 'sc-chat', 'its own setup conversation, still running');
-  assert.equal(openSetupMission(other.id, '_main', isLive), 'sc-other');
-  assert.equal(openSetupMission(admin.id, 'someone-else', isLive), null, 'only the main agent\'s');
-  live.delete('sc-chat');
-  assert.equal(openSetupMission(admin.id, '_main', isLive), null, 'a process gone is a conversation to start over');
+test('the page finds the conversation already open with its account, never another account\'s', () => {
+  // Resumed by mission state, not by process liveness: a `codex exec` turn exits
+  // after each answer, and the conversation is still the one to reopen.
+  assert.equal(openSetupMission(admin.id, '_main'), 'sc-chat', 'its own setup conversation, still open');
+  assert.equal(openSetupMission(other.id, '_main'), 'sc-other');
+  assert.equal(openSetupMission(admin.id, 'someone-else'), null, 'only the main agent\'s');
 });

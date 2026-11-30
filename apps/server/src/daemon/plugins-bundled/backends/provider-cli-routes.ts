@@ -19,17 +19,19 @@ import { PROVIDER_CLI_NAMES, providerClis, setupBackendsNow } from '../../onboar
 import { cliInstallJob, startCliInstall, type InstallDeps } from '../../provider-cli-install.js';
 import { config } from '../../config/load.js';
 import { whichBin } from '../../doctor.js';
-import { ensureCliVersionsChecked, installedBeyondSupportedMajor, refreshCliVersions } from '../../provider-cli-versions.js';
-import { settingBool } from '../../settings.js';
+import { isSelectedProvider } from '../../kernel/composition.js';
+import { ensureCliVersionsChecked, installedBeyondSupportedMajor, refreshCliVersions, refreshSelectedCliVersions } from '../../provider-cli-versions.js';
 import { auditRequest } from '../../users/audit-actor.js';
 import { requireSessionProvidersManager } from './binary-routes.js';
 
 const NameParam = z.enum(PROVIDER_CLI_NAMES as [string, ...string[]]);
 
-/** What a successful install changes: the CLIs are looked for again, its version read. */
+/** What a successful install changes: the CLIs are looked for again, its version read.
+ *  Only the selected lane's version is read: another provider's program is never
+ *  started by the daemon on its own. */
 async function afterInstall(name: string): Promise<void> {
   await recheckBinaries();
-  await refreshCliVersions([name]);
+  if (isSelectedProvider(name)) await refreshCliVersions([name], { enabled: () => false });
 }
 
 function cliName(req: Request, res: Response): string | null {
@@ -47,7 +49,7 @@ async function list(res: Response): Promise<void> {
       return job ? [[backend.name, job]] : [];
     }));
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ backends, jobs, updateCheck: settingBool('TIMON_CLI_UPDATE_CHECK') });
+    res.json({ backends, jobs, updateCheck: false });
   } catch (error) {
     console.warn(`[provider-cli] could not list the AI CLIs: ${(error as Error).message}`);
     res.status(500).json({ error: 'backends_unavailable' });
@@ -69,11 +71,12 @@ export function registerProviderCliRoutes(router: Router, deps: RouteDeps = {}):
     await list(res);
   });
 
-  // "Check for updates": the versions are read again before answering, each
-  // vendor bounded by its own timeout.
+  // "Check again": the selected lane's installed version is read locally before
+  // answering. No vendor is asked (the product ships no update probe) and no
+  // other provider's CLI is started.
   router.post('/api/host/provider-clis/check', async (req, res) => {
     if (!requireSessionProvidersManager(req, res)) return;
-    await refreshCliVersions().catch((error: Error) => console.warn(`[provider-cli] version check: ${error.message}`));
+    await refreshSelectedCliVersions().catch((error: Error) => console.warn(`[provider-cli] version read: ${error.message}`));
     await list(res);
   });
 

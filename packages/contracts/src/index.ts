@@ -2,6 +2,38 @@ export const PRODUCT_NAME = 'RobotYard';
 export const DAEMON_DEFAULT_HOST = '127.0.0.1';
 export const DAEMON_DEFAULT_PORT = 4310;
 
+/** The one provider lane of this product: Codex, under a RobotYard-owned
+ *  account. Other providers stay visible with their real state, but the daemon
+ *  starts none of their programs on its own and the browser offers no second
+ *  lane (`## Surface` of the approved family plan, doors 4 and 5).
+ */
+export const SELECTED_PROVIDER = 'codex';
+
+/** The browser session cookie's name: the only credential that crosses the gateway. */
+export const SESSION_COOKIE = 'timon_session';
+
+/** Whether `backend` — a registry id or a CLI name — belongs to that lane. Exact:
+ *  the backend itself, or one of its account instances (`codex@<id>`). A prefix
+ *  test would let `codex-evil` pass for the one approved provider. */
+export function isSelectedProvider(backend: string | null | undefined): boolean {
+  if (typeof backend !== 'string') return false;
+  const value = backend.toLowerCase();
+  return value === SELECTED_PROVIDER || value.startsWith(`${SELECTED_PROVIDER}@`);
+}
+
+/** Account ids are minted by the daemon (`backends/accounts.ts`). */
+const ACCOUNT_ID = /^[a-z0-9]{6,32}$/;
+
+/** Whether `backend` is an account instance of the lane (`codex@<id>`) and not
+ *  the bare backend whose launch would fall back on the host's own CLI login
+ *  (door 4, criterion 18). The browser's one backend choice is this shape. */
+export function isSelectedProviderAccount(backend: string | null | undefined): boolean {
+  if (typeof backend !== 'string') return false;
+  const value = backend.toLowerCase();
+  const prefix = `${SELECTED_PROVIDER}@`;
+  return value.startsWith(prefix) && ACCOUNT_ID.test(value.slice(prefix.length));
+}
+
 /** A callsign is the bot's name; the slug is what paths and labels may carry. */
 export type Callsign = string;
 
@@ -14,3 +46,96 @@ export function agentSlug(callsign: Callsign): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
+
+/** The browser-facing auth/onboarding contract of slice S1. */
+export type ColorScheme = 'light' | 'dark';
+
+/** The person signed in to this installation, as the browser is allowed to see it. */
+export type SessionUser = {
+  id: string;
+  email: string;
+  name: string;
+  status: string;
+  is_superadmin: boolean;
+  created_at: string;
+  last_login_at: string | null;
+  avatar_url: string | null;
+};
+
+/** `GET /api/auth/me` — answered signed in or signed out; `needsSetup` is the first-run fact. */
+export type MeResponse = {
+  user: SessionUser | null;
+  needsSetup: boolean;
+  setupRequiresToken: boolean;
+  setupRequiresLicense: boolean;
+  setupRequiresEmailCode: boolean;
+  prefs: { scheme: ColorScheme };
+  emailUnverified: boolean;
+};
+
+/** The error body at the browser boundary: the browser may read `code`, never an internal path. */
+export type ApiErrorBody = {
+  error: string;
+  code?: string;
+  params?: Record<string, string | number>;
+};
+
+/** One subscription account the daemon holds for the selected provider (`Account` of the Surface). */
+export type ProviderAccount = {
+  id: string;
+  /** The backend instance the seat runs on (`codex@<id>`): the sheet saves THIS. */
+  instanceId: string;
+  backend: string;
+  name: string;
+  /** The daemon's account state (`active`, `reauth`, …). */
+  status: string;
+  /** Signed in through RobotYard, not by hand outside it. */
+  ready: boolean;
+};
+
+/** The daemon catalogue, projected to the fields this browser consumes. */
+export type CatalogBackend = {
+  id: string;
+  label: string;
+  models: { id: string; label: string; efforts: string[] }[];
+  defaultModel: string | null;
+  /** The permission modes this backend honours; the sheet offers only these. */
+  permissionModes: string[];
+  /** Whether the machine can launch this backend; the account endpoints carry the real readiness. */
+  ready: boolean;
+};
+
+/** The existing main seat, as the onboarding and `/setup/agent` read it. */
+export type MainAgentStatus = {
+  status: 'pending' | 'complete';
+  available: boolean;
+  named: boolean;
+  /** The config write landed: the welcome may start. */
+  configured: boolean;
+  name: string | null;
+  avatarUrl: string | null;
+};
+
+/** The service answer: what the machine says, not what a button was clicked. */
+export type ServiceStatus = {
+  ok: boolean;
+  installed: boolean;
+  offSession: boolean | null;
+  lingering: boolean | null;
+  sessionMode: 'session' | 'always' | null;
+  sessionModeSupported: boolean;
+  reason: string | null;
+};
+
+/** One mission row of the owner's main-seat thread. */
+export type MissionSummary = {
+  id: string;
+  agent_name: string;
+  status: string;
+  source_channel: string | null;
+  started_at: number;
+  last_event_at: number | null;
+};
+
+/** One persisted event of a mission's chat view. */
+export type MissionEvent = { id: number; type: string; timestamp: number; payload: unknown };

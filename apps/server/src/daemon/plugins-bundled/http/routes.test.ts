@@ -108,15 +108,26 @@ test('onboarding: only a named action gets through, never a command', async () =
  * The order this door imposes on the client: install the service FIRST,
  * write `timon.config.json` NEXT; writing that file ends the first
  * launch, and so closes this route.
+ *
+ * The install is the Surface's signed-in action at any user count, so a caller
+ * with no credential is refused before the first-run gate is even asked (B1):
+ * on a home with no account there is no session to have, and the route used to
+ * run the install for exactly that caller.
  */
-test('onboarding: refused as soon as a config exists, without advising a missing CLI', async () => {
+test('onboarding: refused as soon as a config exists, and the install needs a credential', async () => {
   const { base, server } = await listening();
   writeFileSync(CONFIG, '{}\n');
   try {
-    const res = await fetch(`${base}/api/onboarding`, {
+    const refused = await fetch(`${base}/api/onboarding`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'install-service' }),
+    });
+    assert.equal(refused.status, 401);
+    const res = await fetch(`${base}/api/onboarding`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'service-status' }),
     });
     assert.equal(res.status, 409);
     const body = await res.json() as { command?: string };

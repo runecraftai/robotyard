@@ -4,7 +4,11 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 
-export const SESSION_COOKIE = 'timon_session';
+import { SESSION_COOKIE } from '@robotyard/contracts';
+
+// The cookie name is part of the browser contract: the gateway checks its
+// presence before relaying the signed-in actions of the Surface.
+export { SESSION_COOKIE };
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** A session never outlives this, whatever the activity: a stolen cookie must not live forever. */
 export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;

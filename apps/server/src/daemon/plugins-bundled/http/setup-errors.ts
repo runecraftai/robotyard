@@ -61,7 +61,7 @@ export const invalidPresetBody = () => apiError('setup_team_invalid_preset', 'Un
 export function restartRefusalBody(reason: 'setup_complete' | 'steps_pending' | 'restart_not_available'): ApiErrorBody {
   switch (reason) {
     case 'setup_complete': return ALREADY_COMPLETE();
-    case 'steps_pending': return apiError('setup_restart_steps_pending', 'Finish the previous setup steps before restarting.');
+    case 'steps_pending': return apiError('steps_pending', 'Finish the previous setup steps before restarting.');
     case 'restart_not_available': return apiError('setup_restart_unavailable', 'Timon cannot restart itself on this machine.');
   }
 }

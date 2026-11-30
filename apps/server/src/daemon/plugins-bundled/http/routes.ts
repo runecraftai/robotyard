@@ -139,6 +139,14 @@ export function registerRoutes(app: Router): void {
     if (dbApi.countUsers() > 0 && !requireSuperadmin(req, res)) return;
     try {
       const body = (req.body ?? {}) as SetupInput & { force?: boolean };
+      // The configuration is already written: this is not a first run any more,
+      // and the Surface answers the second write with its own code instead of a
+      // refusal the screen cannot act on (R10/R12). `force` keeps the operator's
+      // explicit re-save, unchanged.
+      if (!isFirstRun() && body.force !== true) {
+        res.status(409).json(apiError('setup_already_configured', 'This installation is already configured.'));
+        return;
+      }
       const missing = noProviderForSetup(body);
       if (missing) {
         res.status(409).json(apiError('no_provider', missing));
@@ -160,8 +168,9 @@ export function registerRoutes(app: Router): void {
    * Onboarding actions (§5.7.3) — the screen ACTS instead of advising.
    *
    * Three gates, and none of them is redundant:
-   *  - the same auth predicate as `/api/setup`: anonymous only while the
-   *    instance has no account, superadmin afterwards (SECU-USERS U-3);
+   *  - `install-service` is superadmin at ANY user count; every other action
+   *    keeps the predicate of `/api/setup`: anonymous only while the instance
+   *    has no account, superadmin afterwards (SECU-USERS U-3);
    *  - first run only. Installing a service is an onboarding gesture; on a
    *    configured instance it is `timon service install`, run by whoever
    *    administers the machine. Note the order this imposes on the client:
@@ -171,7 +180,14 @@ export function registerRoutes(app: Router): void {
    *    body ever becomes an argv.
    */
   app.post('/api/onboarding', async (req, res) => {
-    if (dbApi.countUsers() > 0 && !requireSuperadmin(req, res)) return;
+    // The Surface's `install-service` is the signed-in (A) action, and "signed
+    // in" cannot be read off the user count: on a home with no account no
+    // session can exist, so the first-run allowance would make the install
+    // anonymous and run a host command for any caller (B1). The account is what
+    // authorises it, whatever the count; the daemon token still passes, so the
+    // CLI keeps working. `service-status` stays the anonymous first-run read.
+    const installs = req.body !== null && typeof req.body === 'object' && req.body.action === 'install-service';
+    if ((installs || dbApi.countUsers() > 0) && !requireSuperadmin(req, res)) return;
     if (!isFirstRun()) {
       res.status(409).json({
         ...apiError('onboarding_over', 'onboarding is over on this machine (timon.config.json exists)'),

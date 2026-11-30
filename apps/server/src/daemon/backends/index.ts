@@ -16,6 +16,7 @@ import { dbApi } from '../db.js';
 import { backendIdForModel, catalogBackend } from './catalog.js';
 import { baseBackendId, isAccountInstanceId, splitBackendInstance } from './instance-id.js';
 import { providerSignedOut } from './sign-in-state.js';
+import { confineToLaunchLane } from './launch-lane.js';
 import { settingStr } from '../settings.js';
 import { projectFromCwd } from '../task-project.js';
 import type { SecretTarget } from '../secrets/resolve.js';
@@ -409,9 +410,14 @@ export function backendForModel(model: string | null | undefined): BackendName |
 
 /** An implicit default may follow the active catalogue; an explicit choice never does.
  *  `null` when no provider is active: the daemon starts that way, and a screen
- *  that only wants to show the catalogue must not die on it. */
+ *  that only wants to show the catalogue must not die on it.
+ *
+ *  Inside a composed daemon the choice is confined to the lane (`launch-lane.ts`),
+ *  the way discovery is: a host with a second CLI installed (claude, copilot…)
+ *  must not become the default seat and be started on its own sign-in (door 4). */
 export function tryDefaultBackendName(): BackendName | null {
-  const names = backendNames();
+  const names = confineToLaunchLane(backendNames());
+  if (!names.length) return null;
   const preferred = settingStr('TIMON_PREFERRED_BACKEND')?.trim();
   if (preferred && names.includes(preferred) && !providerSignedOut(preferred)) return preferred;
   // A provider whose CLI is there but signed out is no default: every turn on it would
@@ -436,7 +442,10 @@ function signedInFirst(names: readonly BackendName[]): readonly BackendName[] {
  * its catalogue default, takes its place.
  */
 export function oneShotTarget(settingModel: string | null | undefined): { backend: BackendName | undefined; model: string | undefined } {
-  const names = signedInFirst(backendNames());
+  // The daemon's own tasks run inside the lane, like every other launch (door 4):
+  // a host with claude installed must not have its dreams, captures and titles
+  // run on claude's own sign-in (F1-quater-b).
+  const names = signedInFirst(confineToLaunchLane(backendNames()));
   const declared = oneShotProfiles().find(({ id }) => names.includes(id));
   const backend = declared?.id ?? tryDefaultBackendName() ?? undefined;
   const wanted = settingModel?.trim() || undefined;

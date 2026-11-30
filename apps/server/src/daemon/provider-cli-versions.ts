@@ -1,12 +1,12 @@
 /**
- * Which version of each AI CLI this machine runs, and whether its vendor has
- * published a newer one — for "Update available" on the provider cards.
+ * Which version of the AI CLI this machine runs, read from the binary at the
+ * path the daemon resolved (a local `--version`).
  *
- * Never on the path of a request: the cards read what the last check left here,
- * and the check runs in the background, at boot and then every
- * `TIMON_CLI_UPDATE_INTERVAL_HOURS` (one hour at the least). Off with
- * `TIMON_CLI_UPDATE_CHECK`, which stops every request to the vendors; the
- * installed version is a local `--version` and stays shown.
+ * The RobotYard composition ships no update probe (`kernel/composition.ts`):
+ * the readiness read is local only, so a vendor endpoint below is reached only
+ * by a caller that asks for it explicitly, and the daemon runs no background
+ * sweep. Nothing here is on the path of a request either: a card reads what the
+ * last read left.
  *
  * The installed version is read from the binary the DAEMON resolves, and kept
  * with its path: when two copies are installed (npm and standalone), the one
@@ -17,13 +17,12 @@ import { BUILTIN_DECLARATIONS, type CliLatestSource } from './backends/builtin-d
 import { config } from './config/load.js';
 import { whichBin } from './doctor.js';
 import { getHost } from './host/index.js';
+import { isSelectedProvider } from './kernel/composition.js';
 import { settingBool, settingInt } from './settings.js';
 
 const VERSION = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\b/;
 const VERSION_TIMEOUT_MS = 10_000;
 const FETCH_TIMEOUT_MS = 10_000;
-/** First check once the daemon has settled: boot has better things to do with the network. */
-const FIRST_CHECK_DELAY_MS = 30_000;
 
 /** `2.1.310 (Claude Code)`, `codex-cli 0.159.0`, `grok 1.0.13 (5e9a585) [stable]` → the version. */
 export function parseCliVersion(output: string): string | null {
@@ -129,8 +128,10 @@ export type VersionDeps = {
   /** Reads the version of the binary at this exact path. */
   readVersion?: (path: string) => Promise<string | null>;
   latest?: (source: CliLatestSource) => Promise<string | null>;
-  /** `TIMON_CLI_UPDATE_CHECK`: off, the vendors are not asked. */
+  /** Whether the vendor is asked for its published version: off, none is. */
   enabled?: () => boolean;
+  /** Narrows the read to a subset of the CLIs (the selected provider lane). */
+  only?: (name: string) => boolean;
 };
 
 /**
@@ -143,7 +144,9 @@ export function refreshCliVersions(names?: readonly string[], deps: VersionDeps 
   const readVersion = deps.readVersion ?? readInstalledVersion;
   const latest = deps.latest ?? ((source: CliLatestSource) => fetchLatestVersion(source));
   const enabled = deps.enabled ?? (() => settingBool('TIMON_CLI_UPDATE_CHECK'));
-  const targets = versionCheckedClis().filter((cli) => !names || names.includes(cli.name));
+  const targets = versionCheckedClis().filter(
+    (cli) => (!names || names.includes(cli.name)) && (!deps.only || deps.only(cli.name)),
+  );
   const run = (async () => {
     const online = enabled();
     await Promise.all(targets.map(async (cli) => {
@@ -188,32 +191,23 @@ export async function installedBeyondSupportedMajor(name: string, path: string, 
   return beyondSupportedMajor(version, supportedMajor);
 }
 
-/** The interval between two checks: at least one hour, whatever the setting says. */
+/** The interval a caller schedules its own reads on: at least one hour. */
 export function updateCheckIntervalMs(hours: number = settingInt('TIMON_CLI_UPDATE_INTERVAL_HOURS')): number {
   return Math.max(1, Number.isFinite(hours) ? hours : 12) * 3_600_000;
 }
 
 /**
- * The background check: once shortly after boot, then on the interval. A tick
- * that comes too early (the interval was shortened, a check ran on demand)
- * waits for the next one. Returns the disposer.
+ * The readiness read of the selected lane: the installed version of that
+ * provider's binary, read locally. No vendor is asked, no other provider's
+ * program is started.
  */
-export function startCliVersionSweep(deps: VersionDeps & { firstDelayMs?: number; tickMs?: number } = {}): () => void {
-  const tick = (): void => {
-    if (Date.now() - lastCheckAt < updateCheckIntervalMs()) return;
-    void refreshCliVersions(undefined, deps).catch((error: Error) => console.warn(`[provider-cli] version check: ${error.message}`));
-  };
-  const first = setTimeout(tick, deps.firstDelayMs ?? FIRST_CHECK_DELAY_MS);
-  first.unref?.();
-  // A short tick that only looks at the clock: changing the interval applies without a restart.
-  const timer = setInterval(tick, deps.tickMs ?? 300_000);
-  timer.unref?.();
-  return () => { clearTimeout(first); clearInterval(timer); };
+export function refreshSelectedCliVersions(): Promise<void> {
+  return refreshCliVersions(undefined, { only: isSelectedProvider, enabled: () => false });
 }
 
-/** A list read before any check ran starts one, without waiting for it. */
+/** A list read before any read ran starts one, without waiting for it. */
 export function ensureCliVersionsChecked(): void {
-  if (lastCheckAt === 0 && !running) void refreshCliVersions().catch(() => { /* logged per CLI */ });
+  if (lastCheckAt === 0 && !running) void refreshSelectedCliVersions().catch(() => { /* logged per CLI */ });
 }
 
 export function resetCliVersionsForTests(): void {

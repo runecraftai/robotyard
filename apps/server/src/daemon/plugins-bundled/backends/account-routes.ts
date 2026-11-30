@@ -33,10 +33,11 @@ import { requireAuth, viewerFromRequest, forbidden, type DbViewer } from '../../
 import { requireProviderAccess } from '../../users/provider-access.js';
 import {
   BackendAccountConflictError, accountInstance, createBackendAccount, deleteBackendAccount, getBackendAccountFor,
-  grantBackendAccount, listBackendAccountGrants, listBackendAccountsFor, renameBackendAccount,
+  grantBackendAccount, listBackendAccountGrants, listBackendAccounts, listBackendAccountsFor, renameBackendAccount,
   revokeBackendAccountGrant, setBackendAccountStatus, type BackendAccountRow,
 } from '../../backends/accounts.js';
 import { backendTakesAccounts, profileServes } from '../../backends/registry.js';
+import { isSelectedProvider } from '@robotyard/contracts';
 import type { SecretTarget } from '../../secrets/resolve.js';
 import { clearBackendCooldown, isBackendCoolingDown } from '../../backend-fallback.js';
 import { backendCatalog, tryDefaultBackendName } from '../../backends/index.js';
@@ -177,6 +178,13 @@ export function registerAccountRoutes(router: Router): void {
     }
     if (!backendTakesAccounts(parsed.data.backend)) {
       return void res.status(400).json(apiError('backend_takes_no_accounts', `backend ${parsed.data.backend} does not take subscription accounts`, { backend: parsed.data.backend }));
+    }
+    // The day-one lane holds ONE account per provider per owner (door 4): a second
+    // node for the same backend and owner is the Surface's `409 backend_account_conflict`,
+    // never a silent second subscription.
+    if (isSelectedProvider(parsed.data.backend) && listBackendAccounts(parsed.data.backend).some((row) => row.owner_user_id === owner)) {
+      return void res.status(409).json(apiError('backend_account_conflict',
+        `an account of ${parsed.data.backend} already exists: sign that one in`));
     }
     try {
       const row = createBackendAccount({ backend: parsed.data.backend, name: parsed.data.name, ownerUserId: owner, createdBy: viewer.id });
