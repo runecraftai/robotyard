@@ -72,6 +72,28 @@ test('nothing chosen yet reads as null', async () => {
   assert.equal(r.json.profile, null);
 });
 
+test('a refused write leaves the earlier answer in place, for both rows', async () => {
+  assert.equal((await call('PUT', asOwner, { profile: 'automation' })).status, 200);
+  assert.equal((await call('PUT', asOwner, { usageKind: 'team' }, '/api/onboarding/usage-kind')).status, 200);
+  const before = await call('GET', asOwner);
+  const beforeUsage = await call('GET', asOwner, undefined, '/api/onboarding/usage-kind');
+
+  // Wrong literal, an extra key, and a body over the route's 256 bytes.
+  assert.equal((await call('PUT', asOwner, { profile: 'hacker' })).status, 400);
+  assert.equal((await call('PUT', asOwner, { profile: 'developer', extra: 1 })).status, 400);
+  const tooLarge = { profile: 'developer', pad: 'x'.repeat(300) };
+  const over = await call('PUT', asOwner, tooLarge);
+  assert.equal(over.status, 413);
+  assert.equal(over.json.error, 'too_large');
+  assert.equal((await call('PUT', asOwner, { usageKind: 'enterprise' }, '/api/onboarding/usage-kind')).status, 400);
+
+  const after = await call('GET', asOwner);
+  const afterUsage = await call('GET', asOwner, undefined, '/api/onboarding/usage-kind');
+  assert.equal(after.json.profile, before.json.profile);
+  assert.equal(after.json.at, before.json.at);
+  assert.equal(afterUsage.json.usageKind, beforeUsage.json.usageKind);
+});
+
 test('only the three known profiles are stored', async () => {
   assert.equal((await call('PUT', asAgent, { profile: 'hacker' })).status, 400);
   assert.equal((await call('PUT', asAgent, { profile: 'developer', extra: 1 })).status, 400);

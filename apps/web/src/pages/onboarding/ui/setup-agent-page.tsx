@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate } from '@tanstack/react-router';
 
 import { sessionQuery } from '../../session/index.ts';
-import { capabilitiesQuery, mainAgentQuery } from '../index.ts';
+import { capabilitiesQuery, mainAgentQuery, onboardingProfileQuery } from '../index.ts';
+import { agentViewFor } from '../onboarding-profile.ts';
 
 import { AgentStep } from './agent-step.tsx';
 
@@ -22,6 +23,7 @@ export function SetupAgentPage() {
   const signedIn = session.data?.user != null;
   const capabilities = useQuery(capabilitiesQuery(signedIn));
   const main = useQuery(mainAgentQuery(signedIn));
+  const profile = useQuery(onboardingProfileQuery(signedIn));
   if (session.isPending || session.data === undefined) {
     return (
       <section className="ry-column" aria-busy="true">
@@ -58,5 +60,11 @@ export function SetupAgentPage() {
       </section>
     );
   }
-  return <AgentStep mode="recovery" onDone={() => void navigate({ to: '/bots' })} />;
+  return (
+    <AgentStep
+      mode="recovery"
+      recommendedView={agentViewFor(profile.data?.profile ?? null)}
+      onDone={() => void navigate({ to: '/bots' })}
+    />
+  );
 }

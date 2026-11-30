@@ -11,6 +11,8 @@ import {
   saveAgentConfigMutation,
 } from '../index.ts';
 
+import type { AgentCreationView } from '../onboarding-profile.ts';
+
 export type AgentStepMode = 'onboarding' | 'recovery';
 
 /**
@@ -20,7 +22,16 @@ export type AgentStepMode = 'onboarding' | 'recovery';
  * leaves the same named seat open for another try, with the daemon's
  * `configured` marker still unset and the welcome still closed (AD-013).
  */
-export function AgentStep({ mode, onDone }: { mode: AgentStepMode; onDone: () => void }) {
+export function AgentStep({
+  mode,
+  onDone,
+  recommendedView = 'sheet',
+}: {
+  mode: AgentStepMode;
+  onDone: () => void;
+  /** The view the saved profile recommends. S2 opens the existing Sheet; S3 renders the three. */
+  recommendedView?: AgentCreationView;
+}) {
   const main = useQuery(mainAgentQuery());
   const catalog = useQuery(providerCatalogQuery());
   const rename = useMutation(renameMainAgentMutation());
@@ -88,7 +99,7 @@ export function AgentStep({ mode, onDone }: { mode: AgentStepMode; onDone: () =>
   }
 
   return (
-    <section className="ry-column" data-onboarding-step="agent" data-agent-mode={mode}>
+    <section className="ry-column" data-onboarding-step="agent" data-agent-mode={mode} data-recommended-view={recommendedView}>
       <h1 className="ry-title">Configure your agent</h1>
       <p className="ry-subtitle">
         {mode === 'recovery'

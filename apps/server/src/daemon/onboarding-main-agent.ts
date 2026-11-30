@@ -26,7 +26,8 @@ import { getAgent, loadConfig, loadSoul, patchAgentConfig, renameAgent } from '.
 import { accountConfigDir, accountInstance, getBackendAccount, listBackendAccounts } from './backends/accounts.js';
 import { hostSignInHeld } from './backends/host-sign-in.js';
 import { isAccountInstanceId, splitBackendInstance } from './backends/instance-id.js';
-import { defaultBackendName } from './backends/index.js';
+import { backendCatalog, defaultBackendName } from './backends/index.js';
+import { usableProviders } from './backends/usable.js';
 import { hostSignInKept } from './backends/registry.js';
 import { SELECTED_PROVIDER, isSelectedProvider } from '@robotyard/contracts';
 import { findAgentFolder } from './agent-config.js';
@@ -134,6 +135,36 @@ export function setupLaneSignIn(backend: string | null | undefined): { dir: stri
     return existsSync(join(dir, 'auth.json')) ? { dir } : null;
   }
   return hostSignInKept(backend) ? hostSignInHeld(backend) : null;
+}
+
+/**
+ * The one provider account the composed browser's configuration write may
+ * proceed on: the caller's OWN account of the selected lane, active, signed in
+ * through RobotYard's private root, on a binary the existing resolver finds, and
+ * listing at least one model for exactly that instance.
+ *
+ * No instance account, no grant and no host sign-in stands in: another owner's
+ * subscription is never bound into someone's seat, and a discovered executable
+ * or a remembered model string proves nothing (criterion 6, door 4).
+ */
+export type OwnedLaneAccount = { instance: string; model: string };
+
+export function ownedLaneAccountForSetup(ownerUserId: string | null): OwnedLaneAccount | null {
+  if (ownerUserId === null) return null;
+  if (!usableProviders().includes(SELECTED_PROVIDER)) return null;
+  const catalog = backendCatalog();
+  for (const row of listBackendAccounts(SELECTED_PROVIDER)) {
+    if (row.owner_user_id !== ownerUserId) continue;
+    if (row.backend !== SELECTED_PROVIDER || row.status !== 'active') continue;
+    if (row.identity_key === null) continue;
+    const instance = accountInstance(row);
+    if (setupLaneSignIn(instance) === null) continue;
+    const entry = catalog.find((backend) => backend.id === instance && backend.account?.id === row.id);
+    const model = entry?.models.find((candidate) => typeof candidate.slug === 'string' && candidate.slug.trim() !== '')?.slug ?? null;
+    if (entry === undefined || model === null) continue;
+    return { instance, model };
+  }
+  return null;
 }
 
 /**
