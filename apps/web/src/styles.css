@@ -920,7 +920,7 @@ body {
   width: 100%;
   flex-direction: column;
   align-items: center;
-  margin-top: 26px;
+  margin-top: 18px;
 }
 
 .ry-usage-title {
@@ -931,7 +931,7 @@ body {
 }
 
 .ry-usage-subtitle {
-  margin: 6px 0 16px;
+  margin: 4px 0 10px;
   font-size: 13px;
   color: var(--ry-muted);
 }

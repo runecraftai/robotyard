@@ -72,13 +72,14 @@ export function AccountStep({ draft, onChange, scheme, onDone, onBack, shown, on
     button.current?.focus();
   };
 
-  const reveal = (button: RefObject<HTMLButtonElement | null>, id: string): ReactElement => (
+  const reveal = (button: RefObject<HTMLButtonElement | null>, id: string, field: string): ReactElement => (
     <button
       ref={button}
       type="button"
       className="ry-reveal"
       aria-pressed={shown}
       aria-controls={id}
+      aria-label={`${shown ? 'Hide' : 'Show'} the ${field} password`}
       onClick={() => toggle(button)}
     >
       {shown ? t('onboarding.account.revealHide') : t('onboarding.account.revealShow')}
@@ -157,7 +158,7 @@ export function AccountStep({ draft, onChange, scheme, onDone, onBack, shown, on
                 value={draft.password}
                 onChange={set('password')}
               />
-              {reveal(firstReveal, 'account-password')}
+              {reveal(firstReveal, 'account-password', 'account')}
             </div>
           </div>
           <div className="ry-field">
@@ -174,7 +175,7 @@ export function AccountStep({ draft, onChange, scheme, onDone, onBack, shown, on
                 value={draft.confirm}
                 onChange={set('confirm')}
               />
-              {reveal(secondReveal, 'account-confirm')}
+              {reveal(secondReveal, 'account-confirm', 'confirmation')}
             </div>
           </div>
           {needsToken && (
