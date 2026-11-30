@@ -1,3 +1,5 @@
+import type { ProviderLoginView } from '@robotyard/contracts';
+
 import { request } from '../../../shared/api/index.ts';
 
 /**
@@ -5,17 +7,9 @@ import { request } from '../../../shared/api/index.ts';
  * The daemon runs it in the account's RobotYard-owned root and returns the
  * interactive hints only; no credential ever reaches this browser.
  */
-export type LoginState = 'starting' | 'waiting' | 'connected' | 'failed' | 'cancelled';
+export type LoginState = ProviderLoginView['state'];
 
-export type LoginAnswer = {
-  login: {
-    state: LoginState;
-    verificationUrl?: string;
-    userCode?: string;
-    expiresAt?: string;
-    reason?: string;
-  };
-};
+export type LoginAnswer = { login: ProviderLoginView };
 
 export function startProviderLogin(accountId: string): Promise<LoginAnswer> {
   return request<LoginAnswer>(`/api/backends/accounts/${encodeURIComponent(accountId)}/login`, {

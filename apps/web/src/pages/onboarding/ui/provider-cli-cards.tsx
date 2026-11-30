@@ -1,0 +1,60 @@
+/**
+ * The provider inventory, as the subscription card shows it (the source's
+ * `provider-cli-cards.tsx`, built-in branch only): one row per CLI the daemon
+ * declares, its real installed/ready state, and one Check control for the
+ * selected lane. No installer, no update probe, no provider menu and no host
+ * sign-in dialog travel with it.
+ *
+ * A row outside the approved lane stays visible and is marked unavailable: this
+ * build starts none of its programs, so offering a button would be a promise it
+ * cannot keep.
+ */
+import type { ReactElement } from 'react';
+
+import { SELECTED_PROVIDER, isSelectedProvider, type ProviderCliCard, type ProviderCliInventory } from '@robotyard/contracts';
+
+export function ProviderCliCards({
+  inventory,
+  checking,
+  onCheck,
+}: {
+  inventory: ProviderCliInventory | undefined;
+  checking: boolean;
+  onCheck: () => void;
+}): ReactElement {
+  const rows: ProviderCliCard[] = inventory?.backends ?? [];
+  return (
+    <section className="ry-cli-cards" aria-label="Provider tools" data-provider-clis>
+      <div className="ry-cli-head">
+        <span className="ry-choice-title">The tools on this machine</span>
+        <button type="button" className="ry-button-quiet" data-provider-check onClick={onCheck} disabled={checking}>
+          {checking ? 'Checking…' : 'Check'}
+        </button>
+      </div>
+      {rows.length === 0 ? (
+        <p className="ry-choice-detail">No provider tool was found yet.</p>
+      ) : (
+        rows.map((row) => {
+          const lane = isSelectedProvider(row.provider);
+          return (
+            <div key={row.provider} className="ry-cli-row" data-cli={row.provider} data-lane={lane ? 'selected' : 'other'}>
+              <span className="ry-choice-title">{row.label || row.name || row.provider}</span>
+              <span className="ry-cli-state" data-cli-state={!row.installed ? 'missing' : row.ready ? 'ready' : 'signed-out'}>
+                {!row.installed
+                  ? 'Not installed'
+                  : lane
+                    ? row.ready
+                      ? 'Installed · RobotYard account signed in'
+                      : 'Installed · account not signed in'
+                    : 'Installed · not available in this version'}
+              </span>
+            </div>
+          );
+        })
+      )}
+      <p className="ry-hint">
+        Only {SELECTED_PROVIDER} is offered by this build. Checking reads the local tool only: no vendor is contacted.
+      </p>
+    </section>
+  );
+}

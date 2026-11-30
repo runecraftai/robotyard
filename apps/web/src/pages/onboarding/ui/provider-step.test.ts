@@ -34,6 +34,12 @@ describe('the provider card readiness', () => {
       .toEqual({ kind: 'no-model', accountId: 'a-1' });
   });
 
+  it('uses the daemon default only while it is one of the listed models', () => {
+    const accounts = [account()];
+    const unlisted = { id: 'codex@a-1', defaultModel: 'gpt-9', models: [{ id: 'gpt-5.5' }, { id: 'gpt-5.6' }] };
+    expect(providerReadiness({ accounts, catalog: [unlisted] })).toEqual({ kind: 'ready', accountId: 'a-1', model: 'gpt-5.5' });
+  });
+
   it('is ready with the catalogue model only when account, sign-in and model all hold', () => {
     const accounts = [account()];
     expect(providerReadiness({ accounts, catalog: [codex] }))
