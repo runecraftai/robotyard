@@ -29,7 +29,6 @@ export function LoginPage(): ReactElement {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
-  const error = signIn.error;
   const needsSetup = session.data?.needsSetup === true;
 
   const submit = async (event: { preventDefault: () => void }): Promise<void> => {
@@ -104,11 +103,6 @@ export function LoginPage(): ReactElement {
               {signIn.isPending ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
-          {error instanceof ApiError && error.status === 401 && (
-            <p className="ry-login-error" role="status">
-              The email and password did not match.
-            </p>
-          )}
           <p className="ry-note ry-note-left">
             There is no password email: this account is local. If you lost the password, run{' '}
             <code>robot user reset-password &lt;email-or-id&gt;</code> in a terminal on this machine.
