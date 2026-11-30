@@ -125,13 +125,19 @@ if (unit === 'u1') {
   ok('u1.language.drag', (await page.locator('[role="option"][aria-selected="true"]').count()) === 1);
 
   // A locale chunk that fails keeps the readable language and may be retried.
-  const before = await page.locator('h1').first().innerText();
+  // A reload starts from the stored language, so the aborted chunk is the only
+  // one that could change the text fast enough for this assertion.
   await page.route(/\/assets\/(fr|de|es|it|ja|ko|nl|pl|pt-br|zh-cn)-[^/]+\.js/, (route) => route.abort());
-  await roller.focus();
+  await page.reload({ waitUntil: 'load' });
+  await waitStep('splash');
+  const before = await page.locator('h1').first().innerText();
+  await page.locator('[role="listbox"]').focus();
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(500);
   ok('u1.language.failure.keeps', (await page.locator('h1').first().innerText()) === before, 'a failed chunk never replaces the text');
   await page.unroute(/\/assets\/(fr|de|es|it|ja|ko|nl|pl|pt-br|zh-cn)-[^/]+\.js/);
+  await page.reload({ waitUntil: 'load' });
+  await waitStep('splash');
 
   // 24: Continue scatters for 650 ms and lands on the local account.
   const t0 = Date.now();
@@ -173,20 +179,24 @@ if (unit === 'u1') {
   ok('u1.account.created', statuses.some((line) => line.startsWith('POST /api/auth/setup 201')), JSON.stringify(statuses));
   ok('u1.no-inbox', (await page.getByText(/Check your inbox/i).count()) === 0);
 
-  // 35: V8 — the wordmark and the local recovery, no emailed CTA.
-  await page.goto(`${base}/login`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
-  const wordmark = page.getByRole('img', { name: 'RobotYard' });
-  ok('u1.login.wordmark', (await wordmark.count()) === 1);
-  await page.locator('#login-email').fill('ada@example.com');
-  await page.locator('#login-password').fill('wrong-password');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.waitForTimeout(800);
-  ok('u1.login.refused', (await page.locator('[data-login-status]').innerText()).includes('do not match') || (await page.getByText(/did not match/).count()) > 0);
-  ok('u1.login.local-recovery', (await page.getByText(/reset-password/).count()) > 0);
-  ok('u1.login.no-forgot', (await page.getByRole('button', { name: /forgot/i }).count()) === 0);
-  await shot('login');
-  await aria('login');
+  // 35: V8 — a fresh browser with no cookie, so the sign-in screen is the one shown.
+  const anonymous = await browser.newContext({
+    viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'en-US', colorScheme: 'dark',
+  });
+  const login = await anonymous.newPage();
+  await login.goto(`${base}/login`, { waitUntil: 'load' });
+  await login.waitForTimeout(800);
+  ok('u1.login.wordmark', (await login.getByRole('img', { name: 'RobotYard' }).count()) === 1);
+  await login.locator('#login-email').fill('ada@example.com');
+  await login.locator('#login-password').fill('wrong-password');
+  await login.getByRole('button', { name: 'Sign in' }).click();
+  await login.waitForTimeout(900);
+  ok('u1.login.refused', (await login.getByText(/do not match|did not match/i).count()) > 0, await login.locator('[data-login-status]').innerText());
+  ok('u1.login.local-recovery', (await login.getByText(/reset-password/).count()) > 0);
+  ok('u1.login.no-forgot', (await login.getByRole('button', { name: /forgot/i }).count()) === 0);
+  await login.screenshot({ path: join(out, 'shots', `${unit}-login.png`), animations: 'disabled' });
+  writeFileSync(join(out, `${unit}-login.aria.yml`), await login.locator('body').ariaSnapshot(), 'utf8');
+  await anonymous.close();
 }
 
 if (unit !== 'u1') {
