@@ -71,10 +71,45 @@ const waitStep = async (name) => {
 };
 const continueButton = () => page.getByRole('button', { name: /^Continue$/ }).first();
 
+/** The local account, when this home still shows the entry (a fresh run). */
+async function ensureAccount() {
+  if ((await page.locator('[data-onboarding-step="splash"]').count()) > 0) {
+    await continueButton().click();
+    await waitStep('account');
+  }
+  if ((await page.locator('[data-onboarding-step="account"]').count()) === 0) return;
+  await page.locator('#account-name').fill('Ada');
+  await page.locator('#account-email').fill(process.env.S2_EMAIL ?? 'ada@example.com');
+  await page.locator('#account-password').fill(process.env.S2_PASSWORD ?? '12345678');
+  await page.locator('#account-confirm').fill(process.env.S2_PASSWORD ?? '12345678');
+  await page.getByRole('button', { name: 'Create my account' }).click();
+  await page.waitForTimeout(1500);
+}
+
+/** The background step, on a machine with the supervisor stand-ins. */
+async function ensureBackground() {
+  for (let i = 0; i < 30; i += 1) {
+    if ((await page.locator('[data-onboarding-step="background"]').count()) > 0) break;
+    // Already past it (a signed-in home with a registered unit): nothing to do.
+    if ((await page.locator('[data-onboarding-step="provider"], [data-provider-view]').count()) > 0) return;
+    await page.waitForTimeout(300);
+  }
+  if ((await page.locator('[data-onboarding-step="background"]').count()) === 0) return;
+  await page.locator('[data-session-mode="session"]').click();
+  await page.waitForTimeout(3500);
+}
+
+async function ensureProvider() {
+  await ensureAccount();
+  await ensureBackground();
+  await waitStep('provider');
+}
+
 await page.goto(`${base}/onboarding`, { waitUntil: 'load' });
-await waitStep('splash');
+await page.waitForTimeout(800);
 
 if (unit === 'u1') {
+  await waitStep('splash');
   // V1: the splash, the heaps and the roller are the source's, not a fixed screen.
   const roller = page.locator('[role="listbox"]');
   ok('u1.splash.step', (await step()) === 'splash');
@@ -199,22 +234,8 @@ if (unit === 'u1') {
   await anonymous.close();
 }
 
-if (unit !== 'u1') {
-  // A signed-in walk starts from the log-in screen; the flow resumes the
-  // unfinished step from the daemon's own answers.
-  const signedIn = (await page.locator('[data-onboarding-step="splash"]').count()) === 0;
-  if (!signedIn) {
-    await page.goto(`${base}/login`, { waitUntil: 'load' });
-    await page.locator('#login-email').fill(process.env.S2_EMAIL ?? 'ada@example.com');
-    await page.locator('#login-password').fill(process.env.S2_PASSWORD ?? '12345678');
-    await page.getByRole('button', { name: 'Sign in' }).click();
-    await page.waitForTimeout(1500);
-    await page.goto(`${base}/onboarding`, { waitUntil: 'load' });
-  }
-  await page.waitForTimeout(1000);
-}
-
 if (unit === 'u2') {
+  await ensureAccount();
   await waitStep('background');
   ok('u2.background.rows', (await page.locator('[data-session-mode]').count()) === 2);
   ok('u2.background.no-selection', (await page.locator('[data-session-mode][aria-current="true"]').count()) === 0, 'nothing is preselected');
@@ -243,7 +264,17 @@ if (unit === 'u2') {
 }
 
 if (unit === 'u3' || unit === 'u4') {
+  await ensureProvider();
   if (unit === 'u3') {
+    // Provider first when the walk arrives there: the plan branch, then the
+    // explicit exploration path when no account is usable.
+    if ((await page.locator('[data-provider-view="fork"]').count()) > 0) {
+      await page.locator('[data-choice="plan"]').click();
+      await page.waitForTimeout(1200);
+      const anyway = page.locator('[data-provider-anyway]');
+      if ((await anyway.count()) > 0) await anyway.click();
+      else await page.locator('[data-continue]').click();
+    }
     await waitStep('profile');
     ok('u3.profile.rows', (await page.locator('[data-profile]').count()) === 3);
     ok('u3.profile.no-recommendation-before', (await page.locator('[aria-pressed="true"][data-profile]').count()) === 0);
