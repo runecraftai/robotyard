@@ -63,7 +63,7 @@ import type { ExecResult } from './host/types.js';
 
 /** Named gestures. Anything else is refused before it reaches a process. */
 export type OnboardingAction =
-  /** `mode`: the onboarding's answer to "keep running when logged out?", recorded before the install. */
+  /** `mode`: the onboarding's answer to "keep running when logged out?", recorded after a successful registration. */
   | { action: 'install-service'; mode?: ServiceSessionMode }
   | { action: 'service-status' }
   | { action: 'install-binary'; name: string }
@@ -486,10 +486,6 @@ let installInFlight: Promise<OnboardingResult> | undefined;
 async function installOnboardingService(mode?: ServiceSessionMode): Promise<OnboardingResult> {
   try {
     const opts = serviceOptsFromEnvironment();
-    // Recorded first: the desktop's upgrade runner reads it again at every
-    // update. Also passed with the install: an answer given now is applied
-    // even where it undoes what the machine had (Linux lingering already on).
-    if (mode && sessionModeSupported(opts.platform)) writeServiceSessionMode(opts.timonHome, mode);
     const install: ServiceOpts = mode && sessionModeSupported(opts.platform) ? { ...opts, sessionMode: mode } : opts;
     // Not refused here: a release-candidate test on a throwaway home has to get
     // through onboarding. Its script removes the service at the end (#464).
@@ -497,9 +493,33 @@ async function installOnboardingService(mode?: ServiceSessionMode): Promise<Onbo
     if (temporary) console.warn(`[onboarding] ${temporary.lines.join(' ')}`);
     const refused = foreignServiceRefusal(install, config().daemon.installDir);
     if (refused) return refused;
-    return await installWithRuntime(install, config().daemon.installDir, (o) => runInstallService(o));
+    const result = await installWithRuntime(install, config().daemon.installDir, (o) => runInstallService(o));
+    // The mode is recorded only once the unit is REGISTERED, and the machine's
+    // own status is the readiness gate from then on — never this file. Writing
+    // it before an install that failed left a "choice" on a machine with no
+    // service, and the old page trusted it (R25).
+    if (result.installed === true && mode && sessionModeSupported(opts.platform)) writeServiceSessionMode(opts.timonHome, mode);
+    return result;
   } catch (error) {
     return { ok: false, installed: false, lines: [], command: null, reason: (error as Error).message };
+  }
+}
+
+/**
+ * Whether this machine has the day-one service: an own, registered unit whose
+ * off-session answer the supervisor actually read. `installed` alone is the
+ * registration (which is what a restart needs); `offSession` proves the machine
+ * looked at the enablement, and `null` is not evidence of a working unit.
+ *
+ * Used by the composed browser's setup precondition (the daemon's own route),
+ * never by the CLI's setup, whose behaviour is unchanged.
+ */
+export function registeredSessionService(): boolean {
+  try {
+    const res = statusService(serviceOptsFromEnvironment());
+    return res.installed === true && (res.offSession === false || res.offSession === true);
+  } catch {
+    return false;
   }
 }
 
