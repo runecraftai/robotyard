@@ -594,6 +594,9 @@ describe('the gateway', () => {
     expect(bad.status).toBe(400);
     expect(seen.length).toBe(before);
 
+    // The daemon stores the account's row and answers `{prefs:{scheme,…}}`; the
+    // browser's contract is the chosen scheme alone.
+    answer({ prefs: { scheme: 'light', theme: 'theme-robotyard', layout: '@robotyard/ui-layout' } });
     const prefs = await relay('/api/prefs', {
       method: 'PUT',
       headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },

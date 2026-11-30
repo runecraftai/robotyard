@@ -369,7 +369,14 @@ const RELAYED: readonly Relayed[] = [
   {
     methods: ['PUT'], path: /^\/api\/prefs$/, query: [],
     body: { keys: ['scheme'], required: ['scheme'], types: { scheme: 'string' }, values: { scheme: ['light', 'dark'] } },
-    project: (body) => ({ scheme: isObject(body) && body.scheme === 'light' ? 'light' : 'dark' }),
+    // The daemon answers the account's whole preference row (`{prefs:{scheme,…}}`);
+    // the browser reads the scheme only. A body without it keeps the documented
+    // answer shape and reads as the default rather than inventing "light".
+    project: (body) => {
+      const prefs = isObject(body) && isObject(body.prefs) ? body.prefs : null;
+      const scheme = prefs?.scheme ?? (isObject(body) ? body.scheme : null);
+      return { scheme: scheme === 'light' ? 'light' : 'dark' };
+    },
   },
   {
     methods: ['GET'], path: /^\/api\/capabilities$/, query: [],
