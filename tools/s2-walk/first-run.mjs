@@ -73,9 +73,10 @@ const continueButton = () => page.getByRole('button', { name: /^Continue$/ }).fi
 
 /** The owning session, when this browser has none: each unit runs in its own context. */
 async function ensureSignedIn() {
-  const me = await page.evaluate(() =>
-    fetch('/api/auth/me', { credentials: 'include' }).then((response) => response.json()).catch(() => null),
-  );
+  // The context's request shares the browser's cookie jar: no `fetch` in this
+  // tool (the repository's lint rule reserves it for a slice's api/ segment).
+  const answer = await context.request.get(`${base}/api/auth/me`).catch(() => null);
+  const me = answer !== null && answer.ok() ? await answer.json().catch(() => null) : null;
   if (me?.user) return;
   await page.goto(`${base}/login`, { waitUntil: 'load' });
   await page.waitForTimeout(600);
@@ -310,9 +311,10 @@ if (unit === 'u3' || unit === 'u4') {
     ok('u3.profile.rows', (await page.locator('[data-profile]').count()) === 3);
     // The highlight is the endpoint's saved value, not the click: on a re-entry it
     // may already hold an answer from an earlier unit, and that is the point.
-    const savedProfile = await page.evaluate(() =>
-      fetch('/api/onboarding/profile', { credentials: 'include' }).then((response) => response.json()).then((body) => body.profile).catch(() => null),
-    );
+    const savedAnswer = await context.request.get(`${base}/api/onboarding/profile`).catch(() => null);
+    const savedProfile = savedAnswer !== null && savedAnswer.ok()
+      ? (await savedAnswer.json().catch(() => null))?.profile ?? null
+      : null;
     const pressedProfile = await page.locator('[data-profile][aria-pressed="true"]').first().getAttribute('data-profile').catch(() => null);
     ok('u3.profile.restored', savedProfile === null ? pressedProfile === null : pressedProfile === savedProfile, `saved=${savedProfile} pressed=${pressedProfile}`);
     await page.locator('[data-profile="developer"]').click();
