@@ -19,10 +19,12 @@ export type OnboardingShellProps = {
   dots: readonly DotState[] | null;
   canGoBack: boolean;
   onBack?: () => void;
+  /** The splash fills the stage with its heap: the column is not centred by the shell. */
+  bare?: boolean;
   children: ReactNode;
 };
 
-export function OnboardingShell({ step, dots, canGoBack, onBack, children }: OnboardingShellProps): ReactElement {
+export function OnboardingShell({ step, dots, canGoBack, onBack, bare = false, children }: OnboardingShellProps): ReactElement {
   const currentDot = dots === null ? -1 : dots.indexOf('current');
   return (
     <div className="ry-onboarding" data-onboarding-shell={step}>
@@ -48,7 +50,7 @@ export function OnboardingShell({ step, dots, canGoBack, onBack, children }: Onb
       <div className="ry-onboarding-controls">
         <SchemeSwitch />
       </div>
-      <main className="ry-stage">{children}</main>
+      <main className={bare ? 'ry-stage ry-stage-bare' : 'ry-stage'}>{children}</main>
     </div>
   );
 }
