@@ -91,7 +91,10 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
   const model = planContinue(readiness, readFailed);
   const connected = attempt?.state === 'connected';
   const terminal = attempt !== undefined && (attempt.state === 'failed' || attempt.state === 'cancelled');
-  const answered = terminal || connected || readFailed || refusal !== null;
+  // "Anyway" appears once the screen has a real non-ready answer — not while the
+  // reads are still in flight, and not while a verification could still succeed.
+  const loaded = !accounts.isPending && !catalog.isPending && !inventory.isPending;
+  const answered = loaded && status !== 'ready';
 
   // The sign-in turned `connected`: every attempt re-reads the three facts, once,
   // and the card shows ready only when THOSE answers say so.

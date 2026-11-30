@@ -53,7 +53,7 @@ export function SplashStep({ onDone }: { onDone: () => void }): ReactElement {
   return (
     <OnboardingShell step="splash" dots={null} canGoBack={false} styleSwitch bare>
       <MascotAvalanche ref={avalanche} className="ry-avalanche" />
-      <div className="ry-splash-column">
+      <div className="ry-splash-column" data-onboarding-step="splash">
         <h1 className="ry-splash-title">{t('onboarding.splash.title')}</h1>
         <p className="ry-splash-subtitle">{t('onboarding.splash.subtitle')}</p>
         <div ref={roller} className="ry-splash-roller">

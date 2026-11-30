@@ -234,7 +234,7 @@ export function OnboardingPage() {
   // answer (Continue, or the readiness the page loaded with); it opens the
   // Profile, and the Profile's Continue is what writes the configuration —
   // never the sheet, and never a skip of it (R7).
-  if (providerModel === null || screen === 'provider') {
+  if (screen === 'provider') {
     return (
       <ProviderStep
         onReady={(model) => {
@@ -263,7 +263,7 @@ export function OnboardingPage() {
     }
   };
 
-  if (screen === 'profile' && configuring === 'idle' && !configurationWritten) {
+  if (screen === 'profile' && configuring === 'idle' && !configurationWritten && !blockedProvider) {
     return (
       <OnboardingShell step="profile" dots={progressDots('profile')} canGoBack onBack={() => setScreen('provider')}>
         <ProfileStep
