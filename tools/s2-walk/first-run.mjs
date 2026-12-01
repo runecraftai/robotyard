@@ -202,7 +202,7 @@ if (unit === 'u1') {
   ok('u1.splash.grab-hint', (await page.locator('[data-grab-hint]').count()) === 1, "the source's own hint line is shown");
   const title0 = await page.locator('h1').first().innerText();
   await shot('splash-3d');
-  await aria('splash');
+  await aria('splash-3d');
 
   // 23: the 3D/2D switch repaints the heap and never advances.
   const style3d = page.locator('[data-mascot-style="3d"]');
@@ -216,6 +216,7 @@ if (unit === 'u1') {
   const flat = await heapProbe();
   ok('u1.style.still-drawn', flat.drawn && flat.colours >= 4, `the flat heap is still drawn (${flat.colours} colours)`);
   await shot('splash-2d');
+  await aria('splash-2d');
   await style3d.click();
   await page.waitForTimeout(250);
 
