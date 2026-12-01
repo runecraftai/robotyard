@@ -33,15 +33,20 @@ jobs:
       - name: provenance allowlist
         run: node tools/source-provenance/check.mjs --base origin/${{ github.base_ref || 'main' }}
 
-      # The gate must actually reject: a deliberately unlisted product path fails,
-      # and a listed one passes, so a broken check cannot pass by saying nothing.
+      # The gate must actually reject: an import that reaches an unlisted source
+      # fails even though no changed path names that source, and a listed import
+      # passes, so a broken check cannot pass by saying nothing.
       - name: provenance allowlist fails closed
         run: |
-          if node tools/source-provenance/check.mjs --file apps/web/src/pages/onboarding/ui/__provenance_probe__.tsx; then
-            echo 'the allowlist accepted an unlisted product path'
+          node tools/source-provenance/check.mjs --file apps/web/src/pages/onboarding/ui/style-switch.tsx
+          printf 'export const provenanceProbe = 1;\n' > apps/web/src/pages/onboarding/ui/provenance-probe.ts
+          printf '\nimport "./provenance-probe.ts";\n' >> apps/web/src/pages/onboarding/ui/splash-step.tsx
+          if node tools/source-provenance/check.mjs --file apps/web/src/pages/onboarding/ui/splash-step.tsx; then
+            echo 'the allowlist accepted a reached but unlisted source'
             exit 1
           fi
-          node tools/source-provenance/check.mjs --file apps/web/src/pages/onboarding/ui/style-switch.tsx
+          git checkout -- apps/web/src/pages/onboarding/ui/splash-step.tsx
+          rm apps/web/src/pages/onboarding/ui/provenance-probe.ts
 
       - name: prepare server tests
         run: bun run --cwd apps/server build
