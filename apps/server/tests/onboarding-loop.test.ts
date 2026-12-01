@@ -371,14 +371,17 @@ test('the gateway refuses an unlisted API path and a wrong method on a listed on
 test('the provider card is not ready without a RobotYard account, whatever the machine offers', async () => {
   const accounts = await browser('/api/backends/accounts', { cookie });
   const catalog = await browser('/api/backends/catalog', { cookie });
+  const inventory = await browser('/api/host/provider-clis', { cookie });
 
   assert.equal(accounts.status, 200);
   const listed = accounts.body as { accounts: ProviderAccount[] };
   assert.deepEqual(listed.accounts, []);
   const models = (catalog.body as { backends: { models: unknown[] }[] }).backends;
-  // The projected catalogue the browser reads, passed straight to the card: no
-  // account means no readiness, whatever the machine has installed.
-  assert.equal(providerReadiness({ accounts: listed.accounts, catalog: models }).kind, 'no-account');
+  // The projected catalogue and the projected inventory the browser reads, passed
+  // straight to the card: no account means no readiness, whatever the machine has
+  // installed and whichever tool the daemon resolves on its own PATH.
+  const tools = inventory.body as Parameters<typeof providerReadiness>[0]['inventory'];
+  assert.equal(providerReadiness({ accounts: listed.accounts, catalog: models, inventory: tools }).kind, 'no-account');
 });
 
 test('the configuration write lands on the fresh home, and the seat is not configured yet', async () => {
