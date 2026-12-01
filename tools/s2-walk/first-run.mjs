@@ -32,8 +32,26 @@ mkdirSync(join(out, 'shots'), { recursive: true });
 
 const loginPattern = /\/api\/backends\/accounts\/[^/]+\/login\?attemptId=/;
 
+/**
+ * The attempt's identity is the daemon's (R1): the browser asks for one before
+ * every start. For the walk's synthetic account `a-1` the walk is that daemon,
+ * once per page; a real account still reaches the real one.
+ */
+const issuePattern = /\/api\/backends\/accounts\/a-1\/login\/attempt$/;
+const issuing = new WeakSet();
+async function routeIssue(target) {
+  if (issuing.has(target)) return;
+  issuing.add(target);
+  await target.route(issuePattern, (route) => route.fulfill({
+    status: 201,
+    contentType: 'application/json',
+    json: { attempt: { attemptId: `${Date.now()}.${crypto.randomUUID()}` } },
+  }));
+}
+
 /** Each synthetic acknowledgment belongs to the attempt the browser asked for. */
-function routeLogin(target, handle) {
+async function routeLogin(target, handle) {
+  await routeIssue(target);
   return target.route(loginPattern, (route) => {
     const request = route.request();
     const attemptId = new URL(request.url()).searchParams.get('attemptId');
@@ -789,6 +807,23 @@ if (unit === 'u3' || unit === 'u4') {
     await page.waitForTimeout(600);
     ok('u3.usage.saved', (await page.locator('[data-usage-kind="agency"][aria-pressed="true"]').count()) === 1);
     ok('u3.usage.no-lead', (await page.locator('[data-agency-offer] input').count()) === 0, 'no checkbox or address field');
+    // 34: a save sent while the browser is offline is a failed save, not a
+    // paused one. It used to leave every choice and Continue disabled with an
+    // empty alert; it is said now, the earlier answer stays, and Retry saves it.
+    await context.setOffline(true);
+    await page.locator('[data-profile="automation"]').click();
+    await page.waitForTimeout(3000);
+    await shot('profile-save-offline');
+    ok('u3.offline-save.alert', /could not be saved/.test(await page.locator('[data-profile-status]').innerText()), 'the failed save is said');
+    ok('u3.offline-save.kept', (await page.locator('[data-profile="developer"][aria-pressed="true"]').count()) === 1, 'the saved answer stays');
+    ok('u3.offline-save.enabled', (await page.locator('[data-profile]:disabled, [data-usage-kind]:disabled').count()) === 0, 'no choice is left disabled');
+    ok('u3.offline-save.retry', (await page.getByRole('button', { name: /^Retry$/ }).count()) === 1);
+    await context.setOffline(false);
+    await page.getByRole('button', { name: /^Retry$/ }).click();
+    await page.locator('[data-profile="automation"][aria-pressed="true"]').waitFor({ state: 'visible', timeout: 10_000 });
+    ok('u3.offline-save.retried', (await page.locator('[data-profile-status]').innerText()).trim() === '');
+    await page.locator('[data-profile="developer"]').click();
+    await page.locator('[data-profile="developer"][aria-pressed="true"]').waitFor({ state: 'visible', timeout: 10_000 });
     await shot('profile');
     await aria('profile');
     // The step's own reach: a capture must not accept "any step". This is the
@@ -956,6 +991,18 @@ if (unit === 'u3' || unit === 'u4') {
     ok('u3.setup-agent.profile-read.error', (await page.locator('[data-onboarding-read-error="profile"] [role="alert"]').count()) === 1, 'the failed read is said');
     ok('u3.setup-agent.profile-read.no-spinner', (await page.locator('[aria-busy="true"]').count()) === 0, 'and it is not an endless "Loading your profile…"');
     ok('u3.setup-agent.profile-read.retry', (await page.locator('[data-onboarding-retry]').count()) === 1);
+    // 32, the ninth review's named example: a Retry while the browser is
+    // offline fails again and stays the alert with its Retry, never an endless
+    // "Loading your profile…".
+    await context.setOffline(true);
+    await page.locator('[data-onboarding-retry]').click();
+    await page.waitForTimeout(3000);
+    await shot('setup-agent-profile-read-offline');
+    ok('u3.setup-agent.offline-retry.alert', (await page.locator('[data-onboarding-read-error="profile"] [role="alert"]').count()) === 1);
+    ok('u3.setup-agent.offline-retry.no-spinner', (await page.locator('[aria-busy="true"]').count()) === 0);
+    ok('u3.setup-agent.offline-retry.retry', await page.locator('[data-onboarding-retry]').isEnabled());
+    await context.setOffline(false);
+    doorProfileReads = 1;
     doorProfileFails = false;
     await page.locator('[data-onboarding-retry]').click();
     await page.locator('[data-onboarding-step="agent"]').waitFor({ state: 'visible', timeout: 20_000 });
@@ -987,6 +1034,33 @@ if (unit === 'u3' || unit === 'u4') {
     await page.locator('[data-onboarding-step="agent"]').waitFor({ state: 'visible', timeout: 20_000 });
     ok('u3.onboarding-seat-read.recovered', (await page.locator('[data-onboarding-step="agent"]').getAttribute('data-recommended-view')) === 'templates');
     await page.unroute('**/api/setup/main-agent');
+
+    // 32's sibling on the onboarding's own entry: a failed SESSION read, then a
+    // Retry while the browser is offline. It used to become a bare "Loading…";
+    // it stays the alert with its Retry, and the online Retry recovers.
+    let sessionReadFails = true;
+    await page.route('**/api/auth/me', async (route) => {
+      if (sessionReadFails && route.request().method() === 'GET') {
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'refused' }) });
+        return;
+      }
+      await route.continue();
+    });
+    await page.goto(`${base}/onboarding`, { waitUntil: 'load' });
+    await page.locator('[data-onboarding-read-error="session"]').waitFor({ state: 'visible', timeout: 20_000 });
+    await context.setOffline(true);
+    await page.locator('[data-onboarding-retry]').click();
+    await page.waitForTimeout(3000);
+    await shot('onboarding-session-read-offline');
+    ok('u3.session-read.offline-retry.alert', (await page.locator('[data-onboarding-read-error="session"] [role="alert"]').count()) === 1);
+    ok('u3.session-read.offline-retry.no-spinner', (await page.locator('[aria-busy="true"]').count()) === 0);
+    ok('u3.session-read.offline-retry.retry', await page.locator('[data-onboarding-retry]').isEnabled());
+    await context.setOffline(false);
+    sessionReadFails = false;
+    await page.locator('[data-onboarding-retry]').click();
+    await page.locator('[data-onboarding-step="agent"]').waitFor({ state: 'visible', timeout: 20_000 });
+    ok('u3.session-read.recovered', (await page.locator('[data-onboarding-read-error]').count()) === 0);
+    await page.unroute('**/api/auth/me');
 
     // The completed seat, on the next entry after a re-login: the welcome is the
     // destination only once the seat itself is saved, and a saved seat is not a
@@ -1229,6 +1303,26 @@ if (unit === 'u3' || unit === 'u4') {
     await page.locator('[data-provider-check]').click();
     await page.locator('[data-continue]').waitFor({ state: 'visible', timeout: 15_000 });
     ok('u4.failed-check.recovered', (await page.locator('[data-plan-state="ready"]').count()) === 1, 'only a fresh Check restores readiness');
+
+    // 30: a Check sent while the browser is offline is a failed Check, not a
+    // paused one. It used to sit at "Checking…" for good with Continue anyway
+    // withdrawn; it fails at once now, says so, and the same Check retries.
+    // The walk's own fixture would answer even offline: the Check goes to the
+    // network for this one press.
+    await page.unroute('**/api/host/provider-clis/check');
+    await context.setOffline(true);
+    await page.locator('[data-provider-check]').click();
+    await page.waitForTimeout(3000);
+    const offlineCheck = await page.locator('[data-provider-check]').innerText();
+    await shot('check-offline');
+    ok('u4.offline-check.settles', !/Checking/.test(offlineCheck), `the Check reads "${offlineCheck}"`);
+    ok('u4.offline-check.error', (await page.locator('[data-provider-check-error]').count()) === 1, 'the failed Check reports itself');
+    ok('u4.offline-check.anyway', (await page.locator('[data-provider-anyway]').count()) === 1, 'exploring without readiness stays available');
+    await context.setOffline(false);
+    await page.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(readyInventory) }));
+    await page.locator('[data-provider-check]').click();
+    await page.locator('[data-continue]').waitFor({ state: 'visible', timeout: 15_000 });
+    ok('u4.offline-check.retried', (await page.locator('[data-provider-check-error]').count()) === 0 && (await page.locator('[data-plan-state="ready"]').count()) === 1);
 
     // The controlled sign-in replay (the second review's own counterexample):
     // an installed Codex, one scoped unready account, start answered 202, the
