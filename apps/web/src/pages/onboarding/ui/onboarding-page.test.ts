@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { configurationAlreadyWritten } from './onboarding-page.tsx';
+import { configurationAlreadyWritten, firstRunSurface } from './onboarding-page.tsx';
 
 /**
  * R10: the first run's configuration write is the DAEMON's fact. A reload after
@@ -29,5 +29,23 @@ describe('the first run knows the configuration was already written', () => {
     // Any other refusal keeps the step on screen with its reason: the write did not land.
     expect(seen({ setupStatus: 'error', setupCode: 'no_provider' })).toBe(false);
     expect(seen({ setupStatus: 'error', setupCode: 'setup_failed' })).toBe(false);
+  });
+});
+
+/**
+ * 32: installation written is not the seat saved. The write opens the existing
+ * Sheet; only the seat's own marker opens the welcome.
+ */
+describe('the surface a finished first run opens', () => {
+  it('opens the welcome only from the saved seat', () => {
+    expect(firstRunSurface({ seatConfigured: true, installationWritten: true })).toBe('welcome');
+  });
+
+  it('opens the existing Sheet when only the installation was written', () => {
+    expect(firstRunSurface({ seatConfigured: false, installationWritten: true })).toBe('sheet');
+  });
+
+  it('decides nothing while the first run is still open', () => {
+    expect(firstRunSurface({ seatConfigured: false, installationWritten: false })).toBeNull();
   });
 });

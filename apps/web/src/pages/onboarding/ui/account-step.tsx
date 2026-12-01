@@ -11,6 +11,7 @@
 import { useRef, type ReactElement, type RefObject } from 'react';
 
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { RobotHead } from 'robot-heads';
 
 import type { ColorScheme } from '@robotyard/contracts';
 
@@ -80,9 +81,10 @@ export function AccountStep({ draft, onChange, scheme, onDone, onBack, shown, on
       aria-pressed={shown}
       aria-controls={id}
       aria-label={`${shown ? 'Hide' : 'Show'} the ${field} password`}
+      title={`${shown ? 'Hide' : 'Show'} the ${field} password`}
       onClick={() => toggle(button)}
     >
-      {shown ? t('onboarding.account.revealHide') : t('onboarding.account.revealShow')}
+      {shown ? <EyeOffIcon /> : <EyeIcon />}
     </button>
   );
 
@@ -108,6 +110,10 @@ export function AccountStep({ draft, onChange, scheme, onDone, onBack, shown, on
   return (
     <OnboardingShell step="account" dots={['current', 'todo', 'todo', 'todo']} canGoBack onBack={onBack}>
       <section className="ry-column ry-column-form" data-onboarding-step="account" aria-busy={setup.isPending}>
+        {/* V4's mascot slot, populated with the approved `robot-heads` family. */}
+        <div className="ry-account-mascot" aria-hidden data-account-mascot>
+          <RobotHead shape="circle" color="#3fa9ff" size={56} state="idle" antenna={false} floorShadow={false} interactive={false} seed={0.2} />
+        </div>
         <h1 className="ry-title">{t('onboarding.account.title')}</h1>
         <p className="ry-subtitle">{t('onboarding.account.subtitle')}</p>
         <form noValidate className="ry-form" onSubmit={(event) => void submit(event)}>
@@ -199,10 +205,27 @@ export function AccountStep({ draft, onChange, scheme, onDone, onBack, shown, on
           </p>
           <button type="submit" className="ry-button" disabled={!ready || setup.isPending}>
             {setup.isPending ? t('onboarding.account.creating') : t('onboarding.account.create')}
-          </button>
-        </form>
+          </button>        </form>
         <p className="ry-note">{t('onboarding.account.privacy')}</p>
       </section>
     </OnboardingShell>
+  );
+}
+
+function EyeIcon(): ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+function EyeOffIcon(): ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 12s3.6-7 10-7c1.8 0 3.4.6 4.8 1.5M22 12s-3.6 7-10 7c-1.8 0-3.4-.6-4.8-1.5" />
+      <path d="M3 3l18 18" />
+    </svg>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { clearFirstRunScheme, currentScheme, readFirstRunScheme } from '../../../shared/i18n/locale.ts';
 
@@ -54,6 +54,24 @@ export function configurationAlreadyWritten(seen: {
 }
 
 /**
+ * Where a finished first run lands, from two durable facts the daemon answers
+ * separately. `installationWritten` is `timon.config.json` existing; the seat's
+ * own marker is `mainAgent.configured`. Only the seat opens the welcome: the
+ * write alone opens the existing Sheet, because installing is not the same as
+ * saving the seat (criterion 32). `null` means the first run is still open.
+ */
+export type FirstRunSurface = 'welcome' | 'sheet';
+
+export function firstRunSurface(seen: {
+  seatConfigured: boolean;
+  installationWritten: boolean;
+}): FirstRunSurface | null {
+  if (seen.seatConfigured) return 'welcome';
+  if (seen.installationWritten) return 'sheet';
+  return null;
+}
+
+/**
  * The first-run flow of slice S1, in the amended order of the Commander's
  * decision of 2026-11-29 (`onboarding-order.ts`): the local account, the service
  * question, the provider, the main seat's sheet — then the welcome.
@@ -80,7 +98,15 @@ export function OnboardingPage() {
   // Continue over current evidence, `explore` is "Anyway"/Local. A remembered
   // model or a page-load readiness never stands in for that click.
   const [providerAnswer, setProviderAnswer] = useState<ProviderAnswer | null>(null);
-  const [serviceInstalled, setServiceInstalled] = useState(false);
+  // The provider step's own branch, reported up so the one Back control can be
+  // offered exactly where it is eligible (criteria 29/30).
+  const [providerView, setProviderView] = useState<'fork' | 'plan' | 'local'>('fork');
+  // Whether Background was really asked in this run: a unit the machine already
+  // confirmed skips the question, and a skipped step is not an eligible Back.
+  const [backgroundAsked, setBackgroundAsked] = useState(false);
+  // The provider's guarded exit: every leave goes through its cancellation, so
+  // the shell Back cannot outrun an attempt the card still holds (criterion 30).
+  const providerExit = useRef<(() => Promise<void>) | null>(null);
   // The entry's own memory, never storage: the splash precedes the account on a
   // fresh home, Back returns to it, and the draft survives that round trip in
   // this tab only. A reload on the allowed `?step=account` reopens the form empty.
@@ -109,11 +135,14 @@ export function OnboardingPage() {
     window.history.replaceState(window.history.state, '', '/onboarding');
   };
 
-  const configured = main.data?.configured === true || capabilities.data?.firstRun === false;
+  // The seat saved is the daemon's `configured` marker; the installation written
+  // is `firstRun:false`. They are different transitions and different surfaces.
+  const seatConfigured = main.data?.configured === true;
+  const installationWritten = capabilities.data?.firstRun === false;
   // A registered unit the machine confirmed stops with the session; the mode
   // file is not the gate (a pre-existing enabled unit counts, a stale one does
-  // not).
-  const serviceReady = serviceInstalled || servicePrepared(service.data);
+  // not), and the query is the only path to it.
+  const serviceReady = servicePrepared(service.data);
   const first = firstOnboardingStep({
     signedIn,
     needsSetup: me.data?.needsSetup === true,
@@ -122,13 +151,16 @@ export function OnboardingPage() {
     service: service.data,
     // Durable facts first: a returning owner whose configuration is written must
     // not meet the first-run service question again (door 3).
-    configured,
+    configured: seatConfigured || installationWritten,
     configuredPending: signedIn && (capabilities.isPending || main.isPending),
   });
   useEffect(() => {
-    // The welcome is only the next step once the service step is behind it.
-    if (configured && first === 'ready') void navigate({ to: '/bots' });
-  }, [configured, first, navigate]);
+    // The welcome is only the next step once the seat itself is saved.
+    if (seatConfigured && first === 'ready') void navigate({ to: '/bots' });
+  }, [seatConfigured, first, navigate]);
+  useEffect(() => {
+    if (first === 'service') setBackgroundAsked(true);
+  }, [first]);
 
   if (me.isPending || me.data === undefined) {
     return (
@@ -184,11 +216,11 @@ export function OnboardingPage() {
       <OnboardingShell step="background" dots={progressDots('background')} canGoBack={false}>
         <ServiceStep
           status={service.data}
-          onDone={(verified) => {
+          onDone={() => {
             // Only the machine's own verified answer moves the step on: a 200
             // from the install is not registration, and the mode file is not
-            // the gate either.
-            if (servicePrepared(verified)) setServiceInstalled(true);
+            // the gate either. The re-read is the evidence; the step advances
+            // when that answer says the unit is registered and session-scoped.
             void service.refetch();
           }}
         />
@@ -196,7 +228,7 @@ export function OnboardingPage() {
     );
   }
 
-  if (configured) {
+  if (seatConfigured) {
     return (
       <section className="ry-column" aria-busy="true">
         <p className="ry-loading">Opening your main agent…</p>
@@ -223,6 +255,27 @@ export function OnboardingPage() {
     setupStatus: setup.status,
     setupCode: setup.error instanceof ApiError ? setup.error.code : null,
   });
+  const surface = firstRunSurface({ seatConfigured, installationWritten: configurationWritten });
+
+  // The installation written is not the seat saved (criterion 32): the existing
+  // Sheet is the next surface on this entry and on every reload of it, with the
+  // saved profile's own recommendation — never `/bots`, which needs the seat.
+  if (surface === 'sheet') {
+    if (savedProfile.isPending || savedProfile.data === undefined) {
+      return (
+        <section className="ry-column" aria-busy="true">
+          <p className="ry-loading">Opening the main agent…</p>
+        </section>
+      );
+    }
+    return (
+      <AgentStep
+        mode="onboarding"
+        recommendedView={agentViewFor(savedProfile.data.profile)}
+        onDone={() => void navigate({ to: '/bots' })}
+      />
+    );
+  }
 
   // The provider card stays until the owner answers it. `providerAnswer` is that
   // answer (a Continue over current evidence, or an explicit explore); it opens
@@ -231,8 +284,16 @@ export function OnboardingPage() {
   // own frame, so its dots and its Back (to Background) are the walk's.
   if (screen === 'provider') {
     return (
-      <OnboardingShell step="provider" dots={progressDots('provider')} canGoBack onBack={() => setScreen('service')}>
+      <OnboardingShell
+        step="provider"
+        dots={progressDots('provider')}
+        canGoBack={backgroundAsked || providerView !== 'fork'}
+        onBack={() => void providerExit.current?.()}
+      >
         <ProviderStep
+          exitRef={providerExit}
+          onViewChange={setProviderView}
+          onLeave={() => setScreen('service')}
           onReady={(model) => {
             setProviderAnswer({ kind: 'ready', model });
             setBlockedProvider(false);
@@ -255,8 +316,7 @@ export function OnboardingPage() {
       <OnboardingShell step="background" dots={progressDots('background')} canGoBack onBack={() => setScreen('provider')}>
         <ServiceStep
           status={service.data}
-          onDone={(verified) => {
-            if (servicePrepared(verified)) setServiceInstalled(true);
+          onDone={() => {
             void service.refetch();
             setScreen('provider');
           }}
@@ -317,57 +377,37 @@ export function OnboardingPage() {
     );
   }
 
-  if (!configurationWritten) {
-    if (configuring === 'idle' || configuring === 'writing') {
-      return (
-        <section className="ry-column" data-onboarding-step="apply-setup" aria-busy={configuring === 'writing'}>
-          <h1 className="ry-title">One last thing.</h1>
-          <p className="ry-subtitle">
-            RobotYard will write the configuration for this machine: {providerAnswer?.kind === 'ready' ? providerAnswer.model : SELECTED_PROVIDER} as the provider, the service
-            you chose, and no Next server.
-          </p>
-          <div className="ry-actions">
-            <button type="button" className="ry-button" onClick={() => void writeConfiguration()} disabled={setup.isPending}>
-              {setup.isPending ? 'Writing the configuration…' : 'Finish the configuration'}
-            </button>
-          </div>
-          <p role="status" aria-live="polite" className="ry-status">
-            {setup.error === null ? '' : 'The configuration could not be written. Try again — your saved choices stay.'}
-          </p>
-        </section>
-      );
-    }
+  if (configuring === 'idle' || configuring === 'writing') {
     return (
-      <section className="ry-column" data-onboarding-step="apply-setup" data-setup="failed">
-        <h1 className="ry-title">The configuration could not be written.</h1>
-        <p className="ry-subtitle">Your profile and usage answers are saved. The service and the provider are checked again on retry.</p>
+      <section className="ry-column" data-onboarding-step="apply-setup" aria-busy={configuring === 'writing'}>
+        <h1 className="ry-title">One last thing.</h1>
+        <p className="ry-subtitle">
+          RobotYard will write the configuration for this machine: {providerAnswer?.kind === 'ready' ? providerAnswer.model : SELECTED_PROVIDER} as the provider, the service
+          you chose, and no Next server.
+        </p>
         <div className="ry-actions">
           <button type="button" className="ry-button" onClick={() => void writeConfiguration()} disabled={setup.isPending}>
-            Try again
+            {setup.isPending ? 'Writing the configuration…' : 'Finish the configuration'}
           </button>
         </div>
-        <p role="alert" className="ry-status">
-          {setup.error instanceof ApiError ? setup.error.message : 'The configuration did not land.'}
+        <p role="status" aria-live="polite" className="ry-status">
+          {setup.error === null ? '' : 'The configuration could not be written. Try again — your saved choices stay.'}
         </p>
       </section>
     );
   }
-
-  // The recommendation is the saved profile's, so the read has to land first: a
-  // pending answer used to fall back to Templates and recommend the wrong view.
-  if (savedProfile.isPending || savedProfile.data === undefined) {
-    return (
-      <section className="ry-column" aria-busy="true">
-        <p className="ry-loading">Opening the main agent…</p>
-      </section>
-    );
-  }
-
   return (
-    <AgentStep
-      mode="onboarding"
-      recommendedView={agentViewFor(savedProfile.data.profile)}
-      onDone={() => void navigate({ to: '/bots' })}
-    />
+    <section className="ry-column" data-onboarding-step="apply-setup" data-setup="failed">
+      <h1 className="ry-title">The configuration could not be written.</h1>
+      <p className="ry-subtitle">Your profile and usage answers are saved. The service and the provider are checked again on retry.</p>
+      <div className="ry-actions">
+        <button type="button" className="ry-button" onClick={() => void writeConfiguration()} disabled={setup.isPending}>
+          Try again
+        </button>
+      </div>
+      <p role="alert" className="ry-status">
+        {setup.error instanceof ApiError ? setup.error.message : 'The configuration did not land.'}
+      </p>
+    </section>
   );
 }

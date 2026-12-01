@@ -1,13 +1,12 @@
 import { useState, type ReactElement } from 'react';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate } from '@tanstack/react-router';
 
 import { PRODUCT_NAME } from '@robotyard/contracts';
 
 import { ApiError } from '../../../shared/api/index.ts';
-import { entryRedirect, sessionQuery, signedInLanding } from '../../session/index.ts';
-import { capabilitiesQuery } from '../../onboarding/index.ts';
+import { entryRedirect, sessionQuery } from '../../session/index.ts';
 import { loginMutation } from '../index.ts';
 
 /**
@@ -25,7 +24,6 @@ import { loginMutation } from '../index.ts';
  */
 export function LoginPage(): ReactElement {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const session = useQuery(sessionQuery());
   const signIn = useMutation(loginMutation());
   const [email, setEmail] = useState('');
@@ -39,16 +37,11 @@ export function LoginPage(): ReactElement {
     setFailure(null);
     try {
       await signIn.mutateAsync({ email: email.trim(), password });
-      // A returning owner is decided by the daemon's durable fact, not by a hope
-      // that the onboarding reconciles on its own: `firstRun:false` goes straight
-      // to the welcome, an unfinished run to the step that is still open.
-      try {
-        const capabilities = await queryClient.fetchQuery(capabilitiesQuery());
-        await navigate({ to: signedInLanding(capabilities.firstRun) });
-      } catch {
-        // The capability read failed: the onboarding re-reads it and resumes.
-        await navigate({ to: '/onboarding' });
-      }
+      // The onboarding decides from the daemon's durable facts which surface is
+      // next: the welcome only once the seat is saved, the existing Sheet when
+      // the configuration was written, the earliest open step otherwise. Going
+      // straight to `/bots` here would conflate the installation with the seat.
+      await navigate({ to: '/onboarding' });
     } catch (caught) {
       setFailure(
         caught instanceof ApiError

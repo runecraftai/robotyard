@@ -756,26 +756,92 @@ body {
 }
 
 .ry-input-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  position: relative;
 }
 
+.ry-input-row input {
+  width: 100%;
+  padding-right: 42px;
+}
+
+/* V4's reveal is the source's inline control inside the field, not a second
+   full-text button beside it: the input keeps its width. */
 .ry-reveal {
-  flex-shrink: 0;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--ry-border);
-  border-radius: 8px;
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--ry-muted);
-  font-size: 12px;
   cursor: pointer;
+}
+
+.ry-reveal:hover {
+  background: var(--ry-card);
+}
+
+.ry-reveal[aria-pressed='true'] {
+  color: var(--ry-color-foreground);
+}
+
+/* V4's mascot slot above the form's title: the approved `robot-heads` cast. */
+.ry-account-mascot {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 6px;
 }
 
 .ry-reveal[aria-pressed='true'] {
   color: var(--ry-color-foreground);
   background: var(--ry-card);
+}
+
+/* V6: the source's persistent header — the approved cast, the title, the
+   promise — drawn above every branch of the provider step. */
+.ry-provider-header {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.ry-provider-masthead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: clamp(4px, 2.4vw, 10px);
+  height: clamp(64px, 13vh, 100px);
+  width: min(560px, 100vw);
+  overflow: hidden;
+}
+
+.ry-provider-title {
+  margin: 12px 0 0;
+  font-size: clamp(38px, min(8vw, 10vh), 92px);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.045em;
+  white-space: pre-line;
+}
+
+.ry-provider-header .ry-subtitle {
+  max-width: 470px;
+  font-size: 15px;
+}
+
+.ry-provider-branch {
+  margin: 18px 0 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 /* V8: the sign-in shell and its text wordmark in the source's mark slot. */
