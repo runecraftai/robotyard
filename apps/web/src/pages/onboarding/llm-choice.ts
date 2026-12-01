@@ -70,3 +70,17 @@ export function providerExit(input: { starting: boolean; attemptOpen: boolean; v
   if (input.attemptOpen) return 'cancel';
   return input.view === 'fork' ? 'leave' : 'fork';
 }
+
+/**
+ * Whether a failed start proves that nothing was started. Only the daemon's own
+ * refusal does — an answer below `500`; `null` is no answer at all (a dropped
+ * request) and a `5xx` is the gateway saying it could not read the daemon.
+ *
+ * The daemon starts the provider's program before it replies
+ * (`backends/account-login.ts`), so an unanswered start may well be running: the
+ * card keeps the account and lets the poll or a cancellation settle it. Dropping
+ * the claim there is what let Back walk away from a live attempt (criterion 30).
+ */
+export function startProvesNothingStarted(status: number | null): boolean {
+  return status !== null && status < 500;
+}

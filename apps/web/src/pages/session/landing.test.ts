@@ -1,7 +1,7 @@
 import type { MeResponse } from '@robotyard/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { entryRedirect, signedInLanding } from './landing.ts';
+import { entryRedirect, entryState, signedInLanding } from './landing.ts';
 
 /** The two answers the daemon actually gives a fresh and a configured home. */
 const fresh: MeResponse = {
@@ -86,5 +86,41 @@ describe('the signed-in landing', () => {
     // The installation write is not the seat saved: this is the direct-root entry
     // of criterion 32, which used to bypass the recommended Sheet for `/bots`.
     expect(signedInLanding({ firstRun: false, seatConfigured: false })).toBe('/onboarding');
+  });
+});
+
+describe('what the root entry shows', () => {
+  it('says a failed read out loud instead of loading forever', () => {
+    // The seat read is the added one: a refusal used to leave `data === undefined`
+    // and the entry spun on "Opening RobotYard…" with no retry (criterion 32).
+    expect(entryState({ session: owner, capabilities: { firstRun: false }, seat: undefined, failed: true }))
+      .toEqual({ kind: 'error' });
+    // The same for the two reads before it: a dropped answer is not a loading one.
+    expect(entryState({ session: undefined, capabilities: undefined, seat: undefined, failed: true }))
+      .toEqual({ kind: 'error' });
+  });
+
+  it('loads only while the reads are really outstanding', () => {
+    expect(entryState({ session: undefined, capabilities: undefined, seat: undefined, failed: false })).toEqual({ kind: 'loading' });
+    expect(entryState({ session: owner, capabilities: undefined, seat: undefined, failed: false })).toEqual({ kind: 'loading' });
+    expect(entryState({ session: owner, capabilities: { firstRun: false }, seat: undefined, failed: false })).toEqual({ kind: 'loading' });
+  });
+
+  it('resolves to the saved recommendation’s landing once the retried read answers', () => {
+    // What the retry produces: the installation is written and the seat is not
+    // saved, so the entry reopens the onboarding — which draws the Sheet with the
+    // saved profile's own recommendation.
+    expect(entryState({ session: owner, capabilities: { firstRun: false }, seat: { configured: false }, failed: false }))
+      .toEqual({ kind: 'navigate', to: '/onboarding' });
+    // A saved seat is the welcome, and a fresh home or a signed-out one is
+    // decided exactly as before.
+    expect(entryState({ session: owner, capabilities: { firstRun: false }, seat: { configured: true }, failed: false }))
+      .toEqual({ kind: 'navigate', to: '/bots' });
+    expect(entryState({ session: owner, capabilities: { firstRun: true }, seat: { configured: false }, failed: false }))
+      .toEqual({ kind: 'navigate', to: '/onboarding' });
+    expect(entryState({ session: fresh, capabilities: undefined, seat: undefined, failed: false }))
+      .toEqual({ kind: 'navigate', to: '/onboarding' });
+    expect(entryState({ session: signedOutSetUp, capabilities: undefined, seat: undefined, failed: false }))
+      .toEqual({ kind: 'navigate', to: '/login' });
   });
 });

@@ -9,10 +9,10 @@
  * Connect that starts the provider's own sign-in through RobotYard. The browser
  * receives interactive hints only — a page and a one-time code — never a
  * credential, and never a paste field for a device flow. Cancel stops the
- * attempt and clears what was shown; the ONE Back control — the shell's — and
- * the two exploration buttons all leave through that same cancellation, so a
- * pending attempt never outlives its controls. A refused cancellation keeps the
- * owner on the card with the refusal and a retry, and never leaves the hints
+ * attempt and clears what was shown; the ONE Back control — the shell's — the
+ * two exploration buttons and Continue all leave through that same cancellation,
+ * so a pending attempt never outlives its controls. A refused cancellation keeps
+ * the owner on the card with the refusal and a retry, and never leaves the hints
  * behind as if they still meant something.
  *
  * Readiness is fresh evidence, never a remembered answer: a Check in flight, the
@@ -23,6 +23,11 @@
  * `Continue anyway` (and the Local branch) explore the profile without pretending
  * the provider is ready; the real configuration and welcome stay closed until it
  * is.
+ *
+ * The subscription branch is the reference's bounded panel, not a document flow:
+ * `.ry-provider-panel` caps the column at the stage and `.ry-cli-rows` is the one
+ * scrollable pane, so the action stays at the bottom of the stage above the fold
+ * (criterion 29). Any element added above the card is paid for by the rows.
  */
 import { useEffect, useRef, useState, type MutableRefObject, type ReactElement } from 'react';
 
@@ -43,7 +48,7 @@ import {
   providerLoginQuery,
   startProviderLoginMutation,
 } from '../index.ts';
-import { planContinue, planStatus, providerExit } from '../llm-choice.ts';
+import { planContinue, planStatus, providerExit, startProvesNothingStarted } from '../llm-choice.ts';
 import { ProviderCliCards } from './provider-cli-cards.tsx';
 
 export type ProviderReadiness =
@@ -193,14 +198,24 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
 
   // The sign-in turned `connected`: every attempt re-reads the three facts and
   // waits for those answers, once. Until they land the card is pending, never
-  // ready from the pre-sign-in answers.
+  // ready from the pre-sign-in answers. A Connect that landed also clears a
+  // failed Check: the three answers are exactly the evidence a Check reads, so
+  // the card derives readiness from them and not from the failure before them
+  // (criterion 30).
   useEffect(() => {
     if (!connected || reconciled.current) return;
     reconciled.current = true;
     setReconciling(true);
     void (async () => {
       try {
-        await Promise.all([accounts.refetch(), catalog.refetch(), inventory.refetch()]);
+        const [accountRead, catalogRead, inventoryRead] = await Promise.all([
+          accounts.refetch(),
+          catalog.refetch(),
+          inventory.refetch(),
+        ]);
+        // `refetch` resolves on a refusal too: only answers that all landed are
+        // the fresh evidence that may withdraw the failed Check.
+        if (!accountRead.isError && !catalogRead.isError && !inventoryRead.isError) setCheckFailure(null);
       } catch {
         // A failed re-read stays a failed read: the card shows unavailable, never
         // ready from the pre-sign-in answers.
@@ -222,6 +237,14 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     // from blocking the one Back, and keeps the sign-in control honest.
     setAccountId(null);
     cancel.reset();
+  };
+
+  /**
+   * The account stays, its answer does not: the poll asks the daemon again
+   * instead of reading a terminal answer left by an earlier attempt.
+   */
+  const reReadAttempt = (id: string): void => {
+    queryClient.removeQueries({ queryKey: providerLoginKeys.account(id) });
   };
 
   const connect = async (): Promise<void> => {
@@ -251,10 +274,14 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     try {
       await start.mutateAsync(account.id);
     } catch (error) {
-      // A start that failed opens no attempt: clearing the id keeps the Back and
-      // the sign-in control from waiting on a claim the daemon never took.
       setRefusal(error instanceof ApiError ? error.message : 'The sign-in could not be started.');
-      forgetAttempt();
+      // Only the daemon's own refusal proves nothing started. An answer that
+      // never arrived (or a gateway that could not read the daemon) may have
+      // left the provider's program running, so the card keeps the account and
+      // lets the poll — or the cancellation every exit runs — settle it
+      // (criterion 30).
+      if (startProvesNothingStarted(error instanceof ApiError ? error.status : null)) forgetAttempt();
+      else reReadAttempt(account.id);
     } finally {
       start.reset();
     }
@@ -364,6 +391,17 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     onExplore();
   };
 
+  /**
+   * Continue is a departure like any other: a live attempt (or one whose start
+   * answer was lost) is cancelled before the step is left, and a refused
+   * cancellation keeps the owner here instead of abandoning it (criterion 30).
+   */
+  const continueReady = async (): Promise<void> => {
+    if (model === null) return;
+    if (!(await stopAttempt())) return;
+    onReady(model);
+  };
+
   if (view === 'fork') {
     return (
       <section className="ry-column" data-onboarding-step="provider" data-provider-view="fork">
@@ -422,39 +460,43 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   }
 
   return (
-    <section className="ry-column" data-onboarding-step="provider" data-provider-view="plan">
+    <section className="ry-column ry-provider-panel" data-onboarding-step="provider" data-provider-view="plan">
       <ProviderHeader subtitle={`${SELECTED_PROVIDER}, under a RobotYard-owned account. The provider's sign-in and inference are the only network traffic of this setup.`} />
       <h2 className="ry-provider-branch">Use my AI subscription.</h2>
+      {/* The reference's own hint line, in the source's place between the heading
+          and the rows: the card's height belongs to the rows, not to its chrome
+          (criterion 29). */}
+      <p className="ry-hint ry-provider-hint">
+        Only {SELECTED_PROVIDER} is offered by this build. Checking reads the local tool only: no vendor is contacted.
+      </p>
       <ProviderCliCards inventory={inventory.data} checking={checking} onCheck={() => void runCheck()} checkFailure={checkFailure} />
-      <div className="ry-card-list ry-card-list-flat" data-plan-card>
-        <div className="ry-choice" data-plan-state={status}>
-          <span>
-            <span className="ry-choice-title">{SELECTED_PROVIDER} subscription</span>
-            <span className="ry-choice-detail" role="status" aria-live="polite">
-              {reading
-                ? 'Checking the provider again: the card shows ready only after a fresh answer.'
-                : status === 'ready' && model !== null
-                  ? `Ready with ${model}.`
-                  : status === 'unavailable'
-                    ? checkFailure !== null
-                      ? 'The check did not finish, so nothing here is verified. Check again, or continue anyway to set up your profile.'
-                      : 'The provider state could not be read. Check again, or continue anyway to set up your profile.'
-                    : attempt?.state === 'waiting'
-                      ? 'Waiting for the provider to confirm the sign-in…'
-                      : attempt?.state === 'starting'
-                        ? 'Starting the provider sign-in…'
-                        : readiness.kind === 'no-model'
-                          ? 'The account is connected, but it lists no model RobotYard can launch.'
-                          : readiness.kind === 'no-installation'
-                            ? `The ${SELECTED_PROVIDER} tool was not found on this machine. Check below; this build installs no provider.`
-                            : attempt?.state === 'failed'
-                              ? `The sign-in did not finish (${attempt.reason ?? 'failed'}). Try again.`
-                              : attempt?.state === 'cancelled'
-                                ? 'The sign-in was cancelled. Nothing was kept.'
-                                : 'Not signed in. Connect your account to continue.'}
-            </span>
-          </span>
-        </div>
+      {/* The reference's status line under the card, not a second card: the
+          panel keeps its rows and the state stays one readable line. */}
+      <div className="ry-plan-state" data-plan-card data-plan-state={status}>
+        <span className="ry-plan-state-title">{SELECTED_PROVIDER} subscription</span>
+        <span role="status" aria-live="polite">
+          {reading
+            ? 'Checking the provider again: the card shows ready only after a fresh answer.'
+            : status === 'ready' && model !== null
+              ? `Ready with ${model}.`
+              : status === 'unavailable'
+                ? checkFailure !== null
+                  ? 'The check did not finish, so nothing here is verified. Check again, or continue anyway to set up your profile.'
+                  : 'The provider state could not be read. Check again, or continue anyway to set up your profile.'
+                : attempt?.state === 'waiting'
+                  ? 'Waiting for the provider to confirm the sign-in…'
+                  : attempt?.state === 'starting'
+                    ? 'Starting the provider sign-in…'
+                    : readiness.kind === 'no-model'
+                      ? 'The account is connected, but it lists no model RobotYard can launch.'
+                      : readiness.kind === 'no-installation'
+                        ? `The ${SELECTED_PROVIDER} tool was not found on this machine. Check below; this build installs no provider.`
+                        : attempt?.state === 'failed'
+                          ? `The sign-in did not finish (${attempt.reason ?? 'failed'}). Try again.`
+                          : attempt?.state === 'cancelled'
+                            ? 'The sign-in was cancelled. Nothing was kept.'
+                            : 'Not signed in. Connect your account to continue.'}
+        </span>
       </div>
 
       {attempt !== undefined && (attempt.state === 'waiting' || attempt.state === 'starting') && (
@@ -497,9 +539,22 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
         </div>
       )}
 
+      {/* The reference's block ends with its action: the disclosure sits above
+          the control it qualifies, so the bounded panel keeps the action at the
+          bottom of the stage at both widths (criterion 29). */}
+      <p className="ry-note">
+        By continuing, you accept the provider&apos;s own terms. RobotYard keeps no provider key in this browser and
+        sends no usage statistics.
+      </p>
+      <LegalLabels />
+
+      <p role="status" aria-live="polite" className="ry-status" data-provider-status>
+        {refusal ?? ''}
+      </p>
+
       <div className="ry-actions">
         {status === 'ready' && model !== null ? (
-          <button type="button" className="ry-button" data-continue onClick={() => onReady(model)}>
+          <button type="button" className="ry-button" data-continue onClick={() => void continueReady()}>
             Continue
           </button>
         ) : (
@@ -528,15 +583,6 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
           </button>
         )}
       </div>
-
-      <p role="status" aria-live="polite" className="ry-status" data-provider-status>
-        {refusal ?? ''}
-      </p>
-      <p className="ry-note">
-        By continuing, you accept the provider&apos;s own terms. RobotYard keeps no provider key in this browser and
-        sends no usage statistics.
-      </p>
-      <LegalLabels />
     </section>
   );
 }

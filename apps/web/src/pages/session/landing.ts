@@ -44,3 +44,36 @@ export function entryRedirect(me: MeResponse, pathname: string): string | null {
 export function signedInLanding(seen: { firstRun: boolean; seatConfigured: boolean }): '/bots' | '/onboarding' {
   return seen.firstRun || !seen.seatConfigured ? '/onboarding' : '/bots';
 }
+
+/**
+ * What `/` shows, from the three reads it makes. A read that failed is an ERROR
+ * with a retry — not the loading spinner it used to be (`undefined` either way),
+ * and never the old bypass that read a failed seat as "not configured"
+ * (criterion 32). Every other answer keeps the decision it already had.
+ */
+export type EntryState =
+  | { kind: 'loading' }
+  | { kind: 'error' }
+  | { kind: 'navigate'; to: '/onboarding' | '/login' | '/bots' };
+
+export function entryState(input: {
+  session: MeResponse | undefined;
+  capabilities: { firstRun: boolean } | undefined;
+  seat: { configured: boolean } | undefined;
+  /** Any of the three reads came back refused or dropped. */
+  failed: boolean;
+}): EntryState {
+  if (input.failed) return { kind: 'error' };
+  if (input.session === undefined) return { kind: 'loading' };
+  // A signed-out `/` is the sign-in or the onboarding, and nothing else.
+  if (input.session.user === null) {
+    return { kind: 'navigate', to: entryRedirect(input.session, '/') === '/login' ? '/login' : '/onboarding' };
+  }
+  if (input.capabilities === undefined) return { kind: 'loading' };
+  // The welcome needs the seat's own marker, not the installation write.
+  if (input.capabilities.firstRun === false && input.seat === undefined) return { kind: 'loading' };
+  return {
+    kind: 'navigate',
+    to: signedInLanding({ firstRun: input.capabilities.firstRun, seatConfigured: input.seat?.configured === true }),
+  };
+}

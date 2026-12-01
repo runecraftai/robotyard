@@ -124,6 +124,14 @@ export function ProfileStep({ onContinue }: { onContinue: (profile: OnboardingPr
   const failedProfile = failures.profile;
   const failedUsage = failures.usage;
   const canContinue = profileMayContinue(failures, confirmedProfile) && !busy;
+  // A read that failed is said, with one retry: the saved answer is the daemon's
+  // fact, so a dropped read must not leave the screen with nothing selected and
+  // no way to get the recommendation back (criterion 32).
+  const readFailed = profileQuery.isError || usageQuery.isError;
+  const readAgain = (): void => {
+    void profileQuery.refetch();
+    void usageQuery.refetch();
+  };
 
   return (
     <section className="ry-column ry-profile" data-onboarding-step="profile">
@@ -184,6 +192,16 @@ export function ProfileStep({ onContinue }: { onContinue: (profile: OnboardingPr
         <button type="button" className="ry-button-quiet" onClick={retry} disabled={busy}>
           Retry
         </button>
+      )}
+      {readFailed && (
+        <div className="ry-actions">
+          <p role="alert" className="ry-status" data-profile-read-error>
+            Your saved answer could not be read. Nothing is lost: try again to open the tour it recommends.
+          </p>
+          <button type="button" className="ry-button-quiet" data-profile-read-retry onClick={readAgain}>
+            Try again
+          </button>
+        </div>
       )}
       <div className="ry-actions">
         <button type="button" className="ry-button" data-profile-continue disabled={!canContinue} onClick={() => onContinue(confirmedProfile)}>

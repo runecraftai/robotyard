@@ -143,6 +143,30 @@ async function ensureProvider() {
   await waitStep('provider');
 }
 
+/**
+ * The V6 subscription panel's geometry: a bounded panel is one nothing scrolls,
+ * and the action must sit where the reference puts it — near the bottom of the
+ * stage, above the fold, at both widths (criterion 29).
+ */
+const panelMetrics = (target) => target.evaluate(() => {
+  const box = (selector) => {
+    const node = document.querySelector(selector);
+    if (!node) return null;
+    const rect = node.getBoundingClientRect();
+    return { y: Math.round(rect.y), bottom: Math.round(rect.bottom), height: Math.round(rect.height) };
+  };
+  const stage = document.querySelector('.ry-stage');
+  return {
+    card: box('[data-provider-clis]'),
+    rows: box('[data-provider-cli-rows]'),
+    anyway: box('[data-provider-anyway]'),
+    viewport: window.innerHeight,
+    stageScroll: stage ? stage.scrollHeight : 0,
+    stageClient: stage ? stage.clientHeight : 0,
+    documentScroll: document.documentElement.scrollHeight,
+  };
+});
+
 /** The painted-pixel probe: where the heap really is, for the grab check. */
 const heapProbe = () => page.evaluate(() => {
   const canvas = document.querySelector('.ry-avalanche');
@@ -734,6 +758,33 @@ if (unit === 'u3' || unit === 'u4') {
     const answer = saved.ok() ? await saved.json().catch(() => null) : null;
     ok('u3.profile.persisted', answer?.profile === 'beginner', JSON.stringify(answer));
 
+    // 32: a FAILED seat read. The entry used to read `data === undefined` as
+    // "still loading" and spin on "Opening RobotYard…" with no control at all;
+    // the failure is said now, and its retry resolves to the saved profile's own
+    // recommendation (criterion 32).
+    let seatReadFails = true;
+    await page.route('**/api/setup/main-agent', (route) => route.fulfill({
+      status: seatReadFails ? 500 : 200,
+      contentType: 'application/json',
+      body: JSON.stringify(seatReadFails
+        ? { code: 'internal', message: 'refused' }
+        : { status: 'pending', available: true, named: false, configured: false, name: '_main', avatarUrl: null, tour: true, team: [] }),
+    }));
+    await page.goto(`${base}/`, { waitUntil: 'load' });
+    await page.locator('[data-entry-error]').waitFor({ state: 'visible', timeout: 20_000 });
+    ok('u3.seat-read.error', (await page.locator('[data-entry-error]').count()) === 1, 'a failed seat read is said');
+    ok('u3.seat-read.no-spinner', (await page.locator('[aria-busy="true"]').count()) === 0, 'and it is not an endless "Opening RobotYard…"');
+    ok('u3.seat-read.retry', (await page.locator('[data-entry-retry]').count()) === 1);
+    seatReadFails = false;
+    await page.locator('[data-entry-retry]').click();
+    await page.locator('[data-onboarding-step="agent"]').waitFor({ state: 'visible', timeout: 20_000 });
+    ok(
+      'u3.seat-read.recommendation',
+      (await page.locator('[data-onboarding-step="agent"]').getAttribute('data-recommended-view')) === 'templates',
+      'the retried read reopens the Sheet with the saved beginner answer’s Templates recommendation',
+    );
+    await page.unroute('**/api/setup/main-agent');
+
     // The completed seat, on the next entry after a re-login: the welcome is the
     // destination only once the seat itself is saved, and a saved seat is not a
     // detour through the provider or a not-configured board.
@@ -800,6 +851,36 @@ if (unit === 'u3' || unit === 'u4') {
     await page.locator('[data-choice="plan"]').click();
     ok('u4.plan.branch', (await page.locator('[data-provider-view="plan"]').count()) === 1);
     ok('u4.plan.check', (await page.locator('[data-provider-check]').count()) === 1);
+
+    // 29: the subscription branch is the reference's compact bounded panel — the
+    // stage does not scroll, the tool rows are the one scrollable pane, and the
+    // action lands where the source puts it (~839 in a 900 px view). The numbers
+    // are printed so the report can quote them instead of describing them.
+    const panel = await panelMetrics(page);
+    console.log(`note: V6 panel 1440x900 ${JSON.stringify(panel)}`);
+    ok('u4.panel.bounded', panel.stageScroll <= panel.stageClient && panel.documentScroll <= panel.viewport, `stage ${panel.stageScroll}/${panel.stageClient}, document ${panel.documentScroll}`);
+    ok('u4.panel.card', panel.card !== null && panel.card.height >= 150, `the card is ${panel.card?.height} px tall`);
+    ok('u4.panel.rows', panel.rows !== null && panel.rows.height >= 100, `the rows pane shows ${panel.rows?.height} px`);
+    ok('u4.panel.action-above-fold', panel.anyway !== null && panel.anyway.bottom <= panel.viewport, `anyway ${JSON.stringify(panel.anyway)} in ${panel.viewport}`);
+    ok('u4.panel.action-position', panel.anyway !== null && panel.anyway.y >= 700 && panel.anyway.y <= 880, `Continue anyway at y=${panel.anyway?.y} (reference ~839)`);
+    const narrowState = await context.storageState().catch(() => undefined);
+    const narrow = await browser.newContext({
+      viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'en-US', colorScheme: 'dark',
+      ...(narrowState === undefined ? {} : { storageState: narrowState }),
+    });
+    const narrowPage = await narrow.newPage();
+    await stubService(narrowPage);
+    await narrowPage.goto(`${base}/onboarding`, { waitUntil: 'load' });
+    await narrowPage.locator('[data-onboarding-step="provider"], [data-provider-view]').first().waitFor({ state: 'visible', timeout: 20_000 });
+    if ((await narrowPage.locator('[data-provider-view="fork"]').count()) > 0) await narrowPage.locator('[data-choice="plan"]').click();
+    await narrowPage.locator('[data-provider-view="plan"]').waitFor({ state: 'visible', timeout: 10_000 });
+    await narrowPage.waitForTimeout(1200);
+    const narrowPanel = await panelMetrics(narrowPage);
+    console.log(`note: V6 panel 390x844 ${JSON.stringify(narrowPanel)}`);
+    ok('u4.panel.narrow-bounded', narrowPanel.stageScroll <= narrowPanel.stageClient && narrowPanel.documentScroll <= narrowPanel.viewport, `stage ${narrowPanel.stageScroll}/${narrowPanel.stageClient}`);
+    ok('u4.panel.narrow-action-above-fold', narrowPanel.anyway !== null && narrowPanel.anyway.bottom <= narrowPanel.viewport, `anyway ${JSON.stringify(narrowPanel.anyway)} in ${narrowPanel.viewport}`);
+    ok('u4.panel.narrow-rows', narrowPanel.rows !== null && narrowPanel.rows.height >= 40, `the rows pane shows ${narrowPanel.rows?.height} px`);
+    await narrow.close();
     await shot('provider-plan');
     await aria('provider-plan');
 
@@ -1006,6 +1087,121 @@ if (unit === 'u3' || unit === 'u4') {
     await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
     await page.waitForTimeout(400);
     ok('u4.exit.starting-settled', (await page.locator('[data-provider-view="fork"]').count()) === 1);
+    await page.unroute('**/api/backends/accounts/*/login');
+
+    // 30: a start whose answer was LOST. The daemon starts the provider's program
+    // before it replies, so a dropped POST may still be running: the card keeps
+    // the account, the poll finds the live attempt, and Back cancels it instead of
+    // walking away from it (the fourth review's own counterexample).
+    let lostLive = false;
+    let lostDeletes = 0;
+    await page.route('**/api/host/provider-clis', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticInventory) }));
+    await page.route('**/api/backends/accounts', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticAccounts) }));
+    await page.route('**/api/backends/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticCatalog) }));
+    await page.route('**/api/backends/accounts/*/login', async (route) => {
+      const method = route.request().method();
+      if (method === 'POST') {
+        lostLive = true;
+        await route.abort('connectionreset');
+        return;
+      }
+      if (method === 'DELETE') {
+        lostDeletes += 1;
+        lostLive = false;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
+        return;
+      }
+      await route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify(lostLive ? waiting : { login: { state: 'cancelled' } }),
+      });
+    });
+    await page.goto(`${base}/onboarding`, { waitUntil: 'load' });
+    await waitStep('provider');
+    if ((await page.locator('[data-provider-view="fork"]').count()) > 0) await page.locator('[data-choice="plan"]').click();
+    await page.locator('[data-provider-view="plan"]').waitFor({ state: 'visible', timeout: 10_000 });
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-login]').waitFor({ state: 'visible', timeout: 15_000 });
+    ok('u4.lost-start.kept', (await page.locator('[data-provider-login]').count()) === 1, 'the attempt the lost answer may have started is still owned');
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.waitForTimeout(1200);
+    ok('u4.lost-start.cancelled', lostDeletes === 1 && !lostLive, `DELETE=${lostDeletes} live=${lostLive}`);
+    ok('u4.lost-start.left', (await page.locator('[data-provider-view="fork"]').count()) === 1);
+    await page.unroute('**/api/backends/accounts/*/login');
+
+    // 30: a successful Connect AFTER a failed Check. The three answers the
+    // Connect re-reads are exactly the evidence a Check reads, so the card is
+    // ready from them and the failed-Check state goes with them — the fourth
+    // review's other counterexample.
+    const signedInAccounts = { accounts: [{ id: 'a-1', instanceId: 'codex@a-1', backend: 'codex', name: 'RobotYard', ready: true }], backends: ['codex'] };
+    const signedInCatalog = { backends: [{ id: 'codex@a-1', label: 'Codex', models: [{ id: 'gpt-5.5', label: 'GPT-5.5', efforts: [] }], defaultModel: 'gpt-5.5', permissionModes: [], ready: true }] };
+    await page.route('**/api/backends/accounts', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticAccounts) }));
+    await page.route('**/api/backends/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticCatalog) }));
+    await page.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'the local check did not finish' }) }));
+    await page.locator('[data-choice="plan"]').click();
+    await page.locator('[data-provider-check]').click();
+    await page.waitForTimeout(900);
+    ok('u4.connect.failed-check', (await page.locator('[data-provider-check-error]').count()) === 1 && (await page.locator('[data-continue]').count()) === 0);
+    await page.unroute('**/api/backends/accounts');
+    await page.unroute('**/api/backends/catalog');
+    await page.route('**/api/backends/accounts', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(signedInAccounts) }));
+    await page.route('**/api/backends/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(signedInCatalog) }));
+    await page.route('**/api/backends/accounts/*/login', async (route) => {
+      if (route.request().method() === 'POST') {
+        await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify(waiting) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'connected', identity: 'someone@example.com' } }) });
+    });
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-continue]').waitFor({ state: 'visible', timeout: 15_000 });
+    ok(
+      'u4.connect.ready-after-failed-check',
+      (await page.locator('[data-plan-state="ready"]').count()) === 1 && (await page.locator('[data-provider-check-error]').count()) === 0,
+      'the fresh account and catalogue answers are the readiness, and the failed Check is cleared',
+    );
+    await page.unroute('**/api/backends/accounts/*/login');
+
+    // 30: Continue is a departure too. A live attempt beside a card that became
+    // ready (a Check read the account as signed in while the flow still runs) must
+    // not be abandoned by the one control that leaves for the profile.
+    let continueDeletes = 0;
+    await page.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticInventory) }));
+    await page.unroute('**/api/backends/accounts');
+    await page.unroute('**/api/backends/catalog');
+    await page.route('**/api/backends/accounts', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticAccounts) }));
+    await page.route('**/api/backends/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticCatalog) }));
+    await page.route('**/api/backends/accounts/*/login', async (route) => {
+      const method = route.request().method();
+      if (method === 'POST') {
+        await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify(waiting) });
+        return;
+      }
+      if (method === 'DELETE') {
+        continueDeletes += 1;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(waiting) });
+    });
+    await page.goto(`${base}/onboarding`, { waitUntil: 'load' });
+    await waitStep('provider');
+    if ((await page.locator('[data-provider-view="fork"]').count()) > 0) await page.locator('[data-choice="plan"]').click();
+    await page.locator('[data-provider-view="plan"]').waitFor({ state: 'visible', timeout: 10_000 });
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-login]').waitFor({ state: 'visible', timeout: 15_000 });
+    // The account and its own catalogue entry now answer as signed in, so the
+    // card is ready while the flow is still live.
+    await page.unroute('**/api/backends/accounts');
+    await page.unroute('**/api/backends/catalog');
+    await page.route('**/api/backends/accounts', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(signedInAccounts) }));
+    await page.route('**/api/backends/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(signedInCatalog) }));
+    await page.locator('[data-provider-check]').click();
+    await page.locator('[data-continue]').waitFor({ state: 'visible', timeout: 15_000 });
+    ok('u4.continue.live-attempt', (await page.locator('[data-provider-login]').count()) === 1, 'a ready card still shows the live attempt beside Continue');
+    await page.locator('[data-continue]').click();
+    await waitStep('profile');
+    ok('u4.continue.cancelled-first', continueDeletes === 1, `Continue cancelled the attempt before leaving (DELETE=${continueDeletes})`);
     await page.unroute('**/api/backends/accounts/*/login');
   }
 }

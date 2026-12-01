@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { llmBack, planContinue, planStatus, providerExit } from './llm-choice.ts';
+import { llmBack, planContinue, planStatus, providerExit, startProvesNothingStarted } from './llm-choice.ts';
 
 describe('the provider step decisions', () => {
   it('keeps the branch the fork opened', () => {
@@ -61,5 +61,19 @@ describe('the provider step’s one Back control', () => {
     expect(providerExit({ starting: false, attemptOpen: false, view: 'plan' })).toBe('fork');
     expect(providerExit({ starting: false, attemptOpen: false, view: 'local' })).toBe('fork');
     expect(providerExit({ starting: false, attemptOpen: false, view: 'fork' })).toBe('leave');
+  });
+});
+
+describe('a start whose answer never arrived', () => {
+  it('proves nothing started only on the daemon’s own refusal', () => {
+    // The daemon starts the provider's program before it replies, so a dropped
+    // request or a gateway that could not read the daemon leaves an attempt the
+    // card must still own — the lost-response exit of criterion 30.
+    expect(startProvesNothingStarted(null)).toBe(false);
+    expect(startProvesNothingStarted(500)).toBe(false);
+    expect(startProvesNothingStarted(502)).toBe(false);
+    expect(startProvesNothingStarted(400)).toBe(true);
+    expect(startProvesNothingStarted(404)).toBe(true);
+    expect(startProvesNothingStarted(401)).toBe(true);
   });
 });

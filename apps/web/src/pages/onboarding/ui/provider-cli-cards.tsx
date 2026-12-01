@@ -11,7 +11,7 @@
  */
 import type { ReactElement } from 'react';
 
-import { SELECTED_PROVIDER, isSelectedProvider, type ProviderCliCard, type ProviderCliInventory } from '@robotyard/contracts';
+import { isSelectedProvider, type ProviderCliCard, type ProviderCliInventory } from '@robotyard/contracts';
 
 export function ProviderCliCards({
   inventory,
@@ -42,36 +42,37 @@ export function ProviderCliCards({
       {rows.length === 0 ? (
         <p className="ry-choice-detail">No provider tool was found yet.</p>
       ) : (
-        rows.map((row) => {
-          const lane = isSelectedProvider(row.provider);
-          const state = !row.installed ? 'missing' : row.ready ? 'ready' : 'signed-out';
-          const name = row.label || row.name || row.provider;
-          return (
-            <div key={row.provider} className="ry-cli-row" data-cli={row.provider} data-lane={lane ? 'selected' : 'other'}>
-              {/* The source's row mark, drawn from the row itself: no vendor logo
-                  and no remote asset travels with this card. */}
-              <span className="ry-cli-icon" aria-hidden data-cli-icon={row.provider}>
-                {name.slice(0, 1).toUpperCase()}
-              </span>
-              <span className="ry-cli-text">
-                <span className="ry-choice-title">{name}</span>
-                <span className="ry-cli-state" data-cli-state={state}>
-                  {!row.installed
-                    ? 'Not installed'
-                    : lane
-                      ? row.ready
-                        ? 'Installed · RobotYard account signed in'
-                        : 'Installed · account not signed in'
-                      : 'Installed · not available in this version'}
+        // The reference's one scrollable pane: the card keeps its head and its
+        // hint, and only the rows scroll when the panel is bounded (criterion 29).
+        <div className="ry-cli-rows" data-provider-cli-rows>
+          {rows.map((row) => {
+            const lane = isSelectedProvider(row.provider);
+            const state = !row.installed ? 'missing' : row.ready ? 'ready' : 'signed-out';
+            const name = row.label || row.name || row.provider;
+            return (
+              <div key={row.provider} className="ry-cli-row" data-cli={row.provider} data-lane={lane ? 'selected' : 'other'}>
+                {/* The source's row mark, drawn from the row itself: no vendor logo
+                    and no remote asset travels with this card. */}
+                <span className="ry-cli-icon" aria-hidden data-cli-icon={row.provider}>
+                  {name.slice(0, 1).toUpperCase()}
                 </span>
-              </span>
-            </div>
-          );
-        })
+                <span className="ry-cli-text">
+                  <span className="ry-choice-title">{name}</span>
+                  <span className="ry-cli-state" data-cli-state={state}>
+                    {!row.installed
+                      ? 'Not installed'
+                      : lane
+                        ? row.ready
+                          ? 'Installed · RobotYard account signed in'
+                          : 'Installed · account not signed in'
+                        : 'Installed · not available in this version'}
+                  </span>
+                </span>
+              </div>
+            );
+          })}
+        </div>
       )}
-      <p className="ry-hint">
-        Only {SELECTED_PROVIDER} is offered by this build. Checking reads the local tool only: no vendor is contacted.
-      </p>
     </section>
   );
 }

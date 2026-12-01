@@ -9,7 +9,7 @@
 #
 # The provenance files themselves cannot hash themselves and are absent on
 # purpose. A listed target missing here is a failure, not a default.
-AGENTS.md	4b5d4ebadc8ef81a253499d262c6169f0e9a2b361e1ee5388ca62755116c9436
+AGENTS.md	d6f9424bc055bdf2142fff2af59c223e8884b4f8a1af5dd050d89e7559f2ebc6
 apps/server/src/daemon/onboarding-main-agent.ts	a0bd4bdeaf750cdbc3a616aebab15b965aa311db99835710d0e0654fce9e058e
 apps/server/src/daemon/onboarding.test.ts	843bd4db0136ade53d550e082daee35210b8830fe831eb518886ab7e45b955b0
 apps/server/src/daemon/onboarding.ts	2f10050b97f6471d7cadbf631c803e2576b83d5821985df593ae4ec0e53e6da7
@@ -52,8 +52,8 @@ apps/web/src/pages/onboarding/api/start-provider-login.ts	400e15e0b3be545f425a53
 apps/web/src/pages/onboarding/index.ts	39c181628d9d3a7487ca53cbd9583582ca82ffd38b441d51fc45b41d6532b2e4
 apps/web/src/pages/onboarding/language.test.ts	991cc8ff44e1a06542e46e22ee9336048ba85d130ce5a41af9b60b57e942509c
 apps/web/src/pages/onboarding/language.ts	97e2d354fb72afe32da5993e5b5e6655a651e54d506f1aa90b17b75fe7eac89b
-apps/web/src/pages/onboarding/llm-choice.test.ts	4899812dddf2e9ae1c286cda4d9a19a69005b6d48de553bef8414f2255ad661f
-apps/web/src/pages/onboarding/llm-choice.ts	d179facb155bad7f09cb9a6deb3abafa7ce1479bfac6fcacdbcaefdebf88d5c8
+apps/web/src/pages/onboarding/llm-choice.test.ts	d903080abb52bc703c543ef5e37323dbe29b61bd3e2c8564da843178409eb1f4
+apps/web/src/pages/onboarding/llm-choice.ts	fa839bb03b74dbe87d9d9cf7c182a3cb7b9c266058a7b3072c617d7105b8f8e7
 apps/web/src/pages/onboarding/onboarding-order.test.ts	bf26d63a3ca354691665c2751ccfbf7ee3a1ee7d366f5d99747f4796bf584a5a
 apps/web/src/pages/onboarding/onboarding-order.ts	2bfdbdce76bfcb16ed157de004c4a10327bf37c8a2b52fbd84a7f9d7dd848a5b
 apps/web/src/pages/onboarding/onboarding-profile.test.ts	d9ab991e15860b0ed082b4761eb811c635846b4e0e3dc3c26196d120e21a2518
@@ -75,19 +75,19 @@ apps/web/src/pages/onboarding/ui/onboarding-page.test.ts	cfacb78634545e511693a11
 apps/web/src/pages/onboarding/ui/onboarding-page.tsx	5b5ceff26821bc1df8a4780d9563898268301e2c41e4e5a6d1a71b97955b44ea
 apps/web/src/pages/onboarding/ui/onboarding-shell.tsx	38aa4b71fd0438224b7836e596bb435cc30f7a284bec1a191c7fea4fd0d0716d
 apps/web/src/pages/onboarding/ui/preparation-card.tsx	51ccb846b33c48ae9fa262d47a7fc937ebcde5c55a50e27f87649c59ef69cc05
-apps/web/src/pages/onboarding/ui/profile-step.tsx	1f48e5077745458117d43e16100b8b1f878649fa9af1f6392028db231931124e
-apps/web/src/pages/onboarding/ui/provider-cli-cards.tsx	a7e097c3c61a5e6adc8e78ed69d15721c35db6684d3049f19dfeba262c2a2c9f
+apps/web/src/pages/onboarding/ui/profile-step.tsx	980bb3cf4af8e3201e172bf2b9f3618479901b2ab8918ccf49ab042c87cbb082
+apps/web/src/pages/onboarding/ui/provider-cli-cards.tsx	a7be0ae806809838b94e5cbb480af0e8b9863eea68b031a8bf15368814e97460
 apps/web/src/pages/onboarding/ui/provider-step.test.ts	c3b3d9fd5f66e5ef232dbb71bc5d6d7a45dc2b5ff1bf153eea4342b2079ab886
-apps/web/src/pages/onboarding/ui/provider-step.tsx	351694f53ff2db8367a3b7e9058874a563bd12e631bdb401d8faddb3f937d569
+apps/web/src/pages/onboarding/ui/provider-step.tsx	4be5e438eb2468cd25a2cc03c71b0b2069ef9eba343bbad8d44696315d3a2ff7
 apps/web/src/pages/onboarding/ui/scheme-switch.tsx	e03338d5bf5508a4d5682a8d5f53cb0f6660990f32b3b69fc25b037b09c7c975
 apps/web/src/pages/onboarding/ui/service-step.tsx	aa39c77b78d8e705a92f68087f61e15c198cba0f7d15d2c1d5ac25c57bfeed1c
 apps/web/src/pages/onboarding/ui/setup-agent-page.tsx	35606bf0cbdf9c6448dcb5b2d974bb4591005289210935aec42ef58388392183
 apps/web/src/pages/onboarding/ui/splash-step.tsx	52ab934e8061438f03b92b830facf8a007d65cabc4e06bc75bf5806303a9c6f2
 apps/web/src/pages/onboarding/ui/style-switch.tsx	091453c97682bfb34cc319d023144502d3822bcc905a508e31b0a37029da4f14
 apps/web/src/pages/onboarding/ui/usage-kind-choice.tsx	d0a1c3bb35825b88e19384481842c0c641d4d108ff0aa00aaa7242cd86f5c309
-apps/web/src/pages/session/landing.test.ts	5905da5402c404d309a4ebdc00ac52e86edede773ed96f9c012cdec7ad240a96
-apps/web/src/pages/session/landing.ts	88cf2f545076df20b4484334c8328ff883415aaae24d9ff83f876bd2b32927d2
-apps/web/src/pages/session/ui/entry-page.tsx	68d7f7aff886ba102faa0b164511b5a054d80167e7d8374c93e21511de03729b
+apps/web/src/pages/session/landing.test.ts	699bf5fb37055650da1556af3d9bad0f996386960943fe8c8e12bc0165622f2c
+apps/web/src/pages/session/landing.ts	29e6fd4ebd019c958312eb865760059bc08ac64fd1b0555d656b3192b03d140b
+apps/web/src/pages/session/ui/entry-page.tsx	b41733237bd1171a9fd4f39622a19f8946eb511e94f2198f8e28d71c5736bd3c
 apps/web/src/shared/i18n/index.ts	7b45a7c9e213e6ae27ac5f111850a54f0d883023473085627ad65e8b16d260bf
 apps/web/src/shared/i18n/locale.test.ts	fa0af8f4be4a3487556f80046df9b36b5753b4122a3acf22cc33d3a7f5d115b8
 apps/web/src/shared/i18n/locale.ts	83696cc237389bb20c955b9649c3974b72ff3bd592770ce79a458d5745949ead
@@ -103,7 +103,7 @@ apps/web/src/shared/i18n/locales/pl.json	40b737ee5b328cc0de0aea5b064464d306d5578
 apps/web/src/shared/i18n/locales/pt-br.json	b039597a9a90ff1a739478a09b8ba1aab51e2439691010c50d40206e40e763a5
 apps/web/src/shared/i18n/locales/zh-cn.json	c95add0bf41cd80cbe16e230ac54e79bce12c7b62ba20d9b7b841795777c1609
 apps/web/src/shared/ui/reduced-motion.ts	861e2ccb30aef7eb1e1401854962a0f34e37eec96978af406ac390a7aac5f089
-apps/web/src/styles.css	1b01375181934619052d81c2d4852a155ce3ce3ecc7945a0b3090dd4bbaa08b3
+apps/web/src/styles.css	4d0f9569f1a36b450bf8ef03b4e0c1009522279eff0d18467f0be33b03b2338e
 bun.lock	014a8526be20358f26c00a2d7e5efba3375810aa24a3b8b1f61054ae17bd4775
 packages/contracts/src/index.ts	efbb24aeef879649d8f7d47c6e068ddfd6b2e9d8df1bbe9a379d52d53a398550
-tools/s2-walk/first-run.mjs	550f48fee0979fbd2264376458c3d35561f6a976bece8aeb7c7d4c03cf6b9e68
+tools/s2-walk/first-run.mjs	0c838ed23f71e6a49b93b701ce561c9d617be55b9e270f1fef28df46d2f16fb9
