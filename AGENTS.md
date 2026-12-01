@@ -9,6 +9,10 @@ This file is the project's committed base for project-intrinsic agent knowledge:
 - Suite parity with the Node baseline: `apps/server/scripts/s5-suite-compare.mjs` over a JUnit report; every difference has a row in `apps/server/tests/fixtures/bun-residue.tsv`.
 - Migrations: `bun run db:migrate` in `apps/server` writes `.data/robotyard.db` at the repository root; the schema is `apps/server/src/daemon/db/schema.ts` and `bun run db:generate` regenerates SQL via drizzle-kit.
 
+- In `.github/workflows/ci.yml`, set the repository variable `ROBOTYARD_SOURCE_ARCHIVE_ENABLED` to `true` only after provisioning the frozen archive and the `ROBOTYARD_SOURCE_ARCHIVE` (runner file path) and `ROBOTYARD_SOURCE_ARCHIVE_SHA256` secrets.
+  Until then, CI skips the positive provenance check: skipped is not passed.
+  The negative controls (`tools/source-provenance/controls.sh`) always run.
+
 ## Architecture sharp edges
 
 - The gateway/daemon split is enforced by disjoint `composite` projects (`tsconfig.gateway.json`, `tsconfig.daemon.json`); a cross import fails with TS6307. `bun run boundary` proves both directions and also proves the gateway lint ban on `drizzle-orm`. `tsconfig.gateway.build.json` emits the gateway JS to `dist/gateway/` for the packaged entry.

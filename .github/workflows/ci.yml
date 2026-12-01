@@ -62,10 +62,13 @@ jobs:
         run: bun run boundary
 
       # External source bytes and their independently pinned archive are required.
-      - name: provenance allowlist
+      - name: provenance allowlist (positive check; skipped when no source archive is provisioned)
+        if: ${{ vars.ROBOTYARD_SOURCE_ARCHIVE_ENABLED == 'true' }}
         run: node tools/source-provenance/check.mjs --base "origin/$GITHUB_BASE_REF"
         env:
           GITHUB_BASE_REF: ${{ github.base_ref || 'main' }}
+          ROBOTYARD_SOURCE_ARCHIVE: ${{ secrets.ROBOTYARD_SOURCE_ARCHIVE }}
+          ROBOTYARD_SOURCE_ARCHIVE_SHA256: ${{ secrets.ROBOTYARD_SOURCE_ARCHIVE_SHA256 }}
 
   # Sonda do plano: prova se node-pty carrega sob o Bun no Windows.
   # Enquanto falhar, apenas o processo de terminal fica em Node no Windows.
