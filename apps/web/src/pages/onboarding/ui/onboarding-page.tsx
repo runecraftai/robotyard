@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { clearFirstRunScheme, currentScheme, readFirstRunScheme } from '../../../shared/i18n/locale.ts';
 
@@ -28,7 +28,7 @@ import { SplashStep } from './splash-step.tsx';
 import { AgentStep } from './agent-step.tsx';
 import { agentViewFor } from '../onboarding-profile.ts';
 import { ProfileStep } from './profile-step.tsx';
-import { ProviderStep, providerReadiness } from './provider-step.tsx';
+import { ProviderStep, type ProviderAnswer } from './provider-step.tsx';
 import { OnboardingShell } from './onboarding-shell.tsx';
 import { ServiceStep } from './service-step.tsx';
 
@@ -76,7 +76,10 @@ export function OnboardingPage() {
   const savedProfile = useQuery(onboardingProfileQuery(signedIn));
   const capabilities = useQuery(capabilitiesQuery(signedIn));
   const setup = useMutation(applySetupMutation());
-  const [providerModel, setProviderModel] = useState<string | null>(null);
+  // The owner's own answer on the provider step, and nothing else: `ready` is a
+  // Continue over current evidence, `explore` is "Anyway"/Local. A remembered
+  // model or a page-load readiness never stands in for that click.
+  const [providerAnswer, setProviderAnswer] = useState<ProviderAnswer | null>(null);
   const [serviceInstalled, setServiceInstalled] = useState(false);
   // The entry's own memory, never storage: the splash precedes the account on a
   // fresh home, Back returns to it, and the draft survives that round trip in
@@ -84,8 +87,9 @@ export function OnboardingPage() {
   const [phase, setPhase] = useState<'splash' | 'account'>(() => requestedStep() === 'account' ? 'account' : 'splash');
   // The tail of the walk: the provider answer opens the profile (S2's own
   // screen), and the profile's Continue is what writes the configuration. The
-  // configuration card is a state of this page, never a durable flag.
-  const [screen, setScreen] = useState<'provider' | 'profile'>('provider');
+  // configuration card is a state of this page, never a durable flag. `service`
+  // is the Background step reopened by the provider shell's Back.
+  const [screen, setScreen] = useState<'provider' | 'service' | 'profile'>('provider');
   const [configuring, setConfiguring] = useState<'idle' | 'writing' | 'failed'>('idle');
   // The profile was reached with "Continue anyway" or the Local branch: it is
   // usable (both choices save), but the configuration and the welcome are not.
@@ -99,30 +103,16 @@ export function OnboardingPage() {
   };
   const toSplash = (): void => {
     setPhase('splash');
+    // The one-time setup proof does not survive leaving the form: it is a claim
+    // about this attempt, not part of the draft (U1's clear-on-leave).
+    setDraft((current) => ({ ...current, setupToken: '' }));
     window.history.replaceState(window.history.state, '', '/onboarding');
   };
 
-  // Already ready on load (a reload after Connect, criterion 6): the provider is
-  // still the choice being continued, so the configuration write is NOT skipped
-  // (R7). `providerModel` is the Continue answer; here it is the readiness one.
-  // Seeded ONCE, when the first answers land: a Connect that flips readiness while
-  // the page is mounted still shows its ready card (`[data-continue]`) instead of
-  // jumping past it.
-  const readyModel = providerReadiness({
-    accounts: accounts.data?.accounts ?? [],
-    catalog: catalog.data?.backends ?? [],
-  });
-  const seeded = useRef(false);
-  useEffect(() => {
-    if (seeded.current) return;
-    if (accounts.data === undefined || catalog.data === undefined) return;
-    seeded.current = true;
-    if (readyModel.kind === 'ready') setProviderModel(readyModel.model);
-  }, [readyModel, accounts.data, catalog.data]);
-
-  const configured = main.data?.configured === true;
-  // A registered unit whose off-session answer the machine read; the mode file
-  // is not the gate (a pre-existing enabled unit counts, a stale one does not).
+  const configured = main.data?.configured === true || capabilities.data?.firstRun === false;
+  // A registered unit the machine confirmed stops with the session; the mode
+  // file is not the gate (a pre-existing enabled unit counts, a stale one does
+  // not).
   const serviceReady = serviceInstalled || servicePrepared(service.data);
   const first = firstOnboardingStep({
     signedIn,
@@ -130,6 +120,10 @@ export function OnboardingPage() {
     serviceInstalled: serviceReady,
     servicePending: service.isPending,
     service: service.data,
+    // Durable facts first: a returning owner whose configuration is written must
+    // not meet the first-run service question again (door 3).
+    configured,
+    configuredPending: signedIn && (capabilities.isPending || main.isPending),
   });
   useEffect(() => {
     // The welcome is only the next step once the service step is behind it.
@@ -230,23 +224,44 @@ export function OnboardingPage() {
     setupCode: setup.error instanceof ApiError ? setup.error.code : null,
   });
 
-  // The provider card stays until the owner answers it. `providerModel` is that
-  // answer (Continue, or the readiness the page loaded with); it opens the
-  // Profile, and the Profile's Continue is what writes the configuration —
-  // never the sheet, and never a skip of it (R7).
+  // The provider card stays until the owner answers it. `providerAnswer` is that
+  // answer (a Continue over current evidence, or an explicit explore); it opens
+  // the Profile, and the Profile's Continue is what writes the configuration —
+  // never the sheet, and never a skip of it (R7). The shared shell is the step's
+  // own frame, so its dots and its Back (to Background) are the walk's.
   if (screen === 'provider') {
     return (
-      <ProviderStep
-        onReady={(model) => {
-          setProviderModel(model);
-          setBlockedProvider(false);
-          setScreen('profile');
-        }}
-        onExplore={() => {
-          setBlockedProvider(false);
-          setScreen('profile');
-        }}
-      />
+      <OnboardingShell step="provider" dots={progressDots('provider')} canGoBack onBack={() => setScreen('service')}>
+        <ProviderStep
+          onReady={(model) => {
+            setProviderAnswer({ kind: 'ready', model });
+            setBlockedProvider(false);
+            setScreen('profile');
+          }}
+          onExplore={() => {
+            setProviderAnswer({ kind: 'explore' });
+            setBlockedProvider(false);
+            setScreen('profile');
+          }}
+        />
+      </OnboardingShell>
+    );
+  }
+
+  // The Background step, reopened by the provider's Back: the registered unit is
+  // shown as what the machine confirmed, and Continue returns to the provider.
+  if (screen === 'service') {
+    return (
+      <OnboardingShell step="background" dots={progressDots('background')} canGoBack onBack={() => setScreen('provider')}>
+        <ServiceStep
+          status={service.data}
+          onDone={(verified) => {
+            if (servicePrepared(verified)) setServiceInstalled(true);
+            void service.refetch();
+            setScreen('provider');
+          }}
+        />
+      </OnboardingShell>
     );
   }
 
@@ -270,7 +285,7 @@ export function OnboardingPage() {
           onContinue={() => {
             // Exploring without a usable provider saves the profile but never
             // pretends readiness: the card sends the owner back to the provider.
-            if (providerModel === null) setBlockedProvider(true);
+            if (providerAnswer === null || providerAnswer.kind === 'explore') setBlockedProvider(true);
             else void writeConfiguration();
           }}
         />
@@ -308,7 +323,7 @@ export function OnboardingPage() {
         <section className="ry-column" data-onboarding-step="apply-setup" aria-busy={configuring === 'writing'}>
           <h1 className="ry-title">One last thing.</h1>
           <p className="ry-subtitle">
-            RobotYard will write the configuration for this machine: {providerModel} as the provider, the service
+            RobotYard will write the configuration for this machine: {providerAnswer?.kind === 'ready' ? providerAnswer.model : SELECTED_PROVIDER} as the provider, the service
             you chose, and no Next server.
           </p>
           <div className="ry-actions">
@@ -338,10 +353,20 @@ export function OnboardingPage() {
     );
   }
 
+  // The recommendation is the saved profile's, so the read has to land first: a
+  // pending answer used to fall back to Templates and recommend the wrong view.
+  if (savedProfile.isPending || savedProfile.data === undefined) {
+    return (
+      <section className="ry-column" aria-busy="true">
+        <p className="ry-loading">Opening the main agent…</p>
+      </section>
+    );
+  }
+
   return (
     <AgentStep
       mode="onboarding"
-      recommendedView={agentViewFor(savedProfile.data?.profile ?? null)}
+      recommendedView={agentViewFor(savedProfile.data.profile)}
       onDone={() => void navigate({ to: '/bots' })}
     />
   );

@@ -1,7 +1,7 @@
 /**
  * The onboarding's frame: one full-screen stage, the progress dots above it,
  * "Back" in one corner, the light/dark switch in the other (with the 3D / 2D
- * switch beside it on the splash, whose heap shows the choice at once).
+ * style switch beside it on the splash, whose heap shows the choice at once).
  *
  * The shell decides nothing about any step: it draws the frame and calls back.
  * The page decides which step is reachable from the daemon's answers.
@@ -9,6 +9,8 @@
 import type { ReactElement, ReactNode } from 'react';
 
 import { SchemeSwitch } from './scheme-switch.tsx';
+import { StyleSwitch } from './style-switch.tsx';
+import type { MascotStyle } from './mascot-avalanche.tsx';
 
 export type DotState = 'done' | 'current' | 'todo';
 
@@ -21,10 +23,12 @@ export type OnboardingShellProps = {
   onBack?: () => void;
   /** The splash fills the stage with its heap: the column is not centred by the shell. */
   bare?: boolean;
+  /** The welcome's 3D/2D choice: only the splash renders the heap it repaints. */
+  mascotStyle?: { value: MascotStyle; onChange: (style: MascotStyle) => void };
   children: ReactNode;
 };
 
-export function OnboardingShell({ step, dots, canGoBack, onBack, bare = false, children }: OnboardingShellProps): ReactElement {
+export function OnboardingShell({ step, dots, canGoBack, onBack, bare = false, mascotStyle, children }: OnboardingShellProps): ReactElement {
   const currentDot = dots === null ? -1 : dots.indexOf('current');
   return (
     <div className="ry-onboarding" data-onboarding-shell={step}>
@@ -48,6 +52,7 @@ export function OnboardingShell({ step, dots, canGoBack, onBack, bare = false, c
         </button>
       )}
       <div className="ry-onboarding-controls">
+        {mascotStyle !== undefined && <StyleSwitch value={mascotStyle.value} onChange={mascotStyle.onChange} />}
         <SchemeSwitch />
       </div>
       <main className={bare ? 'ry-stage ry-stage-bare' : 'ry-stage'}>{children}</main>

@@ -535,20 +535,28 @@ describe('the gateway', () => {
     expect(JSON.stringify(failed)).not.toContain('xyz');
 
     // A prompt outside the one provider page, another lane, an expired attempt or
-    // a malformed code fails closed: waiting, no link.
+    // a malformed code is a terminal refusal with a stable class: no link, and
+    // nothing left pending that the page would poll forever.
     for (const bad of [
       login({ prompt: { kind: 'device-code', url: 'https://auth.openai.com.evil/codex/device', code: 'ABCD-12345' } }),
       login({ prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device?x=1', code: 'ABCD-12345' } }),
       login({ backend: 'claude', prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device', code: 'ABCD-12345' } }),
       login({ prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device', code: 'not a code' } }),
-      login({ expiresAt: Date.now() - 1 }),
     ]) {
       answer({ login: bad });
       const closed = (await (await relay('/api/backends/accounts/acct-1/login')).json()) as { login: Record<string, unknown> };
-      expect(closed.login['state']).toBe('waiting');
+      expect(closed.login['state']).toBe('failed');
+      expect(closed.login['reason']).toBe('unsupported');
       expect(closed.login['verificationUrl']).toBeUndefined();
       expect(closed.login['userCode']).toBeUndefined();
     }
+
+    // An expired attempt is its own terminal answer, not a waiting line.
+    answer({ login: login({ expiresAt: Date.now() - 1 }) });
+    const expired = (await (await relay('/api/backends/accounts/acct-1/login')).json()) as { login: Record<string, unknown> };
+    expect(expired.login['state']).toBe('failed');
+    expect(expired.login['reason']).toBe('expired');
+    expect(expired.login['verificationUrl']).toBeUndefined();
 
     // Terminal success carries no hints either.
     answer({ login: login({ state: 'connected', prompt: null, identity: 'ada@example.com' }) });
@@ -561,8 +569,16 @@ describe('the gateway', () => {
     answer({ ok: false, installed: false, lingering: null, sessionModeSupported: true, reason: text, lines: [text] });
     const ahead = await relay('/api/onboarding', jsonBody({ action: 'service-status' }));
     await expect(ahead.json()).resolves.toEqual({
-      ok: false, installed: false, offSession: null, lingering: null, sessionMode: null, sessionModeSupported: true, reason: null,
+      ok: false, installed: false, offSession: null, lingering: null, sessionMode: null, sessionModeSupported: true, foreign: false, reason: null,
     });
+
+    // Another installation's unit keeps its own stable class instead of the
+    // generic "install it" advice.
+    answer({ ok: false, installed: false, offSession: null, lingering: null, sessionModeSupported: true, foreign: true, reason: text, lines: [text] });
+    const foreign = (await (await relay('/api/onboarding', jsonBody({ action: 'service-status' }))).json()) as Record<string, unknown>;
+    expect(foreign['foreign']).toBe(true);
+    expect(foreign['reason']).toBe('service_foreign');
+    expect(JSON.stringify(foreign)).not.toContain('systemctl');
 
     // A registered unit the machine will not call usable carries the stable code.
     answer({ ok: false, installed: true, offSession: false, lingering: false, sessionMode: 'session', sessionModeSupported: true, reason: text });

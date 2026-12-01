@@ -165,6 +165,8 @@ export type ServiceStatus = {
   lingering: boolean | null;
   sessionMode: 'session' | 'always' | null;
   sessionModeSupported: boolean;
+  /** A registered unit that belongs to another installation (it was not touched). */
+  foreign: boolean;
   reason: string | null;
 };
 

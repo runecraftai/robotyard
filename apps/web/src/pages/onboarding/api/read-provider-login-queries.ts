@@ -11,9 +11,11 @@ export const providerLoginKeys = {
  * provider's own sign-in. `404 signin_not_in_progress` is an answer, not an
  * error to retry forever: the view treats it as "no attempt running".
  *
- * The poll STOPS on `connected` (criterion 6): a signed-in account is not
- * asked again every two seconds, and the card's ready state comes from the
- * accounts and catalogue queries the view invalidates on that transition.
+ * The poll STOPS on every terminal answer — `connected`, `failed` and
+ * `cancelled` — and on an attempt whose expiry has passed (criterion 6): a
+ * signed-in, refused or expired attempt is not asked again every two seconds.
+ * The card's ready state comes from the accounts and catalogue queries the view
+ * re-reads on the `connected` transition.
  */
 export function providerLoginQuery(accountId: string | null, pollMs: number | false = false) {
   return queryOptions({
@@ -22,6 +24,12 @@ export function providerLoginQuery(accountId: string | null, pollMs: number | fa
     enabled: accountId !== null,
     staleTime: 0,
     retry: false,
-    refetchInterval: (query) => (query.state.data?.login?.state === 'connected' ? false : pollMs),
+    refetchInterval: (query) => {
+      const login = query.state.data?.login;
+      if (login === undefined) return pollMs;
+      if (login.state === 'connected' || login.state === 'failed' || login.state === 'cancelled') return false;
+      if (login.expiresAt !== undefined && login.expiresAt <= Date.now()) return false;
+      return pollMs;
+    },
   });
 }

@@ -23,6 +23,7 @@ const {
   parseOnboardingAction,
   OnboardingError,
   serviceOptsForPlatform,
+  serviceAnswerProvesSession,
   stagesPackagedRuntime,
 } = await import('./onboarding.js');
 const { plistPath, renderPlist, renderTaskXml, renderWindowsLauncherConfig, unitPath, windowsTaskAction } = await import('./host/service-install.js');
@@ -482,4 +483,18 @@ test('the install button of a package refuses a clone unit on its home, and only
   assert.match(refused?.reason ?? '', /robotyard-daemon already runs on this data directory/);
   assert.match(refused?.reason ?? '', /\/srv\/clone\/orchestrator/);
   assert.match(refused?.reason ?? '', /timon service install --force/);
+});
+
+// Package 1 of the S2 verification: the day-one choice is only recorded from the
+// machine's own confirmed answer. A registered unit the machine says keeps
+// running after logout is a failed `disable-linger`, not a second success.
+test('only a confirmed session-scoped unit proves the logged-in choice', () => {
+  assert.equal(serviceAnswerProvesSession({ installed: true, offSession: false }, 'session'), true);
+  assert.equal(serviceAnswerProvesSession({ installed: true, offSession: true }, 'session'), false, 'a lingering unit');
+  assert.equal(serviceAnswerProvesSession({ installed: true, offSession: null }, 'session'), false, 'an unread answer');
+  assert.equal(serviceAnswerProvesSession({ installed: true }, 'session'), false, 'no answer at all');
+  assert.equal(serviceAnswerProvesSession({ installed: false, offSession: false }, 'session'), false, 'not registered');
+  // The other mode keeps its own proof, so Settings' reinstall path is unchanged.
+  assert.equal(serviceAnswerProvesSession({ installed: true, offSession: true }, 'always'), true);
+  assert.equal(serviceAnswerProvesSession({ installed: true, offSession: false }, 'always'), false);
 });

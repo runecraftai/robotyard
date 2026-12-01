@@ -6,15 +6,17 @@
  * Connect that starts the provider's own sign-in through RobotYard. The browser
  * receives interactive hints only — a page and a one-time code — never a
  * credential, and never a paste field for a device flow. Cancel stops the
- * attempt and clears what was shown. `Continue anyway` (and the Local branch)
- * explore the profile without pretending the provider is ready; the real
- * configuration and welcome stay closed until it is.
+ * attempt and clears what was shown; Back and Anyway wait for that cancellation
+ * before they leave, so a pending attempt never outlives its controls.
+ * `Continue anyway` (and the Local branch) explore the profile without pretending
+ * the provider is ready; the real configuration and welcome stay closed until it
+ * is.
  */
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { SELECTED_PROVIDER, isSelectedProvider } from '@robotyard/contracts';
+import { SELECTED_PROVIDER, isSelectedProvider, type ProviderCliInventory } from '@robotyard/contracts';
 
 import { ApiError } from '../../../shared/api/index.ts';
 import {
@@ -32,21 +34,28 @@ import { planContinue, planStatus } from '../llm-choice.ts';
 import { ProviderCliCards } from './provider-cli-cards.tsx';
 
 export type ProviderReadiness =
+  | { kind: 'no-installation' }
   | { kind: 'no-account' }
   | { kind: 'not-connected'; accountId: string }
   | { kind: 'no-model'; accountId: string }
   | { kind: 'ready'; accountId: string; model: string };
 
 /**
- * Whether the selected provider can actually run: an account RobotYard holds for
- * the one approved lane, signed in through RobotYard, and at least one model this
- * daemon lists for THAT account instance. A binary on the machine, an ambient CLI
- * sign-in or another provider's catalogue entry proves nothing and is never consulted.
+ * Whether the selected provider can actually run: the selected lane's CLI is on
+ * this machine, an account RobotYard holds for that one lane is signed in through
+ * RobotYard, and at least one model this daemon lists for THAT account instance
+ * exists. Any one of those missing is not ready — the binary alone, an ambient
+ * CLI sign-in or another provider's catalogue entry proves nothing.
  */
 export function providerReadiness(input: {
   accounts: { id: string; instanceId: string; backend: string; ready: boolean }[];
   catalog: { id: string; defaultModel: string | null; models: { id: string }[] }[];
+  inventory?: ProviderCliInventory | undefined;
 }): ProviderReadiness {
+  // The selected lane's own tool state, read from the machine: without the CLI
+  // there is nothing to sign in and nothing to launch.
+  const lane = input.inventory?.backends.find((card) => isSelectedProvider(card.provider));
+  if (lane === undefined || !lane.installed) return { kind: 'no-installation' };
   const account = input.accounts.find((entry) => entry.backend === SELECTED_PROVIDER && isSelectedProvider(entry.instanceId));
   if (account === undefined) return { kind: 'no-account' };
   if (!account.ready) return { kind: 'not-connected', accountId: account.id };
@@ -65,6 +74,13 @@ export function providerReadiness(input: {
 
 type View = 'fork' | 'plan' | 'local';
 
+/**
+ * The owner's own answer on the provider step: a Continue over the evidence on
+ * screen right then, or an explicit explore ("Continue anyway"/Local). Nothing
+ * the page remembered from an earlier load is a substitute for either.
+ */
+export type ProviderAnswer = { kind: 'ready'; model: string } | { kind: 'explore' };
+
 export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) => void; onExplore: () => void }): ReactElement {
   const accounts = useQuery(providerAccountsQuery());
   const catalog = useQuery(providerCatalogQuery());
@@ -77,6 +93,7 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
   const [view, setView] = useState<View>('fork');
   const [accountId, setAccountId] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [checkFailure, setCheckFailure] = useState<string | null>(null);
   const [cancelFailed, setCancelFailed] = useState(false);
   const login = useQuery(providerLoginQuery(accountId, 2_000));
   const reconciled = useRef(false);
@@ -86,22 +103,31 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
   const readiness = providerReadiness({
     accounts: accounts.data?.accounts ?? [],
     catalog: catalog.data?.backends ?? [],
+    inventory: inventory.data,
   });
   const status = planStatus(readiness, readFailed);
   const model = planContinue(readiness, readFailed);
   const connected = attempt?.state === 'connected';
-  const terminal = attempt !== undefined && (attempt.state === 'failed' || attempt.state === 'cancelled');
+  const live = attempt?.state === 'waiting' || attempt?.state === 'starting';
   // "Anyway" appears once the screen has a real non-ready answer — not while the
   // reads are still in flight, and not while a verification could still succeed.
   const loaded = !accounts.isPending && !catalog.isPending && !inventory.isPending;
   const answered = loaded && status !== 'ready';
 
-  // The sign-in turned `connected`: every attempt re-reads the three facts, once,
-  // and the card shows ready only when THOSE answers say so.
+  // The sign-in turned `connected`: every attempt re-reads the three facts and
+  // waits for those answers, once. The card shows ready only when they say so.
   useEffect(() => {
     if (!connected || reconciled.current) return;
     reconciled.current = true;
-    void Promise.all([accounts.refetch(), catalog.refetch(), inventory.refetch()]);
+    void (async () => {
+      try {
+        await Promise.all([accounts.refetch(), catalog.refetch(), inventory.refetch()]);
+      } catch {
+        // A failed re-read stays a failed read: the card shows unavailable, never
+        // ready from the pre-sign-in answers.
+        reconciled.current = false;
+      }
+    })();
   }, [connected, accounts, catalog, inventory]);
 
   // A private interactive prompt is not resumed by a reload, and nothing of it
@@ -148,27 +174,64 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
     }
   };
 
-  const cancelAttempt = async (): Promise<void> => {
-    if (accountId === null || cancel.isPending) return;
+  const cancelAttempt = async (): Promise<boolean> => {
+    if (accountId === null) return true;
+    if (cancel.isPending) return false;
     setCancelFailed(false);
     try {
       await cancel.mutateAsync(accountId);
       forgetAttempt();
+      return true;
     } catch (error) {
       // An attempt the daemon no longer holds is already gone; anything else
       // leaves the claim open until Cancel succeeds.
-      if (error instanceof ApiError && error.code === 'signin_not_in_progress') forgetAttempt();
-      else setCancelFailed(true);
+      if (error instanceof ApiError && error.code === 'signin_not_in_progress') {
+        forgetAttempt();
+        return true;
+      }
+      setCancelFailed(true);
+      return false;
     } finally {
       cancel.reset();
     }
   };
 
-  const backToFork = (): void => {
-    if (attempt !== undefined && !terminal && !connected) void cancelAttempt();
+  /**
+   * Leave the branch only once nothing is pending: a live attempt is cancelled
+   * and its hints are dropped first, and a cancellation the daemon did not
+   * confirm keeps the owner here with the refusal instead of a dead claim behind.
+   */
+  const stopAttempt = async (): Promise<boolean> => {
+    if (live) return await cancelAttempt();
+    forgetAttempt();
+    return true;
+  };
+
+  const runCheck = async (): Promise<void> => {
+    if (check.isPending) return;
+    setCheckFailure(null);
+    try {
+      await check.mutateAsync();
+    } catch (error) {
+      // A Check that failed proves nothing: the card says so and keeps Anyway.
+      setCheckFailure(error instanceof ApiError ? error.message : 'The local check did not finish.');
+    } finally {
+      check.reset();
+    }
+  };
+
+  const backToFork = async (): Promise<void> => {
+    if (!(await stopAttempt())) return;
     setView('fork');
     setRefusal(null);
+    setCheckFailure(null);
     setCancelFailed(false);
+  };
+
+  /** Anyway is an explicit explore intent, not a claim: it cancels a live attempt first. */
+  const explore = async (): Promise<void> => {
+    if (!(await stopAttempt())) return;
+    onExplore();
   };
 
   if (view === 'fork') {
@@ -200,6 +263,7 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
           </button>
         </div>
         <p className="ry-note">Only the selected provider receives traffic: no usage statistics, no lead, no update probe.</p>
+        <LegalLabels />
       </section>
     );
   }
@@ -222,14 +286,15 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
           </div>
         </div>
         <div className="ry-actions">
-          <button type="button" className="ry-button-quiet" onClick={backToFork}>
+          <button type="button" className="ry-button-quiet" onClick={() => void backToFork()}>
             Back
           </button>
-          <button type="button" className="ry-button-quiet" data-provider-anyway onClick={onExplore}>
+          <button type="button" className="ry-button-quiet" data-provider-anyway onClick={() => void explore()}>
             Continue anyway
           </button>
         </div>
         <p className="ry-note">Your profile is next. The configured main agent needs a usable provider before it can start.</p>
+        <LegalLabels />
       </section>
     );
   }
@@ -241,7 +306,7 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
         {SELECTED_PROVIDER}, under a RobotYard-owned account. The provider&apos;s sign-in and inference are the only
         network traffic of this setup.
       </p>
-      <ProviderCliCards inventory={inventory.data} checking={check.isPending} onCheck={() => void check.mutateAsync().finally(() => check.reset())} />
+      <ProviderCliCards inventory={inventory.data} checking={check.isPending} onCheck={() => void runCheck()} checkFailure={checkFailure} />
       <div className="ry-card-list ry-card-list-flat" data-plan-card>
         <div className="ry-choice" data-plan-state={status}>
           <span>
@@ -257,11 +322,13 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
                       ? 'Starting the provider sign-in…'
                       : readiness.kind === 'no-model'
                         ? 'The account is connected, but it lists no model RobotYard can launch.'
-                        : attempt?.state === 'failed'
-                          ? `The sign-in did not finish (${attempt.reason ?? 'failed'}). Try again.`
-                          : attempt?.state === 'cancelled'
-                            ? 'The sign-in was cancelled. Nothing was kept.'
-                            : 'Not signed in. Connect your account to continue.'}
+                        : readiness.kind === 'no-installation'
+                          ? `The ${SELECTED_PROVIDER} tool was not found on this machine. Check below; this build installs no provider.`
+                          : attempt?.state === 'failed'
+                            ? `The sign-in did not finish (${attempt.reason ?? 'failed'}). Try again.`
+                            : attempt?.state === 'cancelled'
+                              ? 'The sign-in was cancelled. Nothing was kept.'
+                              : 'Not signed in. Connect your account to continue.'}
             </span>
           </span>
         </div>
@@ -300,7 +367,7 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
       )}
 
       <div className="ry-actions">
-        <button type="button" className="ry-button-quiet" onClick={backToFork}>
+        <button type="button" className="ry-button-quiet" onClick={() => void backToFork()}>
           Back
         </button>
         {status === 'ready' && model !== null ? (
@@ -313,7 +380,7 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
             className="ry-button"
             data-provider-connect
             onClick={() => void connect()}
-            disabled={start.isPending || create.isPending}
+            disabled={start.isPending || create.isPending || readiness.kind === 'no-installation'}
           >
             {start.isPending || create.isPending
               ? 'Connecting…'
@@ -325,7 +392,7 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
           </button>
         )}
         {status !== 'ready' && answered && (
-          <button type="button" className="ry-button-quiet" data-provider-anyway onClick={onExplore}>
+          <button type="button" className="ry-button-quiet" data-provider-anyway onClick={() => void explore()}>
             Continue anyway
           </button>
         )}
@@ -338,6 +405,21 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
         By continuing, you accept the provider&apos;s own terms. RobotYard keeps no provider key in this browser and
         sends no usage statistics.
       </p>
+      <LegalLabels />
     </section>
+  );
+}
+
+/**
+ * The fork's two legal labels, in the source's order and without a link: this
+ * build opens no vendor or Timon legal page, so they are labelled elements, not
+ * promises to a dead URL.
+ */
+function LegalLabels(): ReactElement {
+  return (
+    <p className="ry-note" data-legal-labels>
+      By continuing, you accept the <span className="ry-legal-label">Terms of use</span> and acknowledge the{' '}
+      <span className="ry-legal-label">Privacy policy</span>.
+    </p>
   );
 }

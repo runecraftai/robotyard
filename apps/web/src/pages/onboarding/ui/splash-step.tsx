@@ -15,7 +15,7 @@ import { selectableLocales, readLocaleChoice } from '../../../shared/i18n/locale
 import { usePrefersReducedMotion } from '../../../shared/ui/reduced-motion.ts';
 import { applyLanguage } from '../language.ts';
 import { LanguageRoller } from './language-roller.tsx';
-import { MascotAvalanche, type MascotAvalancheHandle } from './mascot-avalanche.tsx';
+import { MascotAvalanche, type MascotAvalancheHandle, type MascotStyle } from './mascot-avalanche.tsx';
 import { OnboardingShell } from './onboarding-shell.tsx';
 
 /** Long enough to see the mascots fly off, short enough not to wait for them. */
@@ -27,6 +27,9 @@ export function SplashStep({ onDone }: { onDone: () => void }): ReactElement {
   const leaving = useRef<number | null>(null);
   const languages = useMemo(() => selectableLocales(), []);
   const [language, setLanguage] = useState(() => readLocaleChoice(typeof document === 'undefined' ? '' : document.cookie));
+  // 3D/2D is the splash's own choice: the heap repaints at once, and the step
+  // does not advance (criterion 23).
+  const [style, setStyle] = useState<MascotStyle>('3d');
   const reduced = usePrefersReducedMotion();
 
   useEffect(() => {
@@ -54,8 +57,8 @@ export function SplashStep({ onDone }: { onDone: () => void }): ReactElement {
   };
 
   return (
-    <OnboardingShell step="splash" dots={null} canGoBack={false} bare>
-      <MascotAvalanche ref={avalanche} className="ry-avalanche" />
+    <OnboardingShell step="splash" dots={null} canGoBack={false} bare mascotStyle={{ value: style, onChange: setStyle }}>
+      <MascotAvalanche ref={avalanche} className="ry-avalanche" style={style} />
       <div className="ry-splash-column" data-onboarding-step="splash">
         <h1 className="ry-splash-title">{t('onboarding.splash.title')}</h1>
         <p className="ry-splash-subtitle">{t('onboarding.splash.subtitle')}</p>
@@ -76,6 +79,10 @@ export function SplashStep({ onDone }: { onDone: () => void }): ReactElement {
             </svg>
           </button>
         </div>
+        {/* The source's own discoverability line: the heap can be grabbed. */}
+        <p className="ry-splash-hint" data-grab-hint>
+          {t('onboarding.splash.hint')}
+        </p>
       </div>
     </OnboardingShell>
   );

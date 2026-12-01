@@ -4,9 +4,13 @@
  *
  * The heads are `robot-heads` — the product's mascot since the decision of
  * 2026-11-30: twelve looks, the library's four shapes cycling and its states
- * held, drawn on a 2D canvas. The cast is drawn off screen, rasterised once per
- * look, and the frame loop paints bitmaps — no React re-render per frame.
- * Physics is the pure `avalanche.ts`.
+ * held, drawn on a 2D canvas. The cast is mounted off screen and drawn from
+ * every frame, so the library's own animation (idle breathing, the held states)
+ * stays visible in the heap: nothing is frozen into a single bitmap.
+ *
+ * The splash's 3D/2D switch is a paint style of this same 2D renderer — a depth
+ * shadow behind each head, or flat heads — never a second renderer and never
+ * WebGL. Physics is the pure `avalanche.ts`.
  */
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactElement } from 'react';
 import { RobotHead } from 'robot-heads';
@@ -33,53 +37,47 @@ const BITMAP = 240;
 const SUBSTEP = 0.008;
 /** A window dragged to a new size fires dozens of resizes: the heaps are laid out once it stops. */
 const RELAYOUT_MS = 120;
-/** The cast gets a few frames to paint before it is copied; then it is unmounted. */
+/** The cast gets a few frames to paint before it is drawn from; it stays mounted after that. */
 const CAST_FRAMES = 4;
+
+/** The splash's style switch: depth, or flat — the same 2D canvas either way. */
+export type MascotStyle = '3d' | '2d';
 
 export type MascotAvalancheHandle = {
   /** "Continue": everyone is flung off screen. */
   scatter: () => void;
 };
 
+/** The region of a live head canvas that holds the head's own box. */
+type Source = { canvas: HTMLCanvasElement; x: number; y: number; side: number };
+
 /**
- * The head's own square, copied out of the library's canvas. That canvas is larger
- * than the head's box — the ears, the antenna's glow and a hop draw past it — so
- * the box region is taken, not the top-left corner: a centred head in the bitmap
- * is what the scene's contact ellipse measures.
+ * The head's own square inside the library's canvas. That canvas is larger than
+ * the head's box — the ears, the antenna's glow and a hop draw past it — so the
+ * box region is taken, not the top-left corner: a centred head is what the
+ * scene's contact ellipse measures.
  */
-function copyCanvas(source: HTMLCanvasElement): HTMLCanvasElement | null {
+function sourceOf(source: HTMLCanvasElement): Source | null {
   if (!source.width || !source.height) return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = BITMAP;
-  canvas.height = BITMAP;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
   const box = source.parentElement?.clientWidth ?? 0;
   const cssWidth = Number.parseFloat(source.style.width);
   if (box > 0 && cssWidth > 0) {
     const scale = source.width / cssWidth;
-    const x = Math.abs(Number.parseFloat(source.style.left) || 0) * scale;
-    const y = Math.abs(Number.parseFloat(source.style.top) || 0) * scale;
-    const side = box * scale;
-    try {
-      ctx.drawImage(source, x, y, side, side, 0, 0, BITMAP, BITMAP);
-      return canvas;
-    } catch {
-      return null;
-    }
+    return {
+      canvas: source,
+      x: Math.abs(Number.parseFloat(source.style.left) || 0) * scale,
+      y: Math.abs(Number.parseFloat(source.style.top) || 0) * scale,
+      side: box * scale,
+    };
   }
-  try {
-    ctx.drawImage(source, 0, 0, BITMAP, BITMAP);
-  } catch {
-    return null;
-  }
-  return canvas;
+  return { canvas: source, x: 0, y: 0, side: source.width };
 }
 
 function paint(
   ctx: CanvasRenderingContext2D,
   world: Avalanche,
-  bitmaps: readonly (HTMLCanvasElement | null)[],
+  sources: readonly (Source | null)[],
+  style: MascotStyle,
   dpr: number,
   w: number,
   h: number,
@@ -87,29 +85,42 @@ function paint(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   for (const b of drawOrder(world)) {
-    const bitmap = bitmaps[b.look];
-    if (!bitmap) continue;
+    const source = sources[b.look];
+    if (!source) continue;
     const sy = Math.max(0.7, Math.min(1.25, b.sq));
     const sx = 1 / Math.sqrt(sy);
+    const left = -b.size / 2;
+    const top = -b.vb - b.oy - b.size / 2;
     ctx.save();
     // Squash from the head's base, so a landing presses it into the heap.
     ctx.translate(b.x, b.y + b.vb + b.boff);
     ctx.rotate(b.lean);
     ctx.scale(sx, sy);
-    ctx.drawImage(bitmap, -b.size / 2, -b.vb - b.oy - b.size / 2, b.size, b.size);
+    // 3D: a soft offset copy behind the head reads as depth. 2D draws it flat.
+    if (style === '3d') {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.drawImage(source.canvas, source.x, source.y, source.side, source.side,
+        left + b.size * 0.05, top + b.size * 0.07, b.size, b.size);
+      ctx.restore();
+    }
+    ctx.drawImage(source.canvas, source.x, source.y, source.side, source.side, left, top, b.size, b.size);
     ctx.restore();
   }
 }
 
-export const MascotAvalanche = forwardRef<MascotAvalancheHandle, { className?: string }>(function MascotAvalanche(
-  { className },
+export const MascotAvalanche = forwardRef<MascotAvalancheHandle, { className?: string; style?: MascotStyle }>(function MascotAvalanche(
+  { className, style = '3d' },
   ref,
 ): ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const castRefs = useRef<(HTMLCanvasElement | null)[]>([]);
   const worldRef = useRef<Avalanche | null>(null);
-  const [bitmaps, setBitmaps] = useState<readonly (HTMLCanvasElement | null)[] | null>(null);
-  const [casting, setCasting] = useState(true);
+  const [sources, setSources] = useState<readonly (Source | null)[] | null>(null);
+  // The switch changes the look, not the scene: the frame loop reads it, so the
+  // heaps stay exactly where they are while it is repainted.
+  const styleRef = useRef<MascotStyle>(style);
+  styleRef.current = style;
   const reduced = usePrefersReducedMotion();
   const looks = useMemo(() => avalancheLooks(), []);
 
@@ -119,22 +130,23 @@ export const MascotAvalanche = forwardRef<MascotAvalancheHandle, { className?: s
     },
   }), []);
 
-  // Rasterise the cast once, then unmount it: the scene needs bitmaps, not a hundred live canvases.
+  // The cast paints for a few frames, then is drawn from live: the library's own
+  // animation is what the heap shows, so it stays mounted — off screen, never
+  // re-rendered by React.
   useEffect(() => {
     let alive = true;
     let frame = 0;
     let passed = 0;
-    const copy = (): void => {
+    const settle = (): void => {
       if (!alive) return;
       passed += 1;
       if (passed < CAST_FRAMES) {
-        frame = requestAnimationFrame(copy);
+        frame = requestAnimationFrame(settle);
         return;
       }
-      setBitmaps(castRefs.current.map((source) => (source === null ? null : copyCanvas(source))));
-      setCasting(false);
+      setSources(castRefs.current.map((source) => (source === null ? null : sourceOf(source))));
     };
-    frame = requestAnimationFrame(copy);
+    frame = requestAnimationFrame(settle);
     return () => {
       alive = false;
       cancelAnimationFrame(frame);
@@ -144,7 +156,7 @@ export const MascotAvalanche = forwardRef<MascotAvalancheHandle, { className?: s
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
-    if (!bitmaps || !canvas || !ctx) return undefined;
+    if (!sources || !canvas || !ctx) return undefined;
     let dpr = 1;
     let w = 0;
     let h = 0;
@@ -199,7 +211,7 @@ export const MascotAvalanche = forwardRef<MascotAvalancheHandle, { className?: s
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onUp);
 
-    const drawn = bitmaps;
+    const drawn = sources;
     let raf = 0;
     let prev = performance.now();
     const frame = (now: number): void => {
@@ -207,7 +219,7 @@ export const MascotAvalanche = forwardRef<MascotAvalancheHandle, { className?: s
       prev = now;
       const n = Math.max(2, Math.ceil(dt / SUBSTEP));
       for (let k = 0; k < n; k += 1) stepAvalanche(world, dt / n);
-      paint(ctx, world, drawn, dpr, w, h);
+      paint(ctx, world, drawn, styleRef.current, dpr, w, h);
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -222,30 +234,29 @@ export const MascotAvalanche = forwardRef<MascotAvalancheHandle, { className?: s
       worldRef.current = null;
     };
     // The scene is built once per cast: a change of motion preference mid-avalanche keeps the heaps where they are.
-  }, [bitmaps, looks]);
+  }, [sources, looks, reduced]);
 
   return (
     <>
       <canvas ref={canvasRef} aria-hidden className={className} />
-      {casting && (
-        <div aria-hidden data-avalanche-cast className="ry-avalanche-cast">
-          {looks.map((look, i) => (
-            <RobotHead
-              key={i}
-              ref={(node) => {
-                castRefs.current[i] = node;
-              }}
-              shape={look.shape}
-              state={look.state}
-              size={BITMAP}
-              color={look.colour}
-              antenna
-              floorShadow={false}
-              interactive={false}
-            />
-          ))}
-        </div>
-      )}
+      <div aria-hidden data-avalanche-cast className="ry-avalanche-cast">
+        {looks.map((look, i) => (
+          <RobotHead
+            key={i}
+            ref={(node) => {
+              castRefs.current[i] = node;
+            }}
+            shape={look.shape}
+            state={look.state}
+            size={BITMAP}
+            color={look.colour}
+            antenna
+            floorShadow={false}
+            interactive={false}
+            seed={i / 12}
+          />
+        ))}
+      </div>
     </>
   );
 });

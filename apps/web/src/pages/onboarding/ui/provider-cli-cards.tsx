@@ -17,10 +17,13 @@ export function ProviderCliCards({
   inventory,
   checking,
   onCheck,
+  checkFailure = null,
 }: {
   inventory: ProviderCliInventory | undefined;
   checking: boolean;
   onCheck: () => void;
+  /** A Check the daemon refused or the relay dropped: said here, never swallowed. */
+  checkFailure?: string | null;
 }): ReactElement {
   const rows: ProviderCliCard[] = inventory?.backends ?? [];
   return (
@@ -31,6 +34,11 @@ export function ProviderCliCards({
           {checking ? 'Checking…' : 'Check'}
         </button>
       </div>
+      {checkFailure != null && (
+        <p className="ry-choice-detail" role="alert" data-provider-check-error>
+          {checkFailure}
+        </p>
+      )}
       {rows.length === 0 ? (
         <p className="ry-choice-detail">No provider tool was found yet.</p>
       ) : (

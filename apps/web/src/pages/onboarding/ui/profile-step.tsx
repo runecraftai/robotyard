@@ -1,16 +1,21 @@
 /**
- * "What brings you here?" (the source's `steps/profile.tsx`): three rows and the
- * optional usage-kind rows beneath them. The rows' mascot heads are **held**
- * with the mascot family: no substitute art is drawn here.
+ * "What brings you here?" (the source's `steps/profile.tsx`): three rows, each
+ * with its portrait slot, and the optional usage-kind rows beneath them. The
+ * portraits are the approved `robot-heads` family (decision of 2026-11-30): one
+ * library head per row, animated, in the slot the source gives it.
  *
  * Each answer is written on selection, and the highlight comes from the
  * endpoint's own query data — never from the click. A failed write leaves the
  * earlier saved choice in place, announces it and keeps the reader on this
- * screen: no optimistic "saved" claim, no advance, no automatic retry.
+ * screen: no optimistic "saved" claim, no advance, no automatic retry. The two
+ * fields fail **independently**: a success in one never clears the other's
+ * refusal, so Continue stays closed until each failure is retried or its saved
+ * value is explicitly picked again (criterion 34).
  */
 import { useState, type ReactElement } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { RobotHead, type RobotHeadShape } from 'robot-heads';
 
 import {
   onboardingProfileQuery,
@@ -26,24 +31,35 @@ import {
   type OnboardingProfile,
   type UsageKind,
 } from '../onboarding-profile.ts';
+import {
+  afterProfileWrite,
+  afterSavedPick,
+  NO_PROFILE_FAILURES,
+  profileMayContinue,
+  type ProfileFailures,
+} from '../profile-writes.ts';
 import { UsageKindChoice } from './usage-kind-choice.tsx';
 
-const ROWS: Readonly<Record<OnboardingProfile, { title: string; description: string }>> = {
+const ROWS: Readonly<Record<OnboardingProfile, { title: string; description: string; shape: RobotHeadShape; colour: string }>> = {
   developer: {
     title: 'I write code',
     description: 'Agents that code, review and merge in my repositories.',
+    shape: 'rectangle',
+    colour: '#3fa9ff',
   },
   automation: {
     title: 'I automate',
     description: 'Email, calendar, watch, routines: work that runs on its own.',
+    shape: 'hexagon',
+    colour: '#7ed957',
   },
   beginner: {
     title: "I'm discovering",
     description: 'I want to understand AI agents, step by step.',
+    shape: 'circle',
+    colour: '#ff5fbf',
   },
 };
-
-type Problem = null | 'profile' | 'usage';
 
 export function ProfileStep({ onContinue }: { onContinue: (profile: OnboardingProfile | null) => void }): ReactElement {
   const profileQuery = useQuery(onboardingProfileQuery());
@@ -51,9 +67,9 @@ export function ProfileStep({ onContinue }: { onContinue: (profile: OnboardingPr
   const saveProfile = useMutation(saveProfileMutation());
   const saveUsage = useMutation(saveUsageKindMutation());
   const queryClient = useQueryClient();
-  const [problem, setProblem] = useState<Problem>(null);
-  const [retryProfile, setRetryProfile] = useState<OnboardingProfile | null>(null);
-  const [retryUsage, setRetryUsage] = useState<UsageKind | null>(null);
+  // One refusal per field, and no shared "problem": a write that lands in the
+  // other field is not evidence about this one (`profile-writes.ts`).
+  const [failures, setFailures] = useState<ProfileFailures>(NO_PROFILE_FAILURES);
 
   // The confirmed answers are the endpoint's, not this page's clicks.
   const confirmedProfile = profileQuery.data?.profile ?? null;
@@ -62,21 +78,20 @@ export function ProfileStep({ onContinue }: { onContinue: (profile: OnboardingPr
 
   const chooseProfile = async (profile: OnboardingProfile): Promise<void> => {
     if (busy) return;
-    // Picking the option that is already saved clears a failed attempt without a write.
+    // Picking the option that is already saved clears this field's failed
+    // attempt without a write — the saved value is the explicit answer now.
     if (profile === confirmedProfile) {
-      setProblem(problem === 'profile' ? null : problem);
-      setRetryProfile(null);
+      setFailures((state) => afterSavedPick(state, 'profile'));
       return;
     }
-    setProblem(null);
-    setRetryProfile(null);
+    setFailures((state) => afterSavedPick(state, 'profile'));
     try {
       const answer = await saveProfile.mutateAsync(profile);
       // Only the successful update enters the cache, under the factory's own key.
       queryClient.setQueryData(profileKeys.root, answer);
+      setFailures((state) => afterProfileWrite(state, { field: 'profile', value: profile, ok: true }));
     } catch {
-      setRetryProfile(profile);
-      setProblem('profile');
+      setFailures((state) => afterProfileWrite(state, { field: 'profile', value: profile, ok: false }));
     } finally {
       saveProfile.reset();
     }
@@ -85,30 +100,30 @@ export function ProfileStep({ onContinue }: { onContinue: (profile: OnboardingPr
   const chooseUsage = async (kind: UsageKind): Promise<void> => {
     if (busy) return;
     if (kind === confirmedUsage) {
-      setProblem(problem === 'usage' ? null : problem);
-      setRetryUsage(null);
+      setFailures((state) => afterSavedPick(state, 'usage'));
       return;
     }
-    setProblem(null);
-    setRetryUsage(null);
+    setFailures((state) => afterSavedPick(state, 'usage'));
     try {
       const answer = await saveUsage.mutateAsync(kind);
       queryClient.setQueryData(usageKindKeys.root, answer);
+      setFailures((state) => afterProfileWrite(state, { field: 'usage', value: kind, ok: true }));
     } catch {
-      setRetryUsage(kind);
-      setProblem('usage');
+      setFailures((state) => afterProfileWrite(state, { field: 'usage', value: kind, ok: false }));
     } finally {
       saveUsage.reset();
     }
   };
 
   const retry = (): void => {
-    if (problem === 'profile' && retryProfile !== null) void chooseProfile(retryProfile);
-    if (problem === 'usage' && retryUsage !== null) void chooseUsage(retryUsage);
+    if (failures.profile !== null) void chooseProfile(failures.profile);
+    if (failures.usage !== null) void chooseUsage(failures.usage);
   };
 
   const continueProfile = confirmedProfile;
-  const canContinue = continueProfile !== null && problem === null && !busy;
+  const failedProfile = failures.profile;
+  const failedUsage = failures.usage;
+  const canContinue = profileMayContinue(failures, confirmedProfile) && !busy;
 
   return (
     <section className="ry-column ry-profile" data-onboarding-step="profile">
@@ -127,6 +142,19 @@ export function ProfileStep({ onContinue }: { onContinue: (profile: OnboardingPr
               disabled={busy}
               onClick={() => void chooseProfile(profile)}
             >
+              {/* V7's portrait slot: the approved library head, animated. */}
+              <span className="ry-profile-portrait" data-profile-portrait={profile} aria-hidden>
+                <RobotHead
+                  shape={ROWS[profile].shape}
+                  color={ROWS[profile].colour}
+                  size={46}
+                  state={chosen ? 'happy' : 'idle'}
+                  antenna={false}
+                  floorShadow={false}
+                  interactive={false}
+                  seed={profile === 'developer' ? 0.1 : profile === 'automation' ? 0.4 : 0.7}
+                />
+              </span>
               <span>
                 <span className="ry-choice-title">{ROWS[profile].title}</span>
                 <span className="ry-choice-detail">{ROWS[profile].description}</span>
@@ -139,10 +167,20 @@ export function ProfileStep({ onContinue }: { onContinue: (profile: OnboardingPr
         })}
       </div>
       <UsageKindChoice value={isUsageKind(confirmedUsage) ? confirmedUsage : null} disabled={busy} onChoose={(kind) => void chooseUsage(kind)} />
-      <p role="alert" aria-live="assertive" className="ry-status" data-profile-status>
-        {problem === null ? '' : 'Your choice could not be saved. Try again.'}
+      <p
+        role="alert"
+        aria-live="assertive"
+        className="ry-status"
+        data-profile-status
+        data-failed-field={failedProfile !== null ? 'profile' : failedUsage !== null ? 'usage' : undefined}
+      >
+        {failedProfile !== null
+          ? 'Your profile answer could not be saved. Your earlier choice stays, and nothing advances until this one is saved or you pick the saved one again.'
+          : failedUsage !== null
+            ? 'Your usage answer could not be saved. Your earlier choice stays, and nothing advances until this one is saved or you pick the saved one again.'
+            : ''}
       </p>
-      {problem !== null && (
+      {(failedProfile !== null || failedUsage !== null) && (
         <button type="button" className="ry-button-quiet" onClick={retry} disabled={busy}>
           Retry
         </button>

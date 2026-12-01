@@ -6,9 +6,13 @@
  * visible, disabled, with its real explanation, and never installs.
  *
  * A successful HTTP answer is not readiness. After the install the page re-reads
- * the machine's own status and advances only when the unit is registered and its
- * off-session answer was read; anything else is the preparation card with a
- * retry.
+ * the machine's own status and advances only when the unit is registered and the
+ * machine confirmed it stops with the session; a lingering unit (a failed
+ * `disable-linger`), an unreadable answer or another installation's unit is the
+ * preparation card with its own line and a retry.
+ *
+ * Nothing is preselected: the remembered mode file is not a selection, because a
+ * recorded choice that the machine did not honour reads exactly like a live one.
  */
 import { useState, type ReactElement } from 'react';
 
@@ -26,7 +30,7 @@ export function ServiceStep({ status, onDone }: { status: ServiceStatus | undefi
   const [failure, setFailure] = useState<PreparationFailure | null>(null);
   const current = read.data ?? status;
   const phase = servicePhase(current, read.isPending);
-  const lingering = current?.lingering === true;
+  const lingering = current?.foreign !== true && current?.installed === true && current.lingering === true;
 
   const chooseSession = async (): Promise<void> => {
     setFailure(null);
@@ -52,6 +56,24 @@ export function ServiceStep({ status, onDone }: { status: ServiceStatus | undefi
     );
   }
 
+  // Already answered, and the machine confirmed it: this is the step the
+  // provider's Back reopens, so it says what is in place instead of asking again.
+  if (phase === 'prepared') {
+    return (
+      <section className="ry-column" data-onboarding-step="background" data-service-phase="prepared" aria-busy={read.isPending}>
+        <h1 className="ry-title">When you log out, should RobotYard keep working?</h1>
+        <p className="ry-subtitle">
+          The service is registered and stops when you log out, as you chose. Nothing to do here.
+        </p>
+        <div className="ry-actions">
+          <button type="button" className="ry-button" data-service-reviewed onClick={() => onDone(current)}>
+            Continue
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="ry-column" data-onboarding-step="background" aria-busy={install.isPending}>
       <h1 className="ry-title">When you log out, should RobotYard keep working?</h1>
@@ -64,7 +86,6 @@ export function ServiceStep({ status, onDone }: { status: ServiceStatus | undefi
           type="button"
           className="ry-choice"
           data-session-mode="session"
-          aria-current={current?.sessionMode === 'session' ? 'true' : undefined}
           disabled={install.isPending || read.isFetching}
           onClick={() => void chooseSession()}
         >
@@ -108,7 +129,7 @@ export function ServiceStep({ status, onDone }: { status: ServiceStatus | undefi
       <p role="status" aria-live="polite" className="ry-status" data-service-status>
         {install.isPending ? 'Registering the service…' : failure === null ? '' : preparationHelp(failure)}
       </p>
-      <p className="ry-note">You can change this at any time from the installation settings.</p>
+      <p className="ry-note">You can change this later with robot service session-mode on this machine.</p>
     </section>
   );
 }

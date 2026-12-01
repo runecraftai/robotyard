@@ -60,10 +60,19 @@ export function SetupAgentPage() {
       </section>
     );
   }
+  // The recommendation comes from the saved profile: waiting for that read is
+  // what keeps a configured owner from landing on Templates by default.
+  if (profile.isPending || profile.data === undefined) {
+    return (
+      <section className="ry-column" aria-busy="true">
+        <p className="ry-loading">Loading your profile…</p>
+      </section>
+    );
+  }
   return (
     <AgentStep
       mode="recovery"
-      recommendedView={agentViewFor(profile.data?.profile ?? null)}
+      recommendedView={agentViewFor(profile.data.profile)}
       onDone={() => void navigate({ to: '/bots' })}
     />
   );

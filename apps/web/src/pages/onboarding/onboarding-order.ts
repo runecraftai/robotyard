@@ -23,16 +23,28 @@ export function firstOnboardingStep(seen: {
   signedIn: boolean;
   /** `/api/auth/me` says this home holds no account yet. */
   needsSetup: boolean;
-  /** `service-status` answered a registered, enabled unit (or this page just verified one). */
+  /** `service-status` answered a registered unit the machine confirmed stops with the session (or this page just verified one). */
   serviceInstalled: boolean;
   /** `service-status` has not answered yet. */
   servicePending: boolean;
   /** The status itself, when it has answered: its off-session answer is the gate. */
   service?: ServiceStatus | undefined;
+  /**
+   * The daemon's durable answer that this installation is configured: the
+   * configuration write happened (`firstRun:false`) or the main seat exists.
+   * It decides before the first-run questions do.
+   */
+  configured?: boolean | undefined;
+  /** That durable answer is still being read: do not ask a first-run question yet. */
+  configuredPending?: boolean;
 }): FirstOnboardingStep {
   // No session: the account step (a home with no account) or the sign-in. The
   // service choice is never offered here — it would be refused for everyone.
   if (!seen.signedIn) return seen.needsSetup ? 'account' : 'sign-in';
+  if (seen.configuredPending === true) return 'checking';
+  // A returning owner: the written configuration is durable, so a fresh browser
+  // cache must not offer the first-run service question again (door 3).
+  if (seen.configured === true) return 'ready';
   if (seen.serviceInstalled || servicePrepared(seen.service)) return 'ready';
   if (seen.servicePending) return 'checking';
   return 'service';

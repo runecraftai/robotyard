@@ -162,8 +162,11 @@ function projectLogin(value: unknown): unknown {
     && code !== null
     && DEVICE_CODE.test(code);
   // `verifying` means the code was sent and the CLI has the verdict: pending,
-  // and never the old hints. An invalid or unsupported prompt shows none.
-  if (state === 'verifying' || !hints) return { state: 'waiting', ...base };
+  // and never the old hints. A prompt that already expired, or one this browser
+  // may not show, is a terminal refusal — not a pending line nobody can act on.
+  if (state === 'verifying') return { state: 'waiting', ...base };
+  if (expired) return { state: 'failed', reason: 'expired', ...base };
+  if (!hints) return { state: 'failed', reason: 'unsupported', ...base };
   return { state: 'waiting', verificationUrl: url, userCode: code, ...base };
 }
 
@@ -217,10 +220,11 @@ function projectService(value: unknown): unknown {
   const mode = value.sessionMode === 'session' || value.sessionMode === 'always' ? value.sessionMode : null;
   const installed = bool(value.installed);
   const ok = bool(value.ok);
+  const foreign = bool(value.foreign);
   // The daemon's reason is prose about this machine (a path, a command's output).
-  // Only a stable code crosses: "registered but not usable" or nothing. An
-  // uninstalled machine is a normal answer — the step is ahead, not broken.
-  const reason = installed && !ok ? 'service_not_ready' : null;
+  // Only a stable code crosses: the unit in place belongs to someone else, is
+  // registered but not usable, or there is nothing to say.
+  const reason = foreign ? 'service_foreign' : installed && !ok ? 'service_not_ready' : null;
   return {
     ok,
     installed,
@@ -228,6 +232,7 @@ function projectService(value: unknown): unknown {
     lingering: typeof value.lingering === 'boolean' ? value.lingering : null,
     sessionMode: mode,
     sessionModeSupported: bool(value.sessionModeSupported),
+    foreign,
     reason,
   };
 }

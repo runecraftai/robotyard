@@ -10,6 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The provenance gate diffs against the base branch, so it needs history.
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -23,6 +26,22 @@ jobs:
 
       - name: lint
         run: bun run lint
+
+      # Door 1 of the landing plan: default deny. Any changed path in the product
+      # tree, the dependency edge or the bundle edge must already be recorded in
+      # tools/source-provenance/slice-s2.tsv with its approved delta.
+      - name: provenance allowlist
+        run: node tools/source-provenance/check.mjs --base origin/${{ github.base_ref || 'main' }}
+
+      # The gate must actually reject: a deliberately unlisted product path fails,
+      # and a listed one passes, so a broken check cannot pass by saying nothing.
+      - name: provenance allowlist fails closed
+        run: |
+          if node tools/source-provenance/check.mjs --file apps/web/src/pages/onboarding/ui/__provenance_probe__.tsx; then
+            echo 'the allowlist accepted an unlisted product path'
+            exit 1
+          fi
+          node tools/source-provenance/check.mjs --file apps/web/src/pages/onboarding/ui/style-switch.tsx
 
       - name: prepare server tests
         run: bun run --cwd apps/server build

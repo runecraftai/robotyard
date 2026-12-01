@@ -25,7 +25,7 @@ import { diagnose } from '../../doctor.js';
 import { fenceCoverage } from '../../fence-coverage.js';
 import { webUiAccess } from '../../web-access.js';
 import { applySetup, isFirstRun, noProviderForSetup, SetupError, type SetupInput } from '../../setup.js';
-import { OnboardingError, parseOnboardingAction, registeredSessionService, runOnboardingAction } from '../../onboarding.js';
+import { OnboardingError, parseOnboardingAction, registeredSessionService, runOnboardingAction, serviceModeOffered } from '../../onboarding.js';
 import { launchLaneRecorded } from '../../backends/launch-lane.js';
 import { existingInstance, resumeExistingInstance, ResumeError } from '../../onboarding-resume.js';
 import {
@@ -229,6 +229,16 @@ export function registerRoutes(app: Router): void {
     }
     try {
       const action = parseOnboardingAction(req.body);
+      // The day-one choice is the logged-in unit. A machine without a session
+      // supervisor cannot honour it, and installing anyway would let the screen
+      // record a choice the machine will never keep (door 4).
+      if (action.action === 'install-service') {
+        if (!serviceModeOffered()) {
+          res.status(409).json({ ...apiError('service_mode_unavailable',
+            'This machine has no supported user service, so the logged-in service cannot be installed here.'), command: null });
+          return;
+        }
+      }
       const result = await runOnboardingAction(action);
       const step = action.action === 'install-service' ? 'install_service' : action.action === 'install-binary' ? 'install_binary' : null;
       if (step) onboardingStep(step, result.ok ? 'completed' : 'failed');
