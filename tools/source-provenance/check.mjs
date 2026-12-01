@@ -57,7 +57,11 @@
  *    `url()` syntax; this reads the bundler's own answer, so an `image-set()`
  *    string, a `-webkit-image-set()`, an `@font-face` source or an `index.html`
  *    `<link href>` cannot ship a file the gate never named. An emitted asset
- *    with no source file, or a source outside the repository, fails;
+ *    with no source file, or a source outside the repository, fails. The
+ *    document walk reads Vite's own HTML asset table and the document's inline
+ *    CSS (`<style>` blocks, `style=` attributes), and the emitted HTML may
+ *    carry no `data:` URI and no `url()` at all: an inline form with `?inline`
+ *    would otherwise ship repository bytes folded into `index.html`;
  *  - every file in the onboarding asset directory and the stylesheet are listed,
  *    so a new byte of borrowed art or CSS cannot arrive unrecorded.
  *
@@ -386,22 +390,86 @@ function stylesheetReferences(file, source) {
   return refs;
 }
 
-/** Asset attributes on document tags. Quoted values may contain >. */
+/**
+ * The document attributes Vite treats as assets — its own table
+ * (`DEFAULT_HTML_ASSET_SOURCES`, vite 7 `assetSource.ts`), plus the module
+ * `<script src>`. A tag or attribute missing here is one Vite may resolve,
+ * inline or emit while this gate walks past it (the ninth review's SVG
+ * `<image href>`), so the table is the bundler's, not a guess at it.
+ */
+const DOCUMENT_ASSETS = {
+  audio: ['src'], embed: ['src'], img: ['src'], image: ['href', 'xlink:href'], input: ['src'],
+  link: ['href'], object: ['data'], script: ['src'], source: ['src'], track: ['src'],
+  use: ['href', 'xlink:href'], video: ['src', 'poster'], meta: ['content'],
+};
+const DOCUMENT_SRCSETS = { img: ['srcset'], link: ['imagesrcset'], source: ['srcset'] };
+/** `<meta content>` is an asset only for these names and properties (Vite's own filter). */
+const META_ASSET_NAMES = [
+  'msapplication-tileimage', 'msapplication-square70x70logo', 'msapplication-square150x150logo',
+  'msapplication-wide310x150logo', 'msapplication-square310x310logo', 'msapplication-config', 'twitter:image',
+];
+const META_ASSET_PROPERTIES = [
+  'og:image', 'og:image:url', 'og:image:secure_url', 'og:audio', 'og:audio:secure_url', 'og:video', 'og:video:secure_url',
+];
+
+/**
+ * Asset references of a document: the asset attributes of every tag above, and
+ * the `url()`/`@import` of its inline CSS — each `<style>` block and each
+ * `style=` attribute is read by the same stylesheet walk as a `.css` file,
+ * because Vite processes (and inlines `?inline`) those too. Quoted values may
+ * contain >.
+ */
 function documentReferences(file, source) {
   const refs = [];
   const html = source.replace(/<!--[^]*?-->/g, '');
-  const tags = /<(link|img|source|script|video|audio|track)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
-  for (const [, tag, attrs] of html.matchAll(tags)) {
+  for (const [, css] of html.matchAll(/<style\b(?:"[^"]*"|'[^']*'|[^'">])*>([^]*?)<\/style\s*>/gi)) {
+    refs.push(...stylesheetReferences(file, css));
+  }
+  if (/<style\b/i.test(html.replace(/<style\b(?:"[^"]*"|'[^']*'|[^'">])*>[^]*?<\/style\s*>/gi, ''))) {
+    fail(`unterminated document <style> in ${file}`);
+  }
+  const markup = html.replace(/(<style\b(?:"[^"]*"|'[^']*'|[^'">])*>)[^]*?(<\/style\s*>)/gi, '$1$2');
+  const tags = /<([a-z][\w:-]*)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+  for (const [, rawTag, attrs] of markup.matchAll(tags)) {
+    const tag = rawTag.toLowerCase();
+    const values = new Map();
     for (const [, name, double, single, bare] of attrs.matchAll(/([^\s/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
-      const value = double ?? single ?? bare;
-      if (/^srcset$/i.test(name) && value !== '') fail(`unsupported document srcset in ${file}`);
-      if (/^href$/i.test(name) && tag.toLowerCase() !== 'link') continue;
-      if (!/^(?:src|href|poster)$/i.test(name)) continue;
+      values.set(name.toLowerCase(), double ?? single ?? bare);
+    }
+    const style = values.get('style');
+    if (style !== undefined && style.trim() !== '') {
+      if (style.includes('&')) fail(`unresolved document style attribute in ${file}`);
+      refs.push(...stylesheetReferences(file, `x{${style}}`));
+    }
+    for (const name of DOCUMENT_SRCSETS[tag] ?? []) {
+      if ((values.get(name) ?? '') !== '') fail(`unsupported document ${name} in ${file}`);
+    }
+    if (tag === 'meta') {
+      const named = META_ASSET_NAMES.includes((values.get('name') ?? '').trim().toLowerCase())
+        || META_ASSET_PROPERTIES.includes((values.get('property') ?? '').trim().toLowerCase());
+      if (!named) continue;
+    }
+    for (const name of DOCUMENT_ASSETS[tag] ?? []) {
+      const value = values.get(name);
+      if (value === undefined) continue;
       if (value.includes('&')) fail(`unresolved document asset in ${file}`);
       refs.push(value);
     }
   }
   return refs;
+}
+
+/**
+ * What the emitted document may still carry inline after the build: nothing.
+ * Every asset leaves the document as a file the shipped walk names, so a
+ * `data:` URI or a CSS `url()` anywhere in the emitted HTML text — inside a
+ * `<style>`, a `style=` attribute, an SVG `<image>`, or a tag no table lists —
+ * is bytes this gate cannot attribute (the ninth review's `?inline` forms).
+ */
+function inlineDocumentAssets(file, source) {
+  const text = source.replace(/<!--[^]*?-->/g, '');
+  if (/data\s*:/i.test(text)) fail(`inline data: URI in shipped document ${file}`);
+  if (/url\s*\(/i.test(text)) fail(`inline stylesheet url() in shipped document ${file}`);
 }
 
 function assetEdge(file, spec, kind) {
@@ -494,6 +562,7 @@ async function shipped() {
   for (const output of outputs) {
     if (output.type !== 'asset' || !/\.(?:css|html)$/i.test(output.fileName)) continue;
     const source = Buffer.from(output.source).toString('utf8');
+    if (output.fileName.endsWith('.html')) inlineDocumentAssets(output.fileName, source);
     const specs = output.fileName.endsWith('.css')
       ? stylesheetReferences(output.fileName, source)
       : documentReferences(output.fileName, source);

@@ -133,6 +133,26 @@ sed -i 's|</head>|  <link rel="icon" href="/src/provenance-probe.svg" />\n  </he
 approve "$document"
 reject shipped-document-link "$shipped" check --file "$document"
 cp "$work/$document" "$document"; cp "$work/$targets" "$targets"
+
+# The document's inline asset forms (AD-011, the ninth review's probes): an
+# inline `<style>` block, a `style=` attribute and an SVG `<image href>`, each
+# with `?inline`, which Vite folds into `index.html` as a data URI. First with
+# the unlisted SVG — the input walk must reach it and name it — then with a
+# LISTED asset, so the shipped-output scan alone must refuse the inlined bytes.
+reached=$'reached but unlisted product source:\n  apps/web/src/provenance-probe.svg'
+listed=/src/pages/onboarding/ui/assets/inter-variable.woff2
+inline_form () { # <label> <expected> <markup>
+  python3 -c 'import sys; p=sys.argv[1]; s=open(p).read(); open(p, "w").write(s.replace("<div id=\"root\"></div>", "<div id=\"root\"></div>\n    " + sys.argv[2], 1))' "$document" "$3"
+  approve "$document"
+  reject "$1" "$2" check --file "$document"
+  cp "$work/$document" "$document"; cp "$work/$targets" "$targets"
+}
+inline_form inline-style-block "$reached" "<style>.ry-provenance-probe { background-image: url('/src/provenance-probe.svg?inline'); }</style>"
+inline_form inline-style-attribute "$reached" "<div style=\"background-image: url('/src/provenance-probe.svg?inline')\"></div>"
+inline_form svg-image-href "$reached" '<svg><image href="/src/provenance-probe.svg?inline"/></svg>'
+inline_form shipped-style-block 'inline data: URI in shipped document' "<style>.ry-provenance-probe { background-image: url('$listed?inline'); }</style>"
+inline_form shipped-style-attribute 'inline data: URI in shipped document' "<div style=\"background-image: url('$listed?inline')\"></div>"
+inline_form shipped-svg-image-href 'inline data: URI in shipped document' "<svg><image href=\"$listed?inline\"/></svg>"
 rm -f "$cssProbe"
 
 # A `node_modules` segment is a name, not an origin (AD-011; the P1 probe). A
