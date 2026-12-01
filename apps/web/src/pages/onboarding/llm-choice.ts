@@ -84,3 +84,61 @@ export function providerExit(input: { starting: boolean; attemptOpen: boolean; v
 export function startProvesNothingStarted(status: number | null): boolean {
   return status !== null && status < 500;
 }
+
+/**
+ * Where the card's one sign-in attempt stands, from what the card actually
+ * knows. The view and every exit read this one answer, so "an attempt the card
+ * may still own" and "an attempt with its own Cancel on screen" cannot drift
+ * apart (criterion 30):
+ *
+ * - `idle`: no attempt is claimed;
+ * - `starting`: the account create or the start request is out — not observable
+ *   yet, so nothing can be cancelled and every exit waits;
+ * - `confirming`: the start was sent (its answer may have been lost) and the
+ *   first status read has not answered;
+ * - `unconfirmed`: the status read FAILED — the provider may or may not be
+ *   waiting, and the card says exactly that instead of a stale hint or a
+ *   definitive refusal; a failed poll after a waiting answer lands here too;
+ * - `live`: the daemon answered `starting`/`waiting`;
+ * - `settled`: the daemon answered `connected`, `failed` or `cancelled`.
+ */
+export type SignInPhase = 'idle' | 'starting' | 'confirming' | 'unconfirmed' | 'live' | 'settled';
+
+export function signInPhase(input: {
+  /** The account the card started (or is starting) a sign-in on. */
+  accountId: string | null;
+  /** The account create or the start request is in flight. */
+  starting: boolean;
+  /** The last status read failed (whatever an earlier read answered). */
+  readFailed: boolean;
+  /** The daemon's last answered state, when the last read succeeded. */
+  state: 'starting' | 'waiting' | 'connected' | 'failed' | 'cancelled' | undefined;
+}): SignInPhase {
+  if (input.accountId === null) return 'idle';
+  if (input.starting) return 'starting';
+  if (input.readFailed) return 'unconfirmed';
+  if (input.state === undefined) return 'confirming';
+  if (input.state === 'starting' || input.state === 'waiting') return 'live';
+  return 'settled';
+}
+
+/** The attempt may still be running on the daemon: every exit cancels it first. */
+export function signInOpen(phase: SignInPhase): boolean {
+  return phase === 'confirming' || phase === 'unconfirmed' || phase === 'live';
+}
+
+/**
+ * The controls the sign-in band offers. An open attempt ALWAYS offers its own
+ * Cancel; an unconfirmed one also offers to read its status again; the
+ * provider's one-time hint is shown only while a live answer is on screen and no
+ * cancellation was refused.
+ */
+export function signInControls(phase: SignInPhase, cancelRefused: boolean): { band: boolean; cancel: boolean; recheck: boolean; hint: boolean } {
+  const open = signInOpen(phase);
+  return {
+    band: open,
+    cancel: open,
+    recheck: phase === 'unconfirmed' && !cancelRefused,
+    hint: phase === 'live' && !cancelRefused,
+  };
+}

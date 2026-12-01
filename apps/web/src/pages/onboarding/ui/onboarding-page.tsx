@@ -26,7 +26,7 @@ import { emptyAccountDraft, type AccountDraft } from '../account-draft.ts';
 import { AccountStep } from './account-step.tsx';
 import { SplashStep } from './splash-step.tsx';
 import { AgentStep } from './agent-step.tsx';
-import { agentViewFor } from '../onboarding-profile.ts';
+import { sheetEntry } from '../onboarding-profile.ts';
 import { ProfileStep } from './profile-step.tsx';
 import { ProviderStep, type ProviderAnswer } from './provider-step.tsx';
 import { OnboardingShell } from './onboarding-shell.tsx';
@@ -69,6 +69,51 @@ export function firstRunSurface(seen: {
   if (seen.seatConfigured) return 'welcome';
   if (seen.installationWritten) return 'sheet';
   return null;
+}
+
+/**
+ * Which of the onboarding's gating reads failed, in the order the page needs
+ * them: who is signed in, then the two durable facts (`firstRun` and the seat's
+ * marker) that decide between the first-run questions, the Sheet and the
+ * welcome. `retry: false` is the client's default, so a failed read never
+ * answers by itself: read as "pending" it left a spinner up for good, and read
+ * as "not configured" it reopened first-run screens over a configuration that
+ * may be written (criterion 32). Either is now an explicit failure with a retry.
+ */
+export type OnboardingReadFailure = 'session' | 'state' | null;
+
+export function onboardingReadFailure(seen: {
+  sessionFailed: boolean;
+  signedIn: boolean;
+  /** The capabilities or the main seat read failed. */
+  stateFailed: boolean;
+}): OnboardingReadFailure {
+  if (seen.sessionFailed) return 'session';
+  if (seen.signedIn && seen.stateFailed) return 'state';
+  return null;
+}
+
+const READ_FAILURE_COPY = {
+  session: 'The daemon did not answer who is signed in. Nothing is lost: try again.',
+  state: 'The daemon did not answer where this setup stands. Nothing is lost: try again and the step it is really at opens.',
+  profile: 'Your saved answer could not be read. Nothing is lost: try again to open the tour it recommends.',
+} as const;
+
+/** A gating read that failed: said, with the one retry that reads it again. */
+function ReadFailure({ what, retrying, onRetry }: { what: keyof typeof READ_FAILURE_COPY; retrying: boolean; onRetry: () => void }) {
+  return (
+    <section className="ry-column" data-onboarding-read-error={what}>
+      <h1 className="ry-title">{what === 'profile' ? 'The main agent could not be opened.' : 'RobotYard could not be opened.'}</h1>
+      <p className="ry-subtitle" role="alert">
+        {READ_FAILURE_COPY[what]}
+      </p>
+      <div className="ry-actions">
+        <button type="button" className="ry-button" data-onboarding-retry onClick={onRetry} disabled={retrying}>
+          {retrying ? 'Trying again…' : 'Try again'}
+        </button>
+      </div>
+    </section>
+  );
 }
 
 /**
@@ -161,6 +206,27 @@ export function OnboardingPage() {
   useEffect(() => {
     if (first === 'service') setBackgroundAsked(true);
   }, [first]);
+
+  const readFailure = onboardingReadFailure({
+    sessionFailed: me.isError,
+    signedIn,
+    stateFailed: capabilities.isError || main.isError,
+  });
+  if (readFailure === 'session') {
+    return <ReadFailure what="session" retrying={me.isFetching} onRetry={() => void me.refetch()} />;
+  }
+  if (readFailure === 'state') {
+    return (
+      <ReadFailure
+        what="state"
+        retrying={capabilities.isFetching || main.isFetching}
+        onRetry={() => {
+          if (capabilities.isError) void capabilities.refetch();
+          if (main.isError) void main.refetch();
+        }}
+      />
+    );
+  }
 
   if (me.isPending || me.data === undefined) {
     return (
@@ -261,20 +327,20 @@ export function OnboardingPage() {
   // Sheet is the next surface on this entry and on every reload of it, with the
   // saved profile's own recommendation — never `/bots`, which needs the seat.
   if (surface === 'sheet') {
-    if (savedProfile.isPending || savedProfile.data === undefined) {
+    // The saved profile is the Sheet's one remaining read: a failure is said
+    // with its retry, exactly as the root entry says a failed seat read.
+    const entry = sheetEntry({ answer: savedProfile.data, failed: savedProfile.isError });
+    if (entry.kind === 'error') {
+      return <ReadFailure what="profile" retrying={savedProfile.isFetching} onRetry={() => void savedProfile.refetch()} />;
+    }
+    if (entry.kind === 'loading') {
       return (
         <section className="ry-column" aria-busy="true">
           <p className="ry-loading">Opening the main agent…</p>
         </section>
       );
     }
-    return (
-      <AgentStep
-        mode="onboarding"
-        recommendedView={agentViewFor(savedProfile.data.profile)}
-        onDone={() => void navigate({ to: '/bots' })}
-      />
-    );
+    return <AgentStep mode="onboarding" recommendedView={entry.view} onDone={() => void navigate({ to: '/bots' })} />;
   }
 
   // The provider card stays until the owner answers it. `providerAnswer` is that

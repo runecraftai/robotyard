@@ -20,6 +20,11 @@
  * so Ready and Continue exist only after the installation, the account and the
  * catalogue were read again.
  *
+ * The attempt itself is one state machine (`signInPhase`): every state in which
+ * the daemon may still hold a sign-in — a start whose answer never arrived, a
+ * status read that failed, a live answer — shows its own Cancel, and a state the
+ * card cannot confirm says so instead of a stale hint or a definitive refusal.
+ *
  * `Continue anyway` (and the Local branch) explore the profile without pretending
  * the provider is ready; the real configuration and welcome stay closed until it
  * is.
@@ -48,7 +53,15 @@ import {
   providerLoginQuery,
   startProviderLoginMutation,
 } from '../index.ts';
-import { planContinue, planStatus, providerExit, startProvesNothingStarted } from '../llm-choice.ts';
+import {
+  planContinue,
+  planStatus,
+  providerExit,
+  signInControls,
+  signInOpen,
+  signInPhase,
+  startProvesNothingStarted,
+} from '../llm-choice.ts';
 import { ProviderCliCards } from './provider-cli-cards.tsx';
 
 export type ProviderReadiness =
@@ -162,10 +175,21 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   const [cancelFailed, setCancelFailed] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const login = useQuery(providerLoginQuery(accountId, 2_000));
+  // The start request is out: set with the account id in one update, so the
+  // status read can never be sent ahead of the start it would contradict.
+  const [startSent, setStartSent] = useState(false);
+  // The start's answer never arrived: what the card says until a read settles it.
+  const [startLost, setStartLost] = useState(false);
+  const login = useQuery(providerLoginQuery(accountId, 2_000, startSent));
   const reconciled = useRef(false);
 
-  const attempt = login.data?.login;
+  /** Creating or starting is not observable yet, so it blocks an exit by itself. */
+  const startingNow = create.isPending || start.isPending || startSent;
+  // A failed read is not the last answer it replaced: the card does not keep a
+  // hint (or a "cancelled") it could not confirm.
+  const attempt = login.isError ? undefined : login.data?.login;
+  const phase = signInPhase({ accountId, starting: startingNow, readFailed: login.isError, state: attempt?.state });
+  const controls = signInControls(phase, cancelFailed);
   const readFailed = accounts.isError || catalog.isError || inventory.isError;
   // A Check in flight and the reads it triggers are not evidence yet: the card
   // says pending and the Continue does not exist until they answer (criterion 30).
@@ -184,9 +208,8 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   const status = planStatus(readiness, readFailed, reading, verifyFailed);
   const model = planContinue(readiness, readFailed, reading, verifyFailed);
   const connected = attempt?.state === 'connected';
-  const live = attempt?.state === 'waiting' || attempt?.state === 'starting';
-  // An attempt the card may still own: live, or started but not read yet.
-  const attemptOpen = accountId !== null && (attempt === undefined || live);
+  // An attempt the card may still own: live, or started and not confirmed.
+  const attemptOpen = signInOpen(phase);
   // "Anyway" appears once the screen has a real non-ready answer — not while the
   // reads are still in flight, and not while a verification could still succeed.
   const loaded = !accounts.isPending && !catalog.isPending && !inventory.isPending;
@@ -236,6 +259,7 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     // A settled attempt is not an open one: clearing the id stops a dead claim
     // from blocking the one Back, and keeps the sign-in control honest.
     setAccountId(null);
+    setStartLost(false);
     cancel.reset();
   };
 
@@ -251,6 +275,7 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     if (start.isPending || create.isPending) return;
     setRefusal(null);
     setCancelFailed(false);
+    setStartLost(false);
     reconciled.current = false;
     const existing = accounts.data?.accounts.find((entry) => entry.backend === SELECTED_PROVIDER);
     let account = existing ?? null;
@@ -270,21 +295,35 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
         create.reset();
       }
     }
+    setStartSent(true);
     setAccountId(account.id);
     try {
       await start.mutateAsync(account.id);
     } catch (error) {
-      setRefusal(error instanceof ApiError ? error.message : 'The sign-in could not be started.');
-      // Only the daemon's own refusal proves nothing started. An answer that
-      // never arrived (or a gateway that could not read the daemon) may have
-      // left the provider's program running, so the card keeps the account and
-      // lets the poll — or the cancellation every exit runs — settle it
+      // Only the daemon's own refusal proves nothing started, and only it is
+      // said as a refusal. An answer that never arrived (or a gateway that could
+      // not read the daemon) may have left the provider's program running, so
+      // the card keeps the account, says it is confirming, and lets the read —
+      // or the Cancel it shows, or the cancellation every exit runs — settle it.
+      // "Could not be started" there was a claim the card could not make
       // (criterion 30).
-      if (startProvesNothingStarted(error instanceof ApiError ? error.status : null)) forgetAttempt();
-      else reReadAttempt(account.id);
+      if (startProvesNothingStarted(error instanceof ApiError ? error.status : null)) {
+        setRefusal(error instanceof ApiError ? error.message : 'The sign-in could not be started.');
+        forgetAttempt();
+      } else {
+        setStartLost(true);
+        reReadAttempt(account.id);
+      }
     } finally {
       start.reset();
+      setStartSent(false);
     }
+  };
+
+  /** The unconfirmed attempt's own re-read: the poll does not retry a failure by itself. */
+  const recheckAttempt = (): void => {
+    if (login.isFetching) return;
+    void login.refetch();
   };
 
   const cancelAttempt = async (): Promise<boolean> => {
@@ -324,9 +363,6 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     forgetAttempt();
     return true;
   };
-
-  /** Creating or starting is not observable yet, so it blocks an exit by itself. */
-  const startingNow = create.isPending || start.isPending;
 
   const leave = async (): Promise<void> => {
     switch (providerExit({ starting: startingNow, attemptOpen, view })) {
@@ -402,6 +438,30 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     onReady(model);
   };
 
+  /** The card's one status line: the first fact that holds, in this order. */
+  const planLine = (): string => {
+    if (reading) return 'Checking the provider again: the card shows ready only after a fresh answer.';
+    if (status === 'ready' && model !== null) return `Ready with ${model}.`;
+    if (status === 'unavailable') {
+      return checkFailure !== null
+        ? 'The check did not finish, so nothing here is verified. Check again, or continue anyway to set up your profile.'
+        : 'The provider state could not be read. Check again, or continue anyway to set up your profile.';
+    }
+    if (phase === 'unconfirmed') return 'The sign-in could not be confirmed.';
+    if (phase === 'confirming') return 'Checking the sign-in with the provider…';
+    if (attempt?.state === 'waiting') return 'Waiting for the provider to confirm the sign-in…';
+    if (attempt?.state === 'starting') return 'Starting the provider sign-in…';
+    if (readiness.kind === 'no-model') return 'The account is connected, but it lists no model RobotYard can launch.';
+    if (readiness.kind === 'no-installation') {
+      return `The ${SELECTED_PROVIDER} tool was not found on this machine. Check below; this build installs no provider.`;
+    }
+    if (attempt?.state === 'failed') return `The sign-in did not finish (${attempt.reason ?? 'failed'}). Try again.`;
+    if (attempt?.state === 'cancelled') {
+      return startLost ? 'The sign-in did not start. Nothing was kept. Try again.' : 'The sign-in was cancelled. Nothing was kept.';
+    }
+    return 'Not signed in. Connect your account to continue.';
+  };
+
   if (view === 'fork') {
     return (
       <section className="ry-column" data-onboarding-step="provider" data-provider-view="fork">
@@ -475,36 +535,16 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
       <div className="ry-plan-state" data-plan-card data-plan-state={status}>
         <span className="ry-plan-state-title">{SELECTED_PROVIDER} subscription</span>
         <span role="status" aria-live="polite">
-          {reading
-            ? 'Checking the provider again: the card shows ready only after a fresh answer.'
-            : status === 'ready' && model !== null
-              ? `Ready with ${model}.`
-              : status === 'unavailable'
-                ? checkFailure !== null
-                  ? 'The check did not finish, so nothing here is verified. Check again, or continue anyway to set up your profile.'
-                  : 'The provider state could not be read. Check again, or continue anyway to set up your profile.'
-                : attempt?.state === 'waiting'
-                  ? 'Waiting for the provider to confirm the sign-in…'
-                  : attempt?.state === 'starting'
-                    ? 'Starting the provider sign-in…'
-                    : readiness.kind === 'no-model'
-                      ? 'The account is connected, but it lists no model RobotYard can launch.'
-                      : readiness.kind === 'no-installation'
-                        ? `The ${SELECTED_PROVIDER} tool was not found on this machine. Check below; this build installs no provider.`
-                        : attempt?.state === 'failed'
-                          ? `The sign-in did not finish (${attempt.reason ?? 'failed'}). Try again.`
-                          : attempt?.state === 'cancelled'
-                            ? 'The sign-in was cancelled. Nothing was kept.'
-                            : 'Not signed in. Connect your account to continue.'}
+          {planLine()}
         </span>
       </div>
 
-      {attempt !== undefined && (attempt.state === 'waiting' || attempt.state === 'starting') && (
+      {controls.band && (
         <div
           className="ry-banner"
-          role={cancelFailed ? 'alert' : 'status'}
+          role={cancelFailed || phase === 'unconfirmed' ? 'alert' : 'status'}
           aria-live="polite"
-          data-provider-login={cancelFailed ? 'cancel-refused' : attempt.state}
+          data-provider-login={cancelFailed ? 'cancel-refused' : phase === 'live' ? attempt?.state : phase}
         >
           {cancelFailed ? (
             // The hints are ephemeral and are not reused as a claim: the refusal
@@ -512,10 +552,23 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
             <p style={{ margin: 0 }}>
               The daemon did not confirm the cancellation. Cancel again — nothing is kept until it does.
             </p>
+          ) : phase === 'unconfirmed' ? (
+            // Nothing on screen proves the attempt exists or not: the card says
+            // exactly that, and offers both ways to settle it.
+            <p style={{ margin: 0 }}>
+              This sign-in could not be confirmed: the provider may still be waiting for you. Cancel it, or check its
+              status again.
+            </p>
+          ) : phase === 'confirming' ? (
+            <p style={{ margin: 0 }}>
+              {startLost
+                ? 'The provider did not answer the start. Checking whether the sign-in began…'
+                : 'Checking the sign-in with the provider…'}
+            </p>
           ) : (
             <p style={{ margin: 0 }}>
               Waiting for the provider&apos;s own sign-in
-              {attempt.verificationUrl !== undefined && (
+              {controls.hint && attempt?.verificationUrl !== undefined && (
                 <>
                   {' — '}
                   <a href={attempt.verificationUrl} target="_blank" rel="noreferrer noopener">
@@ -523,7 +576,7 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
                   </a>
                 </>
               )}
-              {attempt.userCode !== undefined && (
+              {controls.hint && attempt?.userCode !== undefined && (
                 <>
                   {' '}and enter the code it shows: <strong data-provider-code>{attempt.userCode}</strong>
                 </>
@@ -532,9 +585,28 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
             </p>
           )}
           <div className="ry-actions">
-            <button type="button" className="ry-button-quiet" onClick={() => void cancelAttempt()} disabled={cancel.isPending}>
-              {cancelFailed ? 'Cancel again' : 'Cancel'}
-            </button>
+            {controls.cancel && (
+              <button
+                type="button"
+                className="ry-button-quiet"
+                data-provider-cancel
+                onClick={() => void cancelAttempt()}
+                disabled={cancel.isPending}
+              >
+                {cancelFailed ? 'Cancel again' : 'Cancel'}
+              </button>
+            )}
+            {controls.recheck && (
+              <button
+                type="button"
+                className="ry-button-quiet"
+                data-provider-recheck
+                onClick={recheckAttempt}
+                disabled={login.isFetching || cancel.isPending}
+              >
+                {login.isFetching ? 'Checking…' : 'Check again'}
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { llmBack, planContinue, planStatus, providerExit, startProvesNothingStarted } from './llm-choice.ts';
+import {
+  llmBack,
+  planContinue,
+  planStatus,
+  providerExit,
+  signInControls,
+  signInOpen,
+  signInPhase,
+  startProvesNothingStarted,
+} from './llm-choice.ts';
 
 describe('the provider step decisions', () => {
   it('keeps the branch the fork opened', () => {
@@ -75,5 +84,73 @@ describe('a start whose answer never arrived', () => {
     expect(startProvesNothingStarted(400)).toBe(true);
     expect(startProvesNothingStarted(404)).toBe(true);
     expect(startProvesNothingStarted(401)).toBe(true);
+  });
+});
+
+describe('the sign-in attempt, as one state machine', () => {
+  const STATES = [undefined, 'starting', 'waiting', 'connected', 'failed', 'cancelled'] as const;
+
+  it('offers its own Cancel in EVERY state where the daemon may still hold the attempt', () => {
+    // Exhaustive over what the card can know: an account or none, a start in
+    // flight or not, a failed read or not, and each answered state (criterion 30).
+    for (const accountId of [null, 'a-1']) {
+      for (const starting of [false, true]) {
+        for (const readFailed of [false, true]) {
+          for (const state of STATES) {
+            const phase = signInPhase({ accountId, starting, readFailed, state });
+            for (const cancelRefused of [false, true]) {
+              const controls = signInControls(phase, cancelRefused);
+              // Open means every exit cancels first; the band and its Cancel are
+              // on screen in exactly those states, refused or not.
+              expect(controls.cancel).toBe(signInOpen(phase));
+              expect(controls.band).toBe(signInOpen(phase));
+              // A hint is never shown for an attempt the card could not confirm.
+              if (controls.hint) expect(phase).toBe('live');
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('says a lost start whose first status read failed is unconfirmed, with Cancel and a re-read', () => {
+    // The fifth review's counterexample: POST lost, then GET 500.
+    const phase = signInPhase({ accountId: 'a-1', starting: false, readFailed: true, state: undefined });
+    expect(phase).toBe('unconfirmed');
+    expect(signInOpen(phase)).toBe(true);
+    expect(signInControls(phase, false)).toEqual({ band: true, cancel: true, recheck: true, hint: false });
+  });
+
+  it('withdraws a waiting hint when a later poll fails, instead of keeping it as a claim', () => {
+    const phase = signInPhase({ accountId: 'a-1', starting: false, readFailed: true, state: 'waiting' });
+    expect(phase).toBe('unconfirmed');
+    expect(signInControls(phase, false).hint).toBe(false);
+  });
+
+  it('keeps an unanswered start open while its first read is out', () => {
+    const phase = signInPhase({ accountId: 'a-1', starting: false, readFailed: false, state: undefined });
+    expect(phase).toBe('confirming');
+    expect(signInControls(phase, false)).toEqual({ band: true, cancel: true, recheck: false, hint: false });
+  });
+
+  it('cancels nothing while the start is in flight: the exit waits instead', () => {
+    const phase = signInPhase({ accountId: 'a-1', starting: true, readFailed: true, state: 'waiting' });
+    expect(phase).toBe('starting');
+    expect(signInOpen(phase)).toBe(false);
+    expect(providerExit({ starting: true, attemptOpen: signInOpen(phase), view: 'plan' })).toBe('block');
+  });
+
+  it('shows the hint only for a live answer, and not beside a refused cancellation', () => {
+    const live = signInPhase({ accountId: 'a-1', starting: false, readFailed: false, state: 'waiting' });
+    expect(live).toBe('live');
+    expect(signInControls(live, false).hint).toBe(true);
+    expect(signInControls(live, true)).toEqual({ band: true, cancel: true, recheck: false, hint: false });
+  });
+
+  it('closes on every terminal answer, and claims nothing without an account', () => {
+    for (const state of ['connected', 'failed', 'cancelled'] as const) {
+      expect(signInOpen(signInPhase({ accountId: 'a-1', starting: false, readFailed: false, state }))).toBe(false);
+    }
+    expect(signInPhase({ accountId: null, starting: false, readFailed: true, state: 'waiting' })).toBe('idle');
   });
 });

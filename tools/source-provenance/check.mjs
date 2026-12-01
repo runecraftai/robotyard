@@ -15,11 +15,24 @@
  *  - the approved delta is VALIDATED, not described: every row carries the
  *    sha256 of the target as approved, and the gate recomputes it, so a changed
  *    or edited target fails until its delta is reviewed again;
- *  - every row's frozen origin: a `name@commit` pin and a sha256 digest that must
- *    equal the digest of the same target in `slice-s2-origins.tsv`, the reviewed
- *    origin record. A digest edited in the allowlist alone (or a placeholder such
- *    as 64 zeros) is no longer an accepted answer; a placeholder delta is an
- *    unexplained one and fails;
+ *  - every row's FROZEN source pin: each `name@id` in `source-pin` must be the one
+ *    frozen id of that source (`FROZEN_SOURCES`, full length — an abbreviation
+ *    or another syntactically valid commit is not the frozen source), every
+ *    `name@id` in `origin` must abbreviate that same id, and the reviewed origin
+ *    record (`slice-s2-origins.tsv`) carries the same pin. The in-tree source is
+ *    the slice's base commit, which git must show as an ancestor of HEAD;
+ *  - every ported row's source digest must equal the digest of the same target
+ *    in the origin record. A digest edited in the allowlist alone (or a
+ *    placeholder such as 64 zeros) is no longer an accepted answer; a
+ *    placeholder delta is an unexplained one and fails;
+ *  - THE DELTA IS BOUND TO ITS SOURCE: every approval line in
+ *    `slice-s2-targets.txt` carries, beside the approved target bytes, the
+ *    sha256 of the row's pin, source path, source digest, delta text and target
+ *    digest together. Editing the delta prose, the pin, the source or the target
+ *    alone breaks that binding and fails until the row is approved again. An
+ *    in-tree row's source is read from git at the frozen base: a recorded digest
+ *    must be that blob's, and a target identical to its own source is not a
+ *    delta (it belongs in the baseline);
  *  - every listed target exists on disk (no phantom approval);
  *  - every changed path in the deny scope is listed: `apps/**`, `packages/**`,
  *    `package.json` and `bun.lock` — the product tree, the dependency edge and
@@ -28,6 +41,9 @@
  *  - THE REACHABLE GRAPH, not just changed paths: static imports, re-exports,
  *    dynamic `import()`, Vite's `new URL('…', import.meta.url)` asset form and
  *    CSS `@import` / `url()` are followed from the five document entry points.
+ *    A stylesheet's `url(name.svg)` is resolved the way CSS resolves it —
+ *    against the stylesheet, not as a package — and a `/` path against the
+ *    app's public folder, so no asset a stylesheet ships is walked past.
  *    A local specifier that resolves to nothing fails — Vite would ship or reject
  *    it later, and this gate must not pass a file it could not walk — and an
  *    `import.meta.glob` (which this walker cannot enumerate) fails rather than
@@ -47,6 +63,10 @@
  *   node tools/source-provenance/check.mjs                 # against origin/main
  *   node tools/source-provenance/check.mjs --base <ref>   # against any ref
  *   node tools/source-provenance/check.mjs --file a.ts --file b.ts  # proof mode
+ *   node tools/source-provenance/check.mjs --measure       # print approval lines
+ *
+ * `--measure` prints the approval line every row has NOW, for the reviewer who
+ * approved a delta to record it; it writes nothing and approves nothing.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -63,6 +83,23 @@ const TARGETS = join(HERE, 'slice-s2-targets.txt');
 const BASELINE = join(HERE, 'slice-s2-baseline.txt');
 const ASSET_DIR = join(HERE, '..', '..', 'apps', 'web', 'src', 'pages', 'onboarding', 'ui', 'assets');
 const STYLESHEET = 'apps/web/src/styles.css';
+/**
+ * The frozen sources, one immutable id each. A row may name only these, and
+ * only by the full id: the gate does not accept "a" Timon commit, it accepts THE
+ * one this slice was reviewed against. `robotyard` is this repository, frozen at
+ * the slice's base. Changing a pin is a change to this gate, reviewed as such.
+ */
+const FROZEN_SOURCES = new Map([
+  ['timon', '7b9d6655dcfe09d3b6e4a98b2c39fc43eb407dd2'],
+  ['timon-migration', 'c014b2f9d77383a6babc644c37d31dafc4c9ef502e818600975d16fb5a49e48a'],
+  ['robot-heads', '0.3.0'],
+  ['robotyard', '8f65fbca7f939f815b17e49849ad8e8e1b1e0304'],
+]);
+const IN_TREE = 'robotyard';
+/** The app's own roots for a `/` path: Vite's public folder, then the app. */
+const WEB_ROOTS = ['apps/web/public', 'apps/web'];
+/** What a stylesheet may name without naming a product file. */
+const CSS_EXTERNAL = /^(?:data:|https?:|\/\/|#|about:)/i;
 const HEADER = ['slice', 'target', 'export-or-resource', 'origin', 'source-path', 'source-pin', 'source-sha256', 'allowed-delta', 'purpose'];
 /** The paths whose provenance is the product's own: the tree, the dependency edge, the bundle edge. */
 const DENY_SCOPE = /^(apps\/|packages\/|package\.json$|bun\.lock$)/;
@@ -97,10 +134,11 @@ const fail = (message) => {
 };
 
 function args(argv) {
-  const out = { base: null, files: [] };
+  const out = { base: null, files: [], measure: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--base') out.base = argv[++index] ?? fail('--base needs a ref');
+    if (arg === '--measure') out.measure = true;
+    else if (arg === '--base') out.base = argv[++index] ?? fail('--base needs a ref');
     else if (arg === '--file') out.files.push(argv[++index] ?? fail('--file needs a path'));
     else fail(`unknown argument ${arg}`);
   }
@@ -110,7 +148,38 @@ function args(argv) {
 const options = args(process.argv.slice(2));
 const toPosix = (path) => path.split(sep).join('/');
 const here = (path) => join(ROOT, path);
-const digest = (path) => createHash('sha256').update(readFileSync(here(path))).digest('hex');
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const digest = (path) => sha256(readFileSync(here(path)));
+const git = (...argv) => execFileSync('git', argv, { cwd: here('.'), stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+
+/** `name@id`, split; `null` when the entry is not that shape. */
+function pinParts(entry) {
+  const match = /^([a-z0-9][a-z0-9._-]*)@([0-9a-z.]+)$/.exec(entry.trim());
+  return match === null ? null : { name: match[1], id: match[2] };
+}
+
+/** The frozen in-tree source must be a commit git has, and an ancestor of HEAD. */
+function frozenBaseVerified() {
+  const base = FROZEN_SOURCES.get(IN_TREE);
+  try {
+    git('cat-file', '-e', `${base}^{commit}`);
+    git('merge-base', '--is-ancestor', base, 'HEAD');
+  } catch {
+    fail(`cannot verify the frozen in-tree source ${IN_TREE}@${base}: git must have it as an ancestor of HEAD (fetch the history)`);
+  }
+  return base;
+}
+
+/** An in-tree source's bytes at the frozen base, or `null` when the path did not exist there. */
+function inTreeSource(path) {
+  const base = FROZEN_SOURCES.get(IN_TREE);
+  try {
+    git('cat-file', '-e', `${base}:${path}`);
+  } catch {
+    return null;
+  }
+  return git('show', `${base}:${path}`);
+}
 
 function rows() {
   const text = readFileSync(TSV, 'utf8').replace(/^\ufeff/, '');
@@ -128,12 +197,29 @@ function rows() {
     const delta = row['allowed-delta'].trim();
     if (delta === '' || PLACEHOLDER_DELTA.test(delta)) fail(`${at}: unexplained delta`);
     if (row.purpose.trim() === '') fail(`${at}: no purpose`);
-    // Frozen origin: every source pin is a commit, every origin names what it is.
+    // Frozen origin: every source pin IS the frozen id of its source, in full,
+    // and every origin entry abbreviates that same id. A syntactically valid
+    // pin to any other commit is not the reviewed source.
     if (row.origin.trim() === '') fail(`${at}: no origin`);
     const pins = row['source-pin'].split('+').map((part) => part.trim()).filter(Boolean);
     if (pins.length === 0) fail(`${at}: no frozen source pin`);
     for (const pin of pins) {
-      if (!/^[a-z0-9][a-z0-9._-]*@[0-9a-f]{7,40}$/.test(pin)) fail(`${at}: pin is not name@commit (${pin})`);
+      const parts = pinParts(pin);
+      if (parts === null) fail(`${at}: pin is not name@id (${pin})`);
+      const frozenId = FROZEN_SOURCES.get(parts.name);
+      if (frozenId === undefined) fail(`${at}: unknown source ${parts.name} (${pin}): only a frozen source may be pinned`);
+      if (parts.id !== frozenId) fail(`${at}: source pin is not the frozen ${parts.name} (${pin}; frozen: ${parts.name}@${frozenId})`);
+    }
+    row.inTree = pins.every((pin) => pinParts(pin).name === IN_TREE);
+    for (const entry of row.origin.split('+').map((part) => part.trim()).filter(Boolean)) {
+      const parts = pinParts(entry);
+      const frozenId = parts === null ? undefined : FROZEN_SOURCES.get(parts.name);
+      if (parts === null || frozenId === undefined || parts.id.length < 5 || !frozenId.startsWith(parts.id)) {
+        fail(`${at}: origin ${entry} is not the frozen source it names`);
+      }
+      if (!pins.some((pin) => pinParts(pin).name === parts.name) && !(parts.name === 'timon-migration' || parts.name === 'robot-heads')) {
+        fail(`${at}: origin ${entry} has no source pin`);
+      }
     }
     // A digest of the frozen source, or the two recorded no-source cases: an
     // in-tree file, or a document this build authors rather than ports.
@@ -163,16 +249,16 @@ function origins() {
   const text = readFileSync(ORIGINS, 'utf8').replace(/^\ufeff/, '');
   const lines = text.split('\n').filter((line) => line.trim() !== '' && !line.startsWith('#'));
   const header = (lines.shift() ?? '').split('\t');
-  if (header.join('\t') !== 'target\torigin\tsource-path\tsource-sha256') fail(`origins: unexpected header: ${header.join(', ')}`);
+  if (header.join('\t') !== 'target\torigin\tsource-path\tsource-pin\tsource-sha256') fail(`origins: unexpected header: ${header.join(', ')}`);
   const record = new Map();
   for (const line of lines) {
-    const [target, origin, sourcePath, digest] = line.split('\t');
-    if (!target || !origin || !sourcePath || !digest) fail(`origins: not target<TAB>origin<TAB>source-path<TAB>sha256: ${line}`);
+    const [target, origin, sourcePath, pin, digest] = line.split('\t');
+    if (!target || !origin || !sourcePath || !pin || !digest) fail(`origins: not target<TAB>origin<TAB>source-path<TAB>source-pin<TAB>sha256: ${line}`);
     if (record.has(target)) fail(`origins: duplicate target: ${target}`);
     if (!/^[0-9a-f]{64}(?: \+ [0-9a-f]{64})*$/.test(digest) || digest.split(' + ').some((part) => PLACEHOLDER_DIGEST.test(part))) {
       fail(`origins: bad sha256 for ${target}`);
     }
-    record.set(target, { origin, sourcePath, digest });
+    record.set(target, { origin, sourcePath, pin, digest });
   }
   if (record.size === 0) fail('the origin record is empty');
   return record;
@@ -204,10 +290,12 @@ function approvedTargets() {
   const record = new Map();
   for (const line of text.split('\n')) {
     if (line.trim() === '' || line.startsWith('#')) continue;
-    const [path, sha] = line.split('\t');
-    if (path === undefined || sha === undefined) fail(`targets: not path<TAB>sha256: ${line}`);
+    const [path, sha, approval] = line.split('\t');
+    if (path === undefined || sha === undefined || approval === undefined) fail(`targets: not path<TAB>sha256<TAB>approval: ${line}`);
     if (!/^[0-9a-f]{64}$/.test(sha.trim()) || PLACEHOLDER_DIGEST.test(sha.trim())) fail(`targets: bad sha256 for ${path}`);
-    record.set(path.trim(), sha.trim());
+    if (!/^[0-9a-f]{64}$/.test(approval.trim()) || PLACEHOLDER_DIGEST.test(approval.trim())) fail(`targets: bad approval for ${path}`);
+    if (record.has(path.trim())) fail(`targets: duplicate target: ${path}`);
+    record.set(path.trim(), { sha: sha.trim(), approval: approval.trim() });
   }
   if (record.size === 0) fail('the approved target record is empty');
   return record;
@@ -217,14 +305,37 @@ function approvedTargets() {
 function resolveSpec(fromFile, spec) {
   const clean = spec.split('#')[0].split('?')[0];
   if (!clean.startsWith('.') && !clean.startsWith('/')) return null;
-  const base = clean.startsWith('/') ? here(clean) : resolve(dirname(here(fromFile)), clean);
-  for (const suffix of RESOLUTIONS) {
-    const candidate = `${base}${suffix}`;
-    if (existsSync(candidate) && statSync(candidate).isFile()) {
-      return toPosix(relative(here('.'), candidate));
+  // A `/` path is the app's own: Vite serves it from the public folder, or from
+  // the app root — never from the repository root.
+  const bases = clean.startsWith('/')
+    ? WEB_ROOTS.map((root) => here(join(root, clean)))
+    : [resolve(dirname(here(fromFile)), clean)];
+  for (const base of bases) {
+    for (const suffix of RESOLUTIONS) {
+      const candidate = `${base}${suffix}`;
+      if (existsSync(candidate) && statSync(candidate).isFile()) {
+        return toPosix(relative(here('.'), candidate));
+      }
     }
   }
   return undefined;
+}
+
+/**
+ * One stylesheet edge. CSS resolves `url(name.svg)` against the stylesheet
+ * itself — Vite ships that file — so a bare name is a LOCAL asset here, not a
+ * package the walker may skip (the fifth review's probe passed for exactly that
+ * reason). Only a data URI, a remote URL, a fragment and a custom-property
+ * reference name no file; a bare `@import` that is not beside the stylesheet is
+ * a package stylesheet; anything else that resolves to nothing fails.
+ */
+function cssEdge(fromFile, spec, isImport) {
+  if (CSS_EXTERNAL.test(spec) || /^(?:var|env)\(/.test(spec)) return null;
+  const bare = !spec.startsWith('.') && !spec.startsWith('/');
+  const next = resolveSpec(fromFile, bare ? `./${spec}` : spec);
+  if (next !== undefined) return next;
+  if (bare && isImport) return null;
+  return fail(`unresolved stylesheet edge from ${fromFile}: ${spec}`);
 }
 
 /**
@@ -254,7 +365,7 @@ function reachable() {
       for (const match of text.matchAll(CSS_SPEC)) {
         const spec = (match[1] ?? match[2] ?? '').trim();
         if (spec === '') continue;
-        const next = edge(file, spec);
+        const next = cssEdge(file, spec, match[1] !== undefined);
         if (next !== null && next !== undefined && !reached.has(next)) queue.push(next);
       }
       continue;
@@ -297,7 +408,46 @@ function changed() {
   }
 }
 
+/**
+ * An in-tree row's source: the blob of its source path (or of the target, for a
+ * repository seam) at the frozen base. A recorded digest must be that blob's,
+ * and a target byte-identical to it is no delta at all.
+ */
+function inTreeSourceDigest(row) {
+  const sourcePath = row['source-path'].trim() === '(repository seam)' ? row.target : row['source-path'].trim();
+  const bytes = inTreeSource(sourcePath);
+  const recordedDigest = row['source-sha256'].trim();
+  if (bytes === null) {
+    if (recordedDigest !== 'n/a (in-tree)') fail(`line for ${row.target}: a source digest for a path absent at the frozen base (${sourcePath})`);
+    return 'absent';
+  }
+  const frozen = sha256(bytes);
+  if (recordedDigest !== 'n/a (in-tree)' && recordedDigest !== frozen) {
+    fail(`source digest disagrees with the frozen source: ${row.target} (${IN_TREE}@${FROZEN_SOURCES.get(IN_TREE)}:${sourcePath})`);
+  }
+  if (sourcePath === row.target && existsSync(here(row.target)) && digest(row.target) === frozen) {
+    fail(`no delta from its frozen source: ${row.target} is byte-identical to ${sourcePath} at the base; freeze it in slice-s2-baseline.txt instead`);
+  }
+  return frozen;
+}
+
+/** The approval binding: the delta text, bound to its pin, its source and its target. */
+function approvalOf(row, source) {
+  return sha256(
+    ['approval/v1', row.target, row['source-pin'].trim(), row['source-path'].trim(), source, row['allowed-delta'].trim(), digest(row.target)].join('\n'),
+  );
+}
+
 const listed = rows();
+frozenBaseVerified();
+if (options.measure) {
+  for (const row of listed) {
+    if (row.target.startsWith('tools/source-provenance/')) continue;
+    const source = row.inTree ? inTreeSourceDigest(row) : row['source-sha256'].trim();
+    process.stdout.write(`${row.target}\t${digest(row.target)}\t${approvalOf(row, source)}\n`);
+  }
+  process.exit(0);
+}
 const targets = new Set(listed.map((row) => row.target));
 const recorded = origins();
 const approved = approvedTargets();
@@ -315,6 +465,10 @@ for (const target of approved.keys()) {
 for (const [path, sha] of frozen) {
   if (targets.has(path)) fail(`both listed and frozen: ${path} (a delta row replaces the baseline entry)`);
   if (!existsSync(here(path))) fail(`frozen but missing on disk: ${path}`);
+  // A frozen line is the base's own bytes, read from git — not a digest that
+  // merely agrees with today's file.
+  const atBase = inTreeSource(path);
+  if (atBase === null || sha256(atBase) !== sha) fail(`frozen line is not the frozen base's blob: ${path} (${IN_TREE}@${FROZEN_SOURCES.get(IN_TREE)})`);
   if (digest(path) !== sha) fail(`frozen source changed: ${path}\nRecord it in tools/source-provenance/slice-s2.tsv with its origin and approved delta.`);
 }
 for (const root of expectedRoots()) {
@@ -339,8 +493,8 @@ for (const row of listed) {
   if (self) {
     if (measured !== undefined) fail(`approved-target record for a provenance file: ${row.target}`);
   } else if (measured === undefined) {
-    fail(`no approved target record for ${row.target}: add its sha256 to tools/source-provenance/slice-s2-targets.txt`);
-  } else if (digest(row.target) !== measured) {
+    fail(`no approved target record for ${row.target}: add it to tools/source-provenance/slice-s2-targets.txt`);
+  } else if (digest(row.target) !== measured.sha) {
     fail(`approved target changed: ${row.target}\nRe-measure it and record the new approved delta in tools/source-provenance/slice-s2.tsv.`);
   }
   // A ported row's source digest must be the reviewed origin record's own.
@@ -352,8 +506,21 @@ for (const row of listed) {
     if (entry.origin !== row.origin || entry.sourcePath !== row['source-path']) {
       fail(`origin or source path disagrees with the origin record: ${row.target}`);
     }
+    if (entry.pin !== row['source-pin']) fail(`source pin disagrees with the origin record: ${row.target}`);
   } else if (recorded.has(row.target)) {
     fail(`origin record for an in-tree target: ${row.target}`);
+  }
+  if (self) continue;
+  // The delta's own source, as the binding sees it: an in-tree row's is the
+  // frozen base's blob (read from git, never asserted), a ported row's is the
+  // reviewed digest above.
+  const source = row.inTree ? inTreeSourceDigest(row) : sourceDigest;
+  if (approvalOf(row, source) !== measured.approval) {
+    fail(
+      `approved delta does not match its source: ${row.target}\n`
+        + 'The pin, the source, the delta text or the target changed since this delta was approved. Review the row and '
+        + 're-record its approval line in tools/source-provenance/slice-s2-targets.txt (`--measure` prints it).',
+    );
   }
 }
 

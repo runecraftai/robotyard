@@ -1,10 +1,13 @@
 # Frozen product sources the S2 slice reaches without changing them.
 #
 # Every line is `path<TAB>sha256-of-the-bytes-at-the-base-the-slice-was-cut-from`
-# (`8f65fca7f939f815b17e49849ad8e8e1b1e0304`, the PR 3 base). This file is the
+# (`8f65fbca7f939f815b17e49849ad8e8e1b1e0304`, the PR 3 base and the frozen `robotyard` source of `check.mjs`). This file is the
 # gate's default: a file listed here is unchanged product code the slice merely
 # imports, so it needs no delta row. A byte that drifts fails the gate until its
 # path moves into `slice-s2.tsv` with an origin and an approved delta.
+#
+# The gate reads each path's blob at that base from git and refuses a line whose
+# digest is not that blob's.
 #
 # Regenerate ONLY by proving each file is unchanged (e.g. `git diff <base> -- <path>`
 # is empty) and recording the sha256 of its bytes; never to silence a failure.

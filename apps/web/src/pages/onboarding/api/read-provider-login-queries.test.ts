@@ -40,4 +40,12 @@ describe('the provider sign-in poll', () => {
     // terminal `cancelled` view; any other refusal is still terminal here.
     expect(interval({ status: 'error' })).toBe(false);
   });
+
+  it('is not sent while the card holds it for an in-flight start', () => {
+    // A read racing the start answered "none in progress" and, landing after the
+    // start's own answer, painted a live attempt as cancelled (criterion 30).
+    expect(providerLoginQuery('a-1', 2_000, true).enabled).toBe(false);
+    expect(providerLoginQuery('a-1', 2_000).enabled).toBe(true);
+    expect(providerLoginQuery(null, 2_000).enabled).toBe(false);
+  });
 });

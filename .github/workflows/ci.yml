@@ -34,74 +34,15 @@ jobs:
         run: node tools/source-provenance/check.mjs --base origin/${{ github.base_ref || 'main' }}
 
       # The gate must actually reject, for the reason it claims: a reached but
-      # unlisted source, a missing local edge, a bundler `new URL` asset, a source
+      # unlisted source, a missing local edge, a bundler `new URL` asset, an
+      # unlisted or missing stylesheet asset, a source pin that is not the frozen
+      # one, a delta whose text no longer matches its approved source, a source
       # digest the origin record does not agree with, a placeholder digest and an
       # approved target whose bytes moved. Each control asserts the message, not
       # merely a non-zero exit, and the clean run passes first so a broken check
-      # cannot pass by saying nothing.
+      # cannot pass by saying nothing. The same file runs locally.
       - name: provenance allowlist fails closed
-        run: |
-          set -u
-          allowlist=tools/source-provenance/slice-s2.tsv
-          splash=apps/web/src/pages/onboarding/ui/splash-step.tsx
-          probe=apps/web/src/pages/onboarding/ui/provenance-probe.ts
-          cp "$splash" "$RUNNER_TEMP/splash.bak"
-          cp "$allowlist" "$RUNNER_TEMP/allowlist.bak"
-          restore () {
-            cp "$RUNNER_TEMP/splash.bak" "$splash"
-            cp "$RUNNER_TEMP/allowlist.bak" "$allowlist"
-            rm -f "$probe" apps/web/src/pages/onboarding/ui/provenance-absent.ts
-          }
-          trap restore EXIT
-
-          reject () { # <label> <expected message> <command...>
-            label=$1 expected=$2
-            shift 2
-            if output=$("$@" 2>&1); then
-              echo "$label: the allowlist accepted it"; echo "$output"; exit 1
-            fi
-            case "$output" in
-              *"$expected"*) echo "$label: rejected (${expected})" ;;
-              *) echo "$label: rejected for the wrong reason"; echo "$output"; exit 1 ;;
-            esac
-          }
-          corrupt () { # <label> <expected> <awk program> <file the message names>
-            awk -F'\t' -v OFS='\t' "$3" "$allowlist" > "$allowlist.tmp"
-            mv "$allowlist.tmp" "$allowlist"
-            reject "$1" "$2" node tools/source-provenance/check.mjs --file "$4"
-            cp "$RUNNER_TEMP/allowlist.bak" "$allowlist"
-          }
-
-          # The control's own clean run: a listed file passes.
-          node tools/source-provenance/check.mjs --file "$splash"
-
-          printf 'export const provenanceProbe = 1;\n' > "$probe"
-          printf '\nimport "./provenance-probe.ts";\n' >> "$splash"
-          reject reached-unlisted 'reached but unlisted product source' node tools/source-provenance/check.mjs --file "$splash"
-          cp "$RUNNER_TEMP/splash.bak" "$splash"
-
-          printf '\nconst probe = new URL("./provenance-probe.ts", import.meta.url).href;\nvoid probe;\n' >> "$splash"
-          reject bundler-url-edge 'reached but unlisted product source' node tools/source-provenance/check.mjs --file "$splash"
-          cp "$RUNNER_TEMP/splash.bak" "$splash"
-          rm -f "$probe"
-
-          printf '\nimport "./provenance-absent.ts";\n' >> "$splash"
-          reject missing-local-edge 'unresolved local import' node tools/source-provenance/check.mjs --file "$splash"
-          cp "$RUNNER_TEMP/splash.bak" "$splash"
-
-          # An approved delta is the bytes it was measured on, in both records.
-          corrupt unrecorded-source-digest 'source digest disagrees with the origin record' '
-            BEGIN { done = 0 }
-            !done && $7 ~ /^[0-9a-f]{64}$/ { $7 = substr($7, 1, 63) (substr($7, 64, 1) == "0" ? "1" : "0"); done = 1 }
-            { print }' apps/web/src/pages/onboarding/ui/onboarding-shell.tsx
-          corrupt placeholder-source-digest 'placeholder sha256 of the source' '
-            BEGIN { done = 0 }
-            !done && $7 ~ /^[0-9a-f]{64}$/ { $7 = sprintf("%064d", 0); done = 1 }
-            { print }' apps/web/src/pages/onboarding/ui/onboarding-shell.tsx
-
-          printf '\n// provenance drift\n' >> apps/web/src/pages/onboarding/ui/style-switch.tsx
-          reject approved-target-changed 'approved target changed' node tools/source-provenance/check.mjs --file apps/web/src/pages/onboarding/ui/style-switch.tsx
-          git checkout -- apps/web/src/pages/onboarding/ui/style-switch.tsx
+        run: bash tools/source-provenance/controls.sh
 
       - name: prepare server tests
         run: bun run --cwd apps/server build

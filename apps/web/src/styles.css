@@ -808,8 +808,10 @@ body {
    place, the tool rows are the one scrollable pane, and the action stays at the
    bottom of the stage — above the fold at both widths (criterion 29). The
    stage's own 32 px is the reference's bottom gap; the column adds the source's
-   12 px, because every pixel here is a pixel the rows do not get. */
+   12 px, because every pixel here is a pixel the rows do not get. The panel is
+   the stage's full height, so the inventory's slot is what the rest leaves. */
 .ry-provider-panel {
+  height: 100%;
   min-height: 0;
   max-height: 100%;
   padding: 0 20px 12px;
@@ -863,29 +865,43 @@ body {
    state with its dot) inside one bordered card. This build installs nothing and
    opens no vendor page, so the row carries the honest state and no button: the
    one Check control sits in the card's head and reads the local tool only. */
-.ry-cli-cards {
+/* The room the bounded panel leaves for the inventory: the one flexible child.
+   It takes what the header, the status line, a pending sign-in, the
+   disclosures and the action leave, and its floor (set by the card from its own
+   head and first row) keeps the card on screen in every state (criterion 29). */
+.ry-cli-slot {
   display: flex;
   width: 100%;
   max-width: 470px;
+  flex: 1 1 0;
+  min-height: 0;
   flex-direction: column;
-  /* The one flexible child of the bounded panel: it takes what the header, the
-     plan card and the action leave, and its rows scroll inside instead of
-     pushing the action below the fold (criterion 29). */
-  flex: 0 1 auto;
+  margin-top: 8px;
+}
+
+.ry-cli-cards {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  flex: 0 0 auto;
+  max-height: 100%;
   min-height: 0;
   overflow: hidden;
-  margin-top: 8px;
   border: 1px solid var(--ry-border);
   border-radius: 14px;
   background: var(--ry-card);
 }
 
-/* The reference's own pane: the head and the hint stay, the rows scroll. */
+/* The reference's own pane: the head stays, the rows scroll. Its height is a
+   whole number of rows (`provider-cli-cards.tsx`), and scrolling rests on a row
+   boundary, so no row is shown cut. */
 .ry-cli-rows {
   display: flex;
   min-height: 0;
   flex-direction: column;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y mandatory;
 }
 
 .ry-cli-head {
@@ -917,6 +933,7 @@ body {
 }
 
 .ry-cli-row {
+  scroll-snap-align: start;
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr);
   align-items: center;
@@ -1021,6 +1038,53 @@ body {
 
 .ry-provider-panel > .ry-actions {
   margin-top: 10px;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+/* The refusal line takes no height while it has nothing to say: it stays in
+   the accessibility tree as the live region it is, and the rows keep the room. */
+.ry-provider-panel > .ry-status:empty {
+  min-height: 0;
+}
+
+/* A pending sign-in inside the bounded panel: its sentence and its controls on
+   one band, so the inventory above keeps its rows (criterion 29). */
+.ry-provider-panel > .ry-banner {
+  display: flex;
+  width: 100%;
+  max-width: 470px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+.ry-provider-panel > .ry-banner > p {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ry-provider-panel > .ry-banner > .ry-actions {
+  flex-shrink: 0;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin: 0;
+}
+
+/* At a phone's width the panel spends the stage's gutter on its text instead of
+   wrapping every line into the inventory's height: the stage's own 32 px stays
+   on the other steps, and the panel keeps 12 px of it (criterion 29). */
+@media (max-width: 600px) {
+  .ry-provider-panel {
+    width: calc(100% + 40px);
+    max-width: none;
+    margin-inline: -20px;
+    padding-inline: 0;
+  }
 }
 
 /* V8: the sign-in shell and its text wordmark in the source's mark slot. */

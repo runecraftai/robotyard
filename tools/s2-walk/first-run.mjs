@@ -156,9 +156,28 @@ const panelMetrics = (target) => target.evaluate(() => {
     return { y: Math.round(rect.y), bottom: Math.round(rect.bottom), height: Math.round(rect.height) };
   };
   const stage = document.querySelector('.ry-stage');
+  // Every inventory row against the pane that shows it: a row is either whole
+  // or out of sight, never cut (criterion 29). Fractions are kept so a half
+  // pixel of clipping is not rounded away.
+  const pane = document.querySelector('[data-provider-cli-rows]');
+  const paneRect = pane ? pane.getBoundingClientRect() : null;
+  const rowList = paneRect === null ? [] : [...pane.querySelectorAll('.ry-cli-row')].map((row) => {
+    const rect = row.getBoundingClientRect();
+    const visible = Math.max(0, Math.min(rect.bottom, paneRect.bottom) - Math.max(rect.top, paneRect.top));
+    return { cli: row.getAttribute('data-cli'), height: Math.round(rect.height * 10) / 10, visible: Math.round(visible * 10) / 10 };
+  });
+  const check = document.querySelector('[data-provider-check]');
+  const card = document.querySelector('[data-provider-clis]');
+  const checkRect = check ? check.getBoundingClientRect() : null;
+  const cardRect = card ? card.getBoundingClientRect() : null;
   return {
     card: box('[data-provider-clis]'),
     rows: box('[data-provider-cli-rows]'),
+    rowList,
+    wholeRows: rowList.filter((row) => row.visible >= row.height - 0.5).length,
+    clippedRows: rowList.filter((row) => row.visible > 0.5 && row.visible < row.height - 0.5).length,
+    // The card's own head (title + Check) inside the card's painted box.
+    checkInCard: checkRect !== null && cardRect !== null && checkRect.top >= cardRect.top && checkRect.bottom <= cardRect.bottom,
     anyway: box('[data-provider-anyway]'),
     viewport: window.innerHeight,
     stageScroll: stage ? stage.scrollHeight : 0,
@@ -785,6 +804,67 @@ if (unit === 'u3' || unit === 'u4') {
     );
     await page.unroute('**/api/setup/main-agent');
 
+    // 32, the fifth review's counterexample: the root entry succeeds and hands
+    // over to /onboarding, and the ONE profile read that follows fails. That
+    // screen used to read the missing answer as loading for good ("Opening the
+    // main agent…", aria-busy, no control). It says the failure now, and its
+    // retry opens the Sheet with the saved answer's own recommendation.
+    let profileReadFails = true;
+    let profileReads = 0;
+    await page.route('**/api/onboarding/profile', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      profileReads += 1;
+      if (profileReadFails) {
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'refused' }) });
+        return;
+      }
+      await route.continue();
+    });
+    await page.goto(`${base}/`, { waitUntil: 'load' });
+    await page.locator('[data-onboarding-read-error="profile"]').waitFor({ state: 'visible', timeout: 20_000 }).catch(async (error) => {
+      await shot('profile-read-failed');
+      await aria('profile-read-failed');
+      throw error;
+    });
+    await shot('profile-read-error');
+    ok('u3.profile-read.after-root', new URL(page.url()).pathname === '/onboarding', `landed on ${new URL(page.url()).pathname}`);
+    ok('u3.profile-read.one-request', profileReads === 1, `${profileReads} profile GET`);
+    ok('u3.profile-read.error', (await page.locator('[data-onboarding-read-error="profile"] [role="alert"]').count()) === 1, 'the failed read is said');
+    ok('u3.profile-read.no-spinner', (await page.locator('[aria-busy="true"]').count()) === 0, 'and it is not an endless "Opening the main agent…"');
+    ok('u3.profile-read.retry', (await page.locator('[data-onboarding-retry]').count()) === 1);
+    profileReadFails = false;
+    await page.locator('[data-onboarding-retry]').click();
+    await page.locator('[data-onboarding-step="agent"]').waitFor({ state: 'visible', timeout: 20_000 });
+    ok(
+      'u3.profile-read.recommendation',
+      (await page.locator('[data-onboarding-step="agent"]').getAttribute('data-recommended-view')) === 'templates' && profileReads === 2,
+      `the retried read (${profileReads} GET) reopens the Sheet with the saved beginner answer’s Templates recommendation`,
+    );
+    await page.unroute('**/api/onboarding/profile');
+
+    // The sibling on the onboarding's own entry: a failed SEAT read there is not
+    // "not configured" (which reopened the Sheet over a seat that may be saved),
+    // and it is not a spinner either. It is the same explicit failure and retry.
+    let onboardingSeatFails = true;
+    await page.route('**/api/setup/main-agent', async (route) => {
+      if (onboardingSeatFails) {
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'refused' }) });
+        return;
+      }
+      await route.continue();
+    });
+    await page.goto(`${base}/onboarding`, { waitUntil: 'load' });
+    await page.locator('[data-onboarding-read-error="state"]').waitFor({ state: 'visible', timeout: 20_000 });
+    ok('u3.onboarding-seat-read.error', (await page.locator('[data-onboarding-step="agent"]').count()) === 0 && (await page.locator('[aria-busy="true"]').count()) === 0, 'neither the Sheet nor a spinner over an unread seat');
+    onboardingSeatFails = false;
+    await page.locator('[data-onboarding-retry]').click();
+    await page.locator('[data-onboarding-step="agent"]').waitFor({ state: 'visible', timeout: 20_000 });
+    ok('u3.onboarding-seat-read.recovered', (await page.locator('[data-onboarding-step="agent"]').getAttribute('data-recommended-view')) === 'templates');
+    await page.unroute('**/api/setup/main-agent');
+
     // The completed seat, on the next entry after a re-login: the welcome is the
     // destination only once the seat itself is saved, and a saved seat is not a
     // detour through the provider or a not-configured board.
@@ -863,6 +943,7 @@ if (unit === 'u3' || unit === 'u4') {
     ok('u4.panel.rows', panel.rows !== null && panel.rows.height >= 100, `the rows pane shows ${panel.rows?.height} px`);
     ok('u4.panel.action-above-fold', panel.anyway !== null && panel.anyway.bottom <= panel.viewport, `anyway ${JSON.stringify(panel.anyway)} in ${panel.viewport}`);
     ok('u4.panel.action-position', panel.anyway !== null && panel.anyway.y >= 700 && panel.anyway.y <= 880, `Continue anyway at y=${panel.anyway?.y} (reference ~839)`);
+    ok('u4.panel.no-clipped-row', panel.clippedRows === 0 && panel.wholeRows >= 1, JSON.stringify(panel.rowList));
     const narrowState = await context.storageState().catch(() => undefined);
     const narrow = await browser.newContext({
       viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'en-US', colorScheme: 'dark',
@@ -880,6 +961,72 @@ if (unit === 'u3' || unit === 'u4') {
     ok('u4.panel.narrow-bounded', narrowPanel.stageScroll <= narrowPanel.stageClient && narrowPanel.documentScroll <= narrowPanel.viewport, `stage ${narrowPanel.stageScroll}/${narrowPanel.stageClient}`);
     ok('u4.panel.narrow-action-above-fold', narrowPanel.anyway !== null && narrowPanel.anyway.bottom <= narrowPanel.viewport, `anyway ${JSON.stringify(narrowPanel.anyway)} in ${narrowPanel.viewport}`);
     ok('u4.panel.narrow-rows', narrowPanel.rows !== null && narrowPanel.rows.height >= 40, `the rows pane shows ${narrowPanel.rows?.height} px`);
+    ok('u4.panel.narrow-no-clipped-row', narrowPanel.clippedRows === 0 && narrowPanel.wholeRows >= 1, JSON.stringify(narrowPanel.rowList));
+
+    // 29, the fifth review's counterexamples, on a fixed inventory instead of
+    // whatever this host has installed: the nine declared tools with the selected
+    // lane MISSING (the longest status copy, where the first row was cut to 36 of
+    // 59 px), and then a pending sign-in (where the card collapsed to its 2 px
+    // border and the stage overflowed). Both widths; nothing here is real.
+    const declaredTools = (laneInstalled) => ({
+      jobs: {},
+      updateCheck: false,
+      backends: [
+        ['claude', 'Claude Code', true], ['codex', 'Codex', laneInstalled], ['grok', 'Grok', false],
+        ['copilot', 'GitHub Copilot', false], ['opencode', 'OpenCode', false], ['hermes', 'Hermes', false],
+        ['qwen', 'Qwen Code', false], ['pi', 'Pi', false], ['antigravity', 'Antigravity', false],
+      ].map(([provider, label, installed]) => ({ provider, name: provider, label, installed, ready: false, reason: null })),
+    });
+    const geometryAccounts = { accounts: [{ id: 'a-1', instanceId: 'codex@a-1', backend: 'codex', name: 'RobotYard', ready: false }], backends: ['codex'] };
+    const geometryCatalog = { backends: [{ id: 'codex@a-1', label: 'Codex', models: [], defaultModel: null, permissionModes: [], ready: false }] };
+    const geometryWaiting = { login: { state: 'waiting', verificationUrl: 'https://example.invalid/device', userCode: 'ABCD-1234', expiresAt: Date.now() + 600_000 } };
+    let laneInstalled = false;
+    const fixGeometry = async (target) => {
+      await target.route('**/api/host/provider-clis', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(declaredTools(laneInstalled)) }));
+      await target.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(declaredTools(laneInstalled)) }));
+      await target.route('**/api/backends/accounts', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(geometryAccounts) }));
+      await target.route('**/api/backends/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(geometryCatalog) }));
+      await target.route('**/api/backends/accounts/*/login', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(route.request().method() === 'DELETE' ? { login: { state: 'cancelled' } } : geometryWaiting),
+      }));
+    };
+    const geometryCheck = (tag, metrics) => {
+      console.log(`note: V6 panel ${tag} ${JSON.stringify(metrics)}`);
+      ok(`u4.geometry.${tag}.bounded`, metrics.stageScroll <= metrics.stageClient && metrics.documentScroll <= metrics.viewport, `stage ${metrics.stageScroll}/${metrics.stageClient}, document ${metrics.documentScroll}`);
+      ok(`u4.geometry.${tag}.card-present`, metrics.checkInCard && metrics.wholeRows >= 1, `check in card: ${metrics.checkInCard}, whole rows ${metrics.wholeRows}`);
+      ok(`u4.geometry.${tag}.no-clipped-row`, metrics.clippedRows === 0, JSON.stringify(metrics.rowList));
+      ok(`u4.geometry.${tag}.action-above-fold`, metrics.anyway !== null && metrics.anyway.bottom <= metrics.viewport, JSON.stringify(metrics.anyway));
+    };
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      const geometry = await browser.newContext({
+        viewport: { width, height }, deviceScaleFactor: 1, locale: 'en-US', colorScheme: 'dark',
+        ...(narrowState === undefined ? {} : { storageState: narrowState }),
+      });
+      const geometryPage = await geometry.newPage();
+      await stubService(geometryPage);
+      laneInstalled = false;
+      await fixGeometry(geometryPage);
+      await geometryPage.goto(`${base}/onboarding`, { waitUntil: 'load' });
+      await geometryPage.locator('[data-provider-view]').first().waitFor({ state: 'visible', timeout: 20_000 });
+      if ((await geometryPage.locator('[data-provider-view="fork"]').count()) > 0) await geometryPage.locator('[data-choice="plan"]').click();
+      await geometryPage.locator('[data-provider-anyway]').waitFor({ state: 'visible', timeout: 10_000 });
+      await geometryPage.waitForTimeout(600);
+      geometryCheck(`${width}x${height}.lane-missing`, await panelMetrics(geometryPage));
+      await geometryPage.screenshot({ path: join(out, 'shots', `${unit}-provider-lane-missing--${width}x${height}.png`), animations: 'disabled' });
+      // The same card with the lane installed and a sign-in WAITING: the banner
+      // with its hint and Cancel joins the panel, and the inventory must stay.
+      laneInstalled = true;
+      await geometryPage.locator('[data-provider-check]').click();
+      await geometryPage.locator('[data-provider-connect]:not([disabled])').waitFor({ state: 'visible', timeout: 10_000 });
+      await geometryPage.locator('[data-provider-connect]').click();
+      await geometryPage.locator('[data-provider-code]').waitFor({ state: 'visible', timeout: 10_000 });
+      await geometryPage.waitForTimeout(600);
+      geometryCheck(`${width}x${height}.pending`, await panelMetrics(geometryPage));
+      await geometryPage.screenshot({ path: join(out, 'shots', `${unit}-provider-pending--${width}x${height}.png`), animations: 'disabled' });
+      await geometry.close();
+    }
     await narrow.close();
     await shot('provider-plan');
     await aria('provider-plan');
@@ -1127,6 +1274,76 @@ if (unit === 'u3' || unit === 'u4') {
     await page.waitForTimeout(1200);
     ok('u4.lost-start.cancelled', lostDeletes === 1 && !lostLive, `DELETE=${lostDeletes} live=${lostLive}`);
     ok('u4.lost-start.left', (await page.locator('[data-provider-view="fork"]').count()) === 1);
+    await page.unroute('**/api/backends/accounts/*/login');
+
+    // 30, the fifth review's counterexample: the start's answer is LOST and the
+    // first status read FAILS. Nothing on screen proves the attempt exists or
+    // not, so the card must say exactly that and offer its own Cancel — never a
+    // definitive "could not be started" beside a disabled Try again — and a
+    // re-read that finds the attempt waiting must not keep any refusal beside it.
+    let unreadLive = false;
+    let unreadDeletes = 0;
+    let statusReadFails = true;
+    await page.route('**/api/backends/accounts/*/login', async (route) => {
+      const method = route.request().method();
+      if (method === 'POST') {
+        unreadLive = true;
+        await route.abort('connectionreset');
+        return;
+      }
+      if (method === 'DELETE') {
+        unreadDeletes += 1;
+        unreadLive = false;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
+        return;
+      }
+      if (statusReadFails) {
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'refused' }) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(unreadLive ? waiting : { login: { state: 'cancelled' } }) });
+    });
+    await page.locator('[data-choice="plan"]').click();
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-login="unconfirmed"]').waitFor({ state: 'visible', timeout: 15_000 });
+    await shot('provider-unconfirmed');
+    ok('u4.unconfirmed.said', /could not be confirmed/i.test(await page.locator('[data-provider-login]').innerText()), await page.locator('[data-provider-login]').innerText());
+    ok('u4.unconfirmed.cancel', (await page.locator('[data-provider-login] [data-provider-cancel]').count()) === 1, 'the live claim has its own explicit Cancel');
+    ok('u4.unconfirmed.recheck', (await page.locator('[data-provider-login] [data-provider-recheck]').count()) === 1, 'and a way to read its status again');
+    ok('u4.unconfirmed.no-false-refusal', !/could not be started/i.test(await page.locator('[data-provider-view="plan"]').innerText()), 'no definitive "could not be started" for an answer that never arrived');
+    ok('u4.unconfirmed.connect-held', (await page.locator('[data-provider-connect]').isDisabled()), 'a second attempt is not started over an unsettled one');
+    // The explicit Cancel settles it: one DELETE, the claim is gone, Connect is back.
+    await page.locator('[data-provider-login] [data-provider-cancel]').click();
+    await page.locator('[data-provider-login]').waitFor({ state: 'detached', timeout: 10_000 });
+    ok('u4.unconfirmed.cancelled', unreadDeletes === 1 && !unreadLive, `DELETE=${unreadDeletes} live=${unreadLive}`);
+    ok('u4.unconfirmed.connect-back', await page.locator('[data-provider-connect]').isEnabled());
+    // The other way out: the same lost start and failed read, then a re-read
+    // that finds the attempt WAITING — the hint is shown, nothing contradicts it,
+    // and the one Back still cancels it.
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-login="unconfirmed"]').waitFor({ state: 'visible', timeout: 15_000 });
+    statusReadFails = false;
+    await page.locator('[data-provider-login] [data-provider-recheck]').click();
+    await page.locator('[data-provider-code]').waitFor({ state: 'visible', timeout: 15_000 });
+    ok('u4.unconfirmed.recheck-waiting', (await page.locator('[data-provider-login="waiting"]').count()) === 1);
+    ok('u4.unconfirmed.recheck-no-refusal', (await page.locator('[data-provider-status]').innerText()).trim() === '', `status: ${await page.locator('[data-provider-status]').innerText()}`);
+    const recheckDeletes = unreadDeletes;
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.locator('[data-provider-view="fork"]').waitFor({ state: 'visible', timeout: 10_000 });
+    ok('u4.unconfirmed.back-cancels', unreadDeletes === recheckDeletes + 1 && !unreadLive, `DELETE=${unreadDeletes} live=${unreadLive}`);
+    // And a poll that FAILS after the attempt was seen waiting is the same
+    // unconfirmed state, not a stale hint with the poll stopped behind it.
+    statusReadFails = false;
+    await page.locator('[data-choice="plan"]').click();
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-login="unconfirmed"], [data-provider-code]').first().waitFor({ state: 'visible', timeout: 15_000 });
+    statusReadFails = true;
+    await page.locator('[data-provider-login="unconfirmed"]').waitFor({ state: 'visible', timeout: 15_000 });
+    ok('u4.unconfirmed.poll-failure', (await page.locator('[data-provider-code]').count()) === 0 && (await page.locator('[data-provider-login] [data-provider-cancel]').count()) === 1, 'a failed poll withdraws the hint and keeps Cancel');
+    await page.locator('[data-provider-login] [data-provider-cancel]').click();
+    await page.locator('[data-provider-login]').waitFor({ state: 'detached', timeout: 10_000 });
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.locator('[data-provider-view="fork"]').waitFor({ state: 'visible', timeout: 10_000 });
     await page.unroute('**/api/backends/accounts/*/login');
 
     // 30: a successful Connect AFTER a failed Check. The three answers the
