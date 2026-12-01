@@ -62,6 +62,25 @@ page.on('response', (response) => {
 const shot = async (name) => {
   await page.screenshot({ path: join(out, 'shots', `${unit}-${name}.png`), animations: 'disabled' });
 };
+
+// `S2_STUB_SERVICE=1` answers ONLY the service-status read, for a host that
+// already carries another installation's unit: u2 proves the gate itself, and
+// u3/u4 are about the screens behind it. The walk prints the mode it ran in.
+const SERVICE_STUBBED = process.env.S2_STUB_SERVICE === '1';
+async function stubService(target) {
+  if (!SERVICE_STUBBED) return;
+  const answered = { ok: true, installed: true, offSession: false, lingering: false, sessionMode: 'session', sessionModeSupported: true, foreign: false, reason: null };
+  await target.route('**/api/onboarding', async (route) => {
+    const body = route.request().postDataJSON();
+    if (body?.action === 'service-status') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answered) });
+      return;
+    }
+    await route.continue();
+  });
+}
+await stubService(page);
+if (SERVICE_STUBBED) console.log('note: service-status satisfied locally (S2_STUB_SERVICE=1); u2 is the gate proof');
 const aria = async (name) => {
   writeFileSync(join(out, `${unit}-${name}.aria.yml`), await page.locator('body').ariaSnapshot(), 'utf8');
 };
@@ -157,6 +176,7 @@ async function captureStep(width, height, tag, name, reach) {
     ...(state === undefined ? {} : { storageState: state }),
   });
   const shotPage = await ctx.newPage();
+  await stubService(shotPage);
   await shotPage.goto(`${base}/onboarding`, { waitUntil: 'load' });
   await shotPage.waitForTimeout(1200);
   if (reach !== undefined) await reach(shotPage);
@@ -550,16 +570,19 @@ if (unit === 'u3' || unit === 'u4') {
     await captureStep(390, 844, '390x844', 'profile');
     await page.reload({ waitUntil: 'load' });
     await page.waitForTimeout(1500);
-    // The reload always answers something: either the same profile screen with the
-    // saved highlight, or the sheet with the profile's own recommendation. Both
-    // are asserted; nothing is skipped because the screen looks different.
+    // The reload always answers something: the provider (the earliest step still
+    // open, under D1), the profile with the saved highlight, or the sheet with the
+    // profile's own recommendation. Every landing is asserted, and the saved
+    // answer is read from the daemon rather than inferred from the pixels.
+    const onProvider = (await page.locator('[data-provider-view]').count()) > 0;
     const onProfile = (await page.locator('[data-onboarding-step="profile"]').count()) > 0;
     const sheet = page.locator('[data-onboarding-step="agent"]');
     const onSheet = (await sheet.count()) > 0;
-    ok('u3.profile.reload.landed', onProfile || onSheet, 'a reload lands on the profile or the sheet, never a blank step');
+    ok('u3.profile.reload.landed', onProvider || onProfile || onSheet, 'a reload lands on an unfinished step, never a blank screen');
     if (onProfile) {
       ok('u3.profile.recovered', (await page.locator('[data-profile="developer"][aria-pressed="true"]').count()) === 1);
-    } else {
+    }
+    if (onSheet) {
       ok('u3.sheet.recommendation', (await sheet.getAttribute('data-recommended-view')) === 'sheet');
     }
     const saved = await context.request.get(`${base}/api/onboarding/profile`).catch(() => null);
