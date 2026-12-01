@@ -3,8 +3,10 @@
  *
  * Before an account exists the pick is a browser preview, stashed so a reload
  * keeps it and sent with `POST /api/auth/setup`. Once an account exists it is
- * the account's answer: `PUT /api/prefs` through the slice's factory, and a
- * refusal restores the last confirmed theme instead of claiming the change.
+ * the account's answer: `PUT /api/prefs` through the slice's factory, and the
+ * screen follows the session query's confirmed value — never its own click. A
+ * signed-in attempt writes no first-run stash, and a refusal reconciles that
+ * query so the theme goes back to what the account really holds.
  */
 import { useEffect, useState, type ReactElement } from 'react';
 
@@ -30,33 +32,33 @@ export function SchemeSwitch(): ReactElement {
   const me = useQuery(sessionQuery());
   const save = useMutation(saveSchemeMutation());
   const signedIn = me.data?.user != null;
-  const [scheme, setScheme] = useState<ColorScheme>(() => currentScheme());
+  // A signed-in screen draws the account's own answer; the anonymous preview is
+  // the only local state, because there is no account to hold one yet.
+  const stored = signedIn ? me.data?.prefs.scheme : undefined;
+  const [preview, setPreview] = useState<ColorScheme>(() => currentScheme());
+  const scheme = stored ?? preview;
 
-  // The account's answer is durable: when the session lands, the screen follows
-  // it, and the anonymous stash goes away.
   useEffect(() => {
-    const preferred = me.data?.prefs.scheme;
-    if (me.data?.user == null || preferred === undefined) return;
-    setScheme(preferred);
-    applyScheme(preferred);
-    clearFirstRunScheme();
-  }, [me.data]);
+    applyScheme(scheme);
+    // The account now holds the theme: the anonymous preview is spent.
+    if (signedIn) clearFirstRunScheme();
+  }, [scheme, signedIn]);
 
   const choose = async (next: ColorScheme): Promise<void> => {
     if (next === scheme) return;
-    const previous = scheme;
-    setScheme(next);
-    applyScheme(next);
-    writeFirstRunScheme(next);
-    if (!signedIn) return;
+    if (!signedIn) {
+      setPreview(next);
+      writeFirstRunScheme(next);
+      return;
+    }
     try {
-      const confirmed = await save.mutateAsync(next);
-      setScheme(confirmed.scheme);
-      applyScheme(confirmed.scheme);
-      writeFirstRunScheme(confirmed.scheme);
+      await save.mutateAsync(next);
     } catch {
-      setScheme(previous);
-      applyScheme(previous);
+      // The reconciliation below is the answer: the screen returns to the theme
+      // the account still holds instead of keeping the refused one.
+    } finally {
+      save.reset();
+      await me.refetch();
     }
   };
 

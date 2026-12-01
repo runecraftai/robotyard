@@ -51,6 +51,18 @@ export function servicePrepared(status: ServiceStatus | undefined): boolean {
 export type PreparationFailure = 'not_registered' | 'not_enabled' | 'linger_on' | 'foreign' | 'unsupported';
 
 /**
+ * Whether the Background question owes the source's own linger warning. The
+ * linger bit alone is the fact the source reads (`background.tsx:43-49,100-104`):
+ * the warning is about what answering "Only while I'm logged in" will do to the
+ * whole user manager, so it stands before the click even when this build's unit
+ * is not registered yet (criterion 25). A foreign unit is not ours to warn
+ * about.
+ */
+export function lingerWarning(status: ServiceStatus | undefined): boolean {
+  return status !== undefined && status.foreign !== true && status.lingering === true;
+}
+
+/**
  * The failure a fresh status read proves, or `null` when the unit is there.
  * `ok:false` alone is not failure: it tracks "active now", not "registered".
  */

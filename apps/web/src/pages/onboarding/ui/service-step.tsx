@@ -21,7 +21,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import type { ServiceStatus } from '@robotyard/contracts';
 
 import { installServiceMutation, serviceStatusQuery } from '../index.ts';
-import { preparationFailure, preparationHelp, servicePhase, type PreparationFailure } from '../service-preparation.ts';
+import { lingerWarning, preparationFailure, preparationHelp, servicePhase, type PreparationFailure } from '../service-preparation.ts';
 import { PreparationCard } from './preparation-card.tsx';
 
 export function ServiceStep({ status, onDone }: { status: ServiceStatus | undefined; onDone: (status: ServiceStatus | undefined) => void }): ReactElement {
@@ -30,7 +30,11 @@ export function ServiceStep({ status, onDone }: { status: ServiceStatus | undefi
   const [failure, setFailure] = useState<PreparationFailure | null>(null);
   const current = read.data ?? status;
   const phase = servicePhase(current, read.isPending);
-  const lingering = current?.foreign !== true && current?.installed === true && current.lingering === true;
+  // The linger bit alone decides the warning, exactly as the source does: a
+  // lingering account is warned before the choice even when the unit is not
+  // registered yet, because answering "Only while I'm logged in" turns lingering
+  // off for the whole user manager (criterion 25).
+  const lingering = lingerWarning(current);
 
   const chooseSession = async (): Promise<void> => {
     setFailure(null);

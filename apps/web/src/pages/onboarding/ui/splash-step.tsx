@@ -33,8 +33,14 @@ export function SplashStep({ onDone }: { onDone: () => void }): ReactElement {
   const reduced = usePrefersReducedMotion();
 
   useEffect(() => {
-    // Once the words have risen: the keyboard turns the roller straight away.
-    const focus = window.setTimeout(() => roller.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true }), 2000);
+    // Once the words have risen the keyboard turns the roller straight away — but
+    // only while focus is still unclaimed: a person who already reached a control
+    // (the light/dark switch, the roller itself) keeps it (criterion 23).
+    const focus = window.setTimeout(() => {
+      const active = document.activeElement;
+      if (active !== null && active !== document.body) return;
+      roller.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
+    }, 2000);
     return () => {
       window.clearTimeout(focus);
       if (leaving.current !== null) window.clearTimeout(leaving.current);

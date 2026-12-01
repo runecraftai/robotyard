@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ServiceStatus } from '@robotyard/contracts';
 
-import { preparationFailure, preparationHelp, servicePhase, servicePrepared } from './service-preparation.ts';
+import { lingerWarning, preparationFailure, preparationHelp, servicePhase, servicePrepared } from './service-preparation.ts';
 
 const status = (over: Partial<ServiceStatus> = {}): ServiceStatus => ({
   ok: true,
@@ -64,5 +64,18 @@ describe('the service gate reads the machine, not the click', () => {
     expect(preparationFailure(status({ installed: false }))).toBe('not_registered');
     expect(preparationHelp('not_registered')).toMatch(/robot service install/);
     expect(preparationHelp('not_enabled')).toMatch(/robot service status/);
+  });
+
+  it('owes the linger warning on the lingering bit alone, before the choice', () => {
+    // The exact state the second review reproduced: not registered yet, the
+    // account already lingers. The source warns here, and so must this step.
+    expect(lingerWarning(status({ installed: false, offSession: null, lingering: true, sessionMode: null }))).toBe(true);
+    expect(lingerWarning(status({ lingering: true }))).toBe(true);
+    // Nothing to warn about without the bit, on an unread answer, or for another
+    // installation's unit.
+    expect(lingerWarning(status({ lingering: false }))).toBe(false);
+    expect(lingerWarning(status({ lingering: null }))).toBe(false);
+    expect(lingerWarning(undefined)).toBe(false);
+    expect(lingerWarning(status({ lingering: true, foreign: true }))).toBe(false);
   });
 });
