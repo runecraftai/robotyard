@@ -57,7 +57,8 @@ for (const [width, height, tag] of WIDTHS) {
     written.push(file);
   };
 
-  // The local sign-in, then the onboarding at the step this capture is about.
+  // The local sign-in, then the recorded dark scheme on the account itself: the
+  // reference posteriors are dark, and the account's preference decides it.
   await page.goto(`${base}/login`, { waitUntil: 'load' });
   await page.waitForTimeout(500);
   if ((await page.locator('#login-email').count()) > 0) {
@@ -66,6 +67,9 @@ for (const [width, height, tag] of WIDTHS) {
     await page.getByRole('button', { name: 'Sign in' }).click();
     await page.waitForTimeout(1500);
   }
+  // The capture state, not an app change: the account's own scheme preference
+  // through the same PUT the switch uses.
+  await context.request.put(`${base}/api/prefs`, { data: { scheme: 'dark' }, headers: { origin: base } });
 
   // V3: the background question with the linger note.
   await page.goto(`${base}/onboarding`, { waitUntil: 'load' });
@@ -83,7 +87,7 @@ for (const [width, height, tag] of WIDTHS) {
   await page.locator('[data-provider-view="plan"]').waitFor({ state: 'visible', timeout: 10_000 });
   await page.waitForTimeout(600);
   await shot('v6-provider-plan');
-  await page.locator('[data-provider-view="plan"]').getByRole('button', { name: /^Back$/ }).click();
+  await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
   await page.locator('[data-provider-view="fork"]').waitFor({ state: 'visible', timeout: 10_000 });
   await page.locator('[data-choice="local"]').click();
   await page.locator('[data-provider-view="local"]').waitFor({ state: 'visible', timeout: 10_000 });

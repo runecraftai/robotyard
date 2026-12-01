@@ -221,6 +221,20 @@ if (unit === 'u1') {
   ok('u1.splash.cast-colours', painted.colours >= 4, `the cast wears ${painted.colours} distinct colours`);
   ok('u1.splash.grab-hint', (await page.locator('[data-grab-hint]').count()) === 1, "the source's own hint line is shown");
   const title0 = await page.locator('h1').first().innerText();
+  await page.waitForTimeout(2400);
+  // V1's heading is two lines at both widths and the roller/Continue stand below
+  // it: the source's vertical layout, not one wide line with everything higher
+  // (criteria 21/23).
+  ok('u1.splash.title-two-lines', title0.split('\n').length === 2, JSON.stringify(title0));
+  const titleBox = await page.locator('h1').first().boundingBox();
+  const rollerBox = await roller.boundingBox();
+  const ctaBox = await continueButton().boundingBox();
+  ok('u1.splash.title-tall', titleBox.height >= 100, `the two-line heading is ${Math.round(titleBox.height)} px tall`);
+  ok('u1.splash.roller-below', rollerBox.y >= titleBox.y + titleBox.height, 'the roller stands below the heading');
+  ok('u1.splash.cta-below', ctaBox.y >= rollerBox.y + rollerBox.height, 'Continue stands below the roller');
+  // The entrance focus lands on the roller at 2 s; the ring is a focus artefact
+  // of the driver, not the recorded layout, so it is not in the pair.
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
   await shot('splash-3d');
   await aria('splash-3d');
 
@@ -248,6 +262,14 @@ if (unit === 'u1') {
   await page.reload({ waitUntil: 'load' });
   await waitStep('splash');
   ok('u1.scheme.persisted', (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light', 'the first-run pick survives a reload');
+  // 23: the entrance timer never steals a control the owner already reached.
+  await page.locator('[data-scheme="light"]').focus();
+  await page.waitForTimeout(2200);
+  ok(
+    'u1.focus.kept',
+    (await page.evaluate(() => document.activeElement?.getAttribute('data-scheme'))) === 'light',
+    'the delayed focus does not overwrite the Light control',
+  );
   await page.locator('[data-scheme]').nth(1).click();
 
   // 22: arrows/Enter/wheel/pointer turn the roller; the text follows on the dwell.
@@ -363,6 +385,8 @@ if (unit === 'u1') {
   ok('u1.account.fields', (await page.locator('#account-name').count()) === 1 && (await page.locator('#account-email').count()) === 1 && (await page.locator('#account-password').count()) === 1 && (await page.locator('#account-confirm').count()) === 1);
   const reveals = page.locator('.ry-reveal');
   ok('u1.account.reveals', (await reveals.count()) === 2);
+  ok('u1.account.mascot', (await page.locator('[data-account-mascot] canvas, [data-account-mascot] svg').count()) >= 1, "V4's mascot slot holds the approved cast");
+  ok('u1.account.reveal-inline', (await page.locator('.ry-input-row .ry-reveal').count()) === 2, 'both reveal controls sit inside their own field');
   await page.locator('#account-password').fill('12345678');
   await page.locator('#account-confirm').fill('12345678');
   await reveals.nth(0).click();
@@ -384,19 +408,30 @@ if (unit === 'u1') {
   // widths, and V4's empty form at the plan's 1366×768 geometry anchor. They are
   // taken before the account exists because that is the only moment the splash
   // and the first form are reachable.
-  for (const [width, height, tag] of [[390, 844, '390x844'], [1366, 768, '1366x768']]) {
+  for (const [width, height, tag] of [[1440, 900, '1440x900'], [390, 844, '390x844'], [1366, 768, '1366x768']]) {
     const size = { viewport: { width, height }, deviceScaleFactor: 1, locale: 'en-US', colorScheme: 'dark' };
     const ctx = await browser.newContext(size);
     const shotPage = await ctx.newPage();
     await shotPage.goto(`${base}/onboarding`, { waitUntil: 'load' });
     await shotPage.locator('[data-onboarding-step="splash"]').waitFor({ state: 'visible', timeout: 20_000 });
-    await shotPage.waitForTimeout(600);
+    await shotPage.waitForTimeout(3000);
     await shotPage.screenshot({ path: join(out, 'shots', `${unit}-splash-3d--${tag}.png`), animations: 'disabled' });
     writeFileSync(join(out, `${unit}-splash-3d--${tag}.aria.yml`), await shotPage.locator('body').ariaSnapshot(), 'utf8');
     await shotPage.locator('[data-mascot-style="2d"]').click();
     await shotPage.waitForTimeout(350);
     await shotPage.screenshot({ path: join(out, 'shots', `${unit}-splash-2d--${tag}.png`), animations: 'disabled' });
     writeFileSync(join(out, `${unit}-splash-2d--${tag}.aria.yml`), await shotPage.locator('body').ariaSnapshot(), 'utf8');
+    // V2 is the reduced-motion, explicitly 2D pair: its own browser, not the
+    // same normal-motion page clicked twice (criterion 23).
+    const calm = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale: 'en-US', colorScheme: 'dark', reducedMotion: 'reduce' });
+    const calmPage = await calm.newPage();
+    await calmPage.goto(`${base}/onboarding`, { waitUntil: 'load' });
+    await calmPage.locator('[data-onboarding-step="splash"]').waitFor({ state: 'visible', timeout: 20_000 });
+    await calmPage.locator('[data-mascot-style="2d"]').click();
+    await calmPage.waitForTimeout(400);
+    await calmPage.screenshot({ path: join(out, 'shots', `${unit}-splash-2d-reduced--${tag}.png`), animations: 'disabled' });
+    writeFileSync(join(out, `${unit}-splash-2d-reduced--${tag}.aria.yml`), await calmPage.locator('body').ariaSnapshot(), 'utf8');
+    await calm.close();
     await shotPage.getByRole('button', { name: /^Continue$/ }).first().click();
     await shotPage.locator('[data-onboarding-step="account"]').waitFor({ state: 'visible', timeout: 10_000 });
     await shotPage.screenshot({ path: join(out, 'shots', `${unit}-account-empty--${tag}.png`), animations: 'disabled' });
@@ -413,6 +448,34 @@ if (unit === 'u1') {
   await page.waitForTimeout(1500);
   ok('u1.account.created', statuses.some((line) => line.startsWith('POST /api/auth/setup 201')), JSON.stringify(statuses));
   ok('u1.no-inbox', (await page.getByText(/Check your inbox/i).count()) === 0);
+
+  // 23 (signed in): the preference is the account's, a refusal reconciles the
+  // session query instead of claiming the change, and a signed-in attempt writes
+  // no first-run stash.
+  await page.locator('[data-scheme]').first().waitFor({ state: 'visible', timeout: 20_000 });
+  await page.evaluate(() => window.localStorage.removeItem('robotyard.first-run-scheme'));
+  const confirmedScheme = await page.evaluate(() => document.querySelector('[data-scheme][aria-pressed="true"]')?.getAttribute('data-scheme'));
+  await page.route('**/api/prefs', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'refused' }) }));
+  await page.locator('[data-scheme]:not([aria-pressed="true"])').first().click();
+  await page.waitForTimeout(1200);
+  ok(
+    'u1.scheme.signed-in-refused',
+    (await page.evaluate(() => document.querySelector('[data-scheme][aria-pressed="true"]')?.getAttribute('data-scheme'))) === confirmedScheme,
+    'a refused preference returns to the account’s confirmed theme',
+  );
+  ok(
+    'u1.scheme.signed-in-no-stash',
+    (await page.evaluate(() => window.localStorage.getItem('robotyard.first-run-scheme'))) === null,
+    'a signed-in attempt writes no first-run stash',
+  );
+  await page.unroute('**/api/prefs');
+  await page.locator('[data-scheme]:not([aria-pressed="true"])').first().click();
+  await page.waitForTimeout(1200);
+  ok(
+    'u1.scheme.signed-in-saved',
+    (await page.evaluate(() => document.querySelector('[data-scheme][aria-pressed="true"]')?.getAttribute('data-scheme'))) !== confirmedScheme,
+    'a confirmed preference is drawn from the session query',
+  );
 
   // 35: V8 — a fresh browser with no cookie, so the sign-in screen is the one shown.
   const anonymous = await browser.newContext({
@@ -449,6 +512,29 @@ if (unit === 'u1') {
 if (unit === 'u2') {
   await ensureSignedIn();
   await ensureAccount();
+  await waitStep('background');
+  // 25: the unregistered, lingering state owes the source's warning BEFORE the
+  // choice. This is the exact fixture the second review answered with.
+  const unregisteredLinger = { ok: true, installed: false, offSession: null, lingering: true, sessionMode: null, sessionModeSupported: true, foreign: false, reason: null };
+  await page.route('**/api/onboarding', async (route) => {
+    const body = route.request().postDataJSON();
+    if (body?.action === 'service-status') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(unregisteredLinger) });
+      return;
+    }
+    await route.continue();
+  });
+  await page.reload({ waitUntil: 'load' });
+  await waitStep('background');
+  ok('u2.background.linger-note', (await page.locator('[data-linger-note]').count()) === 1, 'the linger warning stands on the unregistered lingering state');
+  ok('u2.background.linger-note-copy', /Lingering is already on/.test(await page.locator('[data-linger-note]').innerText()));
+  ok(
+    'u2.background.linger-before-choice',
+    (await page.locator('[data-session-mode]').count()) === 2 && (await page.locator('[data-session-mode][aria-current]').count()) === 0,
+    'two unselected rows and the warning, before any click',
+  );
+  await page.unroute('**/api/onboarding');
+  await page.reload({ waitUntil: 'load' });
   await waitStep('background');
   ok('u2.background.rows', (await page.locator('[data-session-mode]').count()) === 2);
   ok('u2.background.no-selection', (await page.locator('[data-session-mode][aria-current="true"]').count()) === 0, 'nothing is preselected');
@@ -523,7 +609,7 @@ if (unit === 'u2') {
   // assertion names which answer was read instead of accepting two outcomes.
   await page.locator('[data-session-mode="session"]').click();
   await page.waitForTimeout(4000);
-  const answer = await context.request.post(`${base}/api/onboarding`, { data: { action: 'service-status' } }).catch(() => null);
+  const answer = await context.request.post(`${base}/api/onboarding`, { data: { action: 'service-status' }, headers: { origin: base } }).catch(() => null);
   const service = answer !== null && answer.ok() ? await answer.json().catch(() => null) : null;
   const confirmed = service?.installed === true && service?.offSession === false;
   if (confirmed) {
@@ -539,14 +625,28 @@ if (unit === 'u2') {
 if (unit === 'u3' || unit === 'u4') {
   await ensureProvider();
   if (unit === 'u3') {
-    // Provider first when the walk arrives there: the plan branch, then the
-    // explicit exploration path when no account is usable.
+    // 32's normal path starts from a usable provider. A controlled read of the
+    // selected lane — installed CLI, one signed-in RobotYard account, one listed
+    // model — is what makes Continue (not Anyway) open the profile, so the
+    // configuration write this unit proves is the real one's.
+    const readyInventory = {
+      backends: [{ provider: 'codex', name: 'codex', label: 'Codex', installed: true, ready: true, reason: null }],
+      jobs: {},
+      updateCheck: false,
+    };
+    const readyAccounts = { accounts: [{ id: 'a-1', instanceId: 'codex@a-1', backend: 'codex', name: 'RobotYard', ready: true }], backends: ['codex'] };
+    const readyCatalog = {
+      backends: [{ id: 'codex@a-1', label: 'Codex', models: [{ id: 'gpt-5.5', label: 'GPT-5.5', efforts: [] }], defaultModel: 'gpt-5.5', permissionModes: [], ready: true }],
+    };
+    await page.route('**/api/host/provider-clis', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(readyInventory) }));
+    await page.route('**/api/backends/accounts', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(readyAccounts) }));
+    await page.route('**/api/backends/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(readyCatalog) }));
+    await page.goto(`${base}/onboarding`, { waitUntil: 'load' });
+    await waitStep('provider');
     if ((await page.locator('[data-provider-view="fork"]').count()) > 0) {
       await page.locator('[data-choice="plan"]').click();
-      await page.waitForTimeout(1200);
-      const anyway = page.locator('[data-provider-anyway]');
-      if ((await anyway.count()) > 0) await anyway.click();
-      else await page.locator('[data-continue]').click();
+      await page.locator('[data-continue]').waitFor({ state: 'visible', timeout: 15_000 });
+      await page.locator('[data-continue]').click();
     }
     await waitStep('profile');
     ok('u3.profile.rows', (await page.locator('[data-profile]').count()) === 3);
@@ -567,36 +667,93 @@ if (unit === 'u3' || unit === 'u4') {
     ok('u3.usage.no-lead', (await page.locator('[data-agency-offer] input').count()) === 0, 'no checkbox or address field');
     await shot('profile');
     await aria('profile');
-    await captureStep(390, 844, '390x844', 'profile');
+    // The step's own reach: a capture must not accept "any step". This is the
+    // re-entry (provider → profile) with the saved answer, not the untouched V7
+    // pair — posteriors.mjs owns that one.
+    await captureStep(390, 844, '390x844', 'profile-reentry', async (p) => {
+      await p.locator('[data-choice="plan"]').click();
+      const anyway = p.locator('[data-provider-anyway]');
+      if ((await anyway.count()) > 0) await anyway.click();
+      else await p.locator('[data-continue]').click();
+      await p.locator('[data-onboarding-step="profile"]').waitFor({ state: 'visible', timeout: 10_000 });
+    });
+
+    // 32: installation written is not the seat saved. Replay exactly the normal
+    // transition the second review produced: the config write answers 200 and
+    // the capabilities read flips `firstRun` to false while the seat stays
+    // unconfigured. The next surface is the existing Sheet — never `/bots`.
+    const settled = { firstSetup: true, restartRequired: false, teamOnboarding: false };
+    await page.route('**/api/setup', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(settled) }));
+    await page.route('**/api/capabilities', async (route) => {
+      // The real read, with the one durable fact flipped to the state the
+      // configuration write leaves behind; the seat read stays untouched.
+      const response = await context.request.get(`${base}/api/capabilities`);
+      const body = await response.json();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...body, firstRun: false }) });
+    });
+    await page.locator('[data-profile-continue]').click();
+    await page.locator('[data-onboarding-step="agent"]').waitFor({ state: 'visible', timeout: 20_000 }).catch(async (error) => {
+      // Evidence on a failed handoff: the screen that replaced the Sheet.
+      await shot('handoff-failed');
+      await aria('handoff-failed');
+      throw error;
+    });
+    ok('u3.handoff.sheet', (await page.locator('[data-onboarding-step="agent"]').count()) === 1, 'the completed write opens the existing Sheet');
+    ok('u3.handoff.not-bots', new URL(page.url()).pathname === '/onboarding', `the browser stays on ${new URL(page.url()).pathname}, not /bots`);
+    ok('u3.handoff.recommendation', (await page.locator('[data-onboarding-step="agent"]').getAttribute('data-recommended-view')) === 'sheet');
+
+    // The same entry after a reload still opens the Sheet, with the saved
+    // profile's own recommendation.
     await page.reload({ waitUntil: 'load' });
-    await page.waitForTimeout(1500);
-    // The reload always answers something: the provider (the earliest step still
-    // open, under D1), the profile with the saved highlight, or the sheet with the
-    // profile's own recommendation. Every landing is asserted, and the saved
-    // answer is read from the daemon rather than inferred from the pixels.
-    const onProvider = (await page.locator('[data-provider-view]').count()) > 0;
-    const onProfile = (await page.locator('[data-onboarding-step="profile"]').count()) > 0;
-    const sheet = page.locator('[data-onboarding-step="agent"]');
-    const onSheet = (await sheet.count()) > 0;
-    ok('u3.profile.reload.landed', onProvider || onProfile || onSheet, 'a reload lands on an unfinished step, never a blank screen');
-    if (onProfile) {
-      ok('u3.profile.recovered', (await page.locator('[data-profile="developer"][aria-pressed="true"]').count()) === 1);
+    await page.locator('[data-onboarding-step="agent"]').waitFor({ state: 'visible', timeout: 20_000 });
+    ok('u3.handoff.sheet-reload', (await page.locator('[data-onboarding-step="agent"]').count()) === 1);
+    ok('u3.handoff.recommendation-reload', (await page.locator('[data-onboarding-step="agent"]').getAttribute('data-recommended-view')) === 'sheet');
+
+    // All three recommendations, each saved through the real profile write and
+    // read again on the next entry of the same seat (the recovery door proves
+    // the mapping without claiming a mocked config wrote to disk).
+    for (const [savedProfile, view] of [['developer', 'sheet'], ['automation', 'interview'], ['beginner', 'templates']]) {
+      const put = await context.request.put(`${base}/api/onboarding/profile`, { data: { profile: savedProfile }, headers: { origin: base } });
+      ok(`u3.recommendation.${savedProfile}.saved`, put.ok(), `${put.status()}`);
+      await page.goto(`${base}/setup/agent`, { waitUntil: 'load' });
+      const sheet = page.locator('[data-onboarding-step="agent"]');
+      await sheet.waitFor({ state: 'visible', timeout: 20_000 });
+      ok(`u3.recommendation.${savedProfile}`, (await sheet.getAttribute('data-recommended-view')) === view);
     }
-    if (onSheet) {
-      ok('u3.sheet.recommendation', (await sheet.getAttribute('data-recommended-view')) === 'sheet');
-    }
-    const saved = await context.request.get(`${base}/api/onboarding/profile`).catch(() => null);
-    const answer = saved !== null && saved.ok() ? await saved.json().catch(() => null) : null;
-    ok('u3.profile.persisted', answer?.profile === 'developer', JSON.stringify(answer));
+    const saved = await context.request.get(`${base}/api/onboarding/profile`);
+    const answer = saved.ok() ? await saved.json().catch(() => null) : null;
+    ok('u3.profile.persisted', answer?.profile === 'beginner', JSON.stringify(answer));
+
+    // The completed seat, on the next entry after a re-login: the welcome is the
+    // destination only once the seat itself is saved, and a saved seat is not a
+    // detour through the provider or a not-configured board.
+    await page.route('**/api/setup/main-agent', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ status: 'complete', available: true, named: true, configured: true, name: 'Nova', avatarUrl: null }),
+    }));
+    await page.goto(`${base}/login`, { waitUntil: 'load' });
+    await page.locator('body').waitFor({ state: 'visible' });
+    await page.waitForFunction(() => window.location.pathname === '/bots', undefined, { timeout: 20_000 }).catch(async (error) => {
+      await shot('completed-seat-failed');
+      throw error;
+    });
+    ok('u3.completed-seat.welcome', new URL(page.url()).pathname === '/bots', `landed on ${new URL(page.url()).pathname}`);
   }
 
   if (unit === 'u4') {
     await waitStep('provider');
     ok('u4.provider.shell', (await page.locator('[data-onboarding-shell="provider"]').count()) === 1, 'the step sits in the shared frame');
     ok('u4.provider.dots', (await page.locator('[data-onboarding-shell="provider"] [data-dot]').count()) === 4);
-    ok('u4.provider.back', (await page.locator('[data-onboarding-shell="provider"] button.ry-back').count()) === 1, 'an eligible Back is offered');
+    // V6: one persistent masthead — the approved cast and the two-line title —
+    // above every branch, not a bare heading.
+    ok('u4.provider.masthead', (await page.locator('[data-provider-masthead]').count()) === 1);
+    ok('u4.provider.title-two-lines', (await page.locator('h1').first().innerText()).split('\n').length === 2, JSON.stringify(await page.locator('h1').first().innerText()));
     ok('u4.provider.fork', (await page.locator('[data-provider-view="fork"]').count()) === 1);
     ok('u4.provider.two-branches', (await page.locator('[data-choice="plan"], [data-choice="local"]').count()) === 2);
+    // A Background the machine already satisfied is not an eligible preceding
+    // step: the fork offers no Back at all (criterion 29).
+    ok('u4.provider.fork-no-back', (await page.locator('[data-onboarding-shell="provider"] button.ry-back').count()) === 0, 'a skipped Background is not offered as the preceding step');
     ok('u4.provider.legal', (await page.locator('[data-legal-labels]').count()) >= 1, "the source's terms/privacy labels are present");
     ok('u4.provider.legal-order', /Terms of use[\s\S]*Privacy policy/.test(await page.locator('[data-legal-labels]').first().innerText()));
     await shot('provider-fork');
@@ -608,9 +765,16 @@ if (unit === 'u3' || unit === 'u4') {
     });
     await page.locator('[data-choice="local"]').click();
     ok('u4.local.branch', (await page.locator('[data-provider-view="local"]').count()) === 1);
+    ok('u4.local.masthead', (await page.locator('[data-provider-view="local"] [data-provider-masthead]').count()) === 1, 'the masthead stays in the local branch');
     ok('u4.local.no-download', (await page.locator('[data-provider-view="local"] a').count()) === 0, 'no download or external link');
     await shot('provider-local');
     await aria('provider-local');
+    // The branch Back is the shell's one control, and it returns to the fork.
+    ok('u4.branch.one-back', (await page.getByRole('button', { name: /^Back$/ }).count()) === 1, 'one Back per state, never two');
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.waitForTimeout(400);
+    ok('u4.local.back-to-fork', (await page.locator('[data-provider-view="fork"]').count()) === 1);
+    await page.locator('[data-choice="local"]').click();
     await page.getByRole('button', { name: /Continue anyway/ }).click();
     await waitStep('profile');
     ok('u4.anyway.to-profile', (await step()) === 'profile');
@@ -629,36 +793,155 @@ if (unit === 'u3' || unit === 'u4') {
     await shot('provider-plan');
     await aria('provider-plan');
 
+    // A Check in flight holds the card at pending: "Checking…", no Ready, no
+    // Continue (criterion 30).
+    let releaseCheck = () => {};
+    const heldCheck = new Promise((resolve) => { releaseCheck = resolve; });
+    await page.route('**/api/host/provider-clis/check', async (route) => {
+      await heldCheck;
+      await route.continue();
+    });
+    await page.locator('[data-provider-check]').click();
+    await page.waitForTimeout(500);
+    ok('u4.check.in-flight-copy', (await page.locator('[data-provider-check]').innerText()).includes('Checking'));
+    ok('u4.check.not-ready', (await page.locator('[data-plan-state="ready"]').count()) === 0, 'a held Check never paints Ready');
+    ok('u4.check.no-continue', (await page.locator('[data-continue]').count()) === 0, 'and never offers Continue');
+    releaseCheck();
+    await page.waitForTimeout(2000);
+    await page.unroute('**/api/host/provider-clis/check');
+
     // A Check that fails is said, not swallowed.
     await page.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'the local check did not finish' }) }));
     await page.locator('[data-provider-check]').click();
     await page.waitForTimeout(800);
     ok('u4.plan.check-error-shown', (await page.locator('[data-provider-check-error]').count()) === 1, 'a failed Check reports itself');
     await page.unroute('**/api/host/provider-clis/check');
+    const beforeCheck = statuses.length;
     await page.locator('[data-provider-check]').click();
-    await page.waitForTimeout(1200);
-    ok('u4.plan.check-local', statuses.some((line) => line.startsWith('POST /api/host/provider-clis/check ')), JSON.stringify(statuses));
-    ok('u4.plan.check-reread', statuses.some((line) => line.startsWith('GET /api/host/provider-clis ')), 'the inventory is read again, not just written');
+    await page.waitForTimeout(1600);
+    const afterCheck = statuses.slice(beforeCheck);
+    ok('u4.plan.check-local', afterCheck.some((line) => line.startsWith('POST /api/host/provider-clis/check 200')), JSON.stringify(afterCheck));
+    // The Check's answer is not the readiness claim: the account and the
+    // catalogue are read again before Ready can appear.
+    ok('u4.plan.check-fresh-accounts', afterCheck.some((line) => line.startsWith('GET /api/backends/accounts 200')), JSON.stringify(afterCheck));
+    ok('u4.plan.check-fresh-catalog', afterCheck.some((line) => line.startsWith('GET /api/backends/catalog 200')), JSON.stringify(afterCheck));
     ok('u4.plan.check-error-cleared', (await page.locator('[data-provider-check-error]').count()) === 0);
 
-    // Connect, then Cancel: the attempt's hints go with it, and the daemon says
-    // there is no attempt left.
+    // The controlled sign-in replay (the second review's own counterexample):
+    // an installed Codex, one scoped unready account, start answered 202, the
+    // poll answered with a waiting hint, and DELETE first refused.
+    const syntheticInventory = {
+      backends: [{ provider: 'codex', name: 'codex', label: 'Codex', installed: true, ready: false, reason: null }],
+      jobs: {},
+      updateCheck: false,
+    };
+    const syntheticAccounts = { accounts: [{ id: 'a-1', instanceId: 'codex@a-1', backend: 'codex', name: 'RobotYard', ready: false }], backends: ['codex'] };
+    const syntheticCatalog = { backends: [{ id: 'codex@a-1', label: 'Codex', models: [], defaultModel: null, permissionModes: [], ready: false }] };
+    const waiting = { login: { state: 'waiting', verificationUrl: 'https://example.invalid/device', userCode: 'ABCD-1234', expiresAt: Date.now() + 600_000 } };
+    await page.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticInventory) }));
+    await page.route('**/api/host/provider-clis', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticInventory) }));
+    await page.route('**/api/backends/accounts', async (route) => {
+      if (route.request().method() === 'POST') {
+        await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ account: syntheticAccounts.accounts[0] }) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticAccounts) });
+    });
+    await page.route('**/api/backends/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticCatalog) }));
+    let activeAttempt = true;
+    let deleteRefused = true;
+    let deletes = 0;
+    const loginRoute = async (route) => {
+      const method = route.request().method();
+      if (method === 'POST') {
+        activeAttempt = true;
+        await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify(waiting) });
+        return;
+      }
+      if (method === 'DELETE') {
+        deletes += 1;
+        if (deleteRefused) {
+          await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'refused' }) });
+          return;
+        }
+        activeAttempt = false;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(activeAttempt ? waiting : { login: { state: 'cancelled' } }),
+      });
+    };
+    await page.route('**/api/backends/accounts/*/login', loginRoute);
+    await page.locator('[data-provider-check]').click();
+    await page.waitForTimeout(1200);
+    ok('u4.control.connect-enabled', await page.locator('[data-provider-connect]').isEnabled(), 'the controlled fixture reaches a Connect control');
+
     await page.locator('[data-provider-connect]').click();
-    await page.waitForTimeout(1500);
-    const banner = await page.locator('[data-provider-login]').count();
-    if (banner > 0) {
-      ok('u4.connect.pending', (await page.locator('[data-provider-login]').count()) === 1);
-      await page.getByRole('button', { name: /^Cancel$/ }).click();
-      await page.waitForTimeout(1200);
-      ok('u4.cancel.cleared', (await page.locator('[data-provider-login], [data-provider-code]').count()) === 0, 'no hint outlives the cancellation');
-    } else {
-      // No attempt reached a prompt (no usable lane account on this machine): the
-      // card still refuses to claim readiness.
-      ok('u4.connect.no-prompt', (await page.locator('[data-plan-state="ready"]').count()) === 0, 'pending is never painted as ready');
-    }
-    await page.locator('[data-provider-view="plan"]').getByRole('button', { name: /^Back$/ }).click();
+    await page.locator('[data-provider-code]').waitFor({ state: 'visible', timeout: 15_000 });
+    ok('u4.connect.hint', (await page.locator('[data-provider-code]').count()) === 1);
+    // A refused cancellation keeps the owner on the card, says so, and hides the
+    // ephemeral hint instead of leaving it as a claim (criterion 30).
+    await page.getByRole('button', { name: /^Cancel$/ }).click();
+    await page.waitForTimeout(900);
+    ok('u4.cancel.refused-stays', (await page.locator('[data-provider-login="cancel-refused"]').count()) === 1, 'the refusal is visible on the card');
+    ok('u4.cancel.refused-hides-hint', (await page.locator('[data-provider-code]').count()) === 0, 'the ephemeral hint does not survive the refusal');
+    ok('u4.cancel.refused-delete-once', deletes === 1, `${deletes} DELETE`);
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.waitForTimeout(900);
+    ok(
+      'u4.exit.refused-cancel-blocks',
+      (await page.locator('[data-provider-view="plan"]').count()) === 1 && deletes > 1,
+      `view=${await page.locator('[data-provider-view]').first().getAttribute('data-provider-view')} deletes=${deletes} login=${await page.locator('[data-provider-login]').count()}`,
+    );
+    ok('u4.exit.refused-cancel-visible', (await page.locator('[data-provider-login="cancel-refused"]').count()) === 1);
+    // The retry is the way out, and only a confirmed cancellation leaves.
+    deleteRefused = false;
+    await page.getByRole('button', { name: /Cancel again/ }).click();
+    await page.waitForTimeout(900);
+    ok('u4.cancel.retry-clears', (await page.locator('[data-provider-login], [data-provider-code]').count()) === 0);
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
     await page.waitForTimeout(400);
     ok('u4.plan.back-to-fork', (await page.locator('[data-provider-view="fork"]').count()) === 1);
+
+    // A live attempt never survives the one Back control: it is cancelled first.
+    await page.locator('[data-choice="plan"]').click();
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-code]').waitFor({ state: 'visible', timeout: 15_000 });
+    const deletesBefore = deletes;
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.waitForTimeout(900);
+    ok('u4.exit.live-cancelled', deletes === deletesBefore + 1, 'Back cancels the live attempt');
+    ok('u4.exit.live-gone', (await page.locator('[data-provider-view="fork"]').count()) === 1 && (await page.locator('[data-provider-code]').count()) === 0);
+
+    // An attempt whose create/start is still in flight blocks the exit before the
+    // card has ever observed it live.
+    await page.unroute('**/api/backends/accounts/*/login');
+    let releaseStart = () => {};
+    const heldStart = new Promise((resolve) => { releaseStart = resolve; });
+    await page.route('**/api/backends/accounts/*/login', async (route) => {
+      if (route.request().method() === 'POST') {
+        await heldStart;
+        await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify(waiting) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
+    });
+    await page.locator('[data-choice="plan"]').click();
+    await page.locator('[data-provider-connect]').click();
+    await page.waitForTimeout(400);
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.waitForTimeout(400);
+    ok('u4.exit.starting-blocks', (await page.locator('[data-provider-view="plan"]').count()) === 1, 'Back is blocked while the sign-in is being created/started');
+    ok('u4.exit.starting-status', /starting/i.test(await page.locator('[data-provider-status]').innerText()), await page.locator('[data-provider-status]').innerText());
+    releaseStart();
+    await page.waitForTimeout(1200);
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.waitForTimeout(400);
+    ok('u4.exit.starting-settled', (await page.locator('[data-provider-view="fork"]').count()) === 1);
+    await page.unroute('**/api/backends/accounts/*/login');
   }
 }
 
