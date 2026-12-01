@@ -61,8 +61,6 @@ apps/web/src/pages/onboarding/api/submit-provider-login-code.ts	1ec1948122d5d8eb
 apps/web/src/pages/session/api/get-session-queries.ts	790bc42d818ab6b36cfc3afff0717a865ed8cdd9b3789d8bd5dbc517b5e90abb
 apps/web/src/pages/session/api/get-session.ts	e28d78f155a0809d27e74a7a823e0227a383c21988fd1f40f3d0cfe96e85d1d1
 apps/web/src/pages/session/index.ts	aebdff5d6545f9785a931378d34c5e63e605fd9a6e45b6be91ab09a9bee08777
-apps/web/src/pages/session/landing.ts	4c9acd00508bf12f349f03c922970198cd5383d1c707fa60840d749474db99c2
-apps/web/src/pages/session/ui/entry-page.tsx	91cb95d24eb8a8bdeac9c0316246f2a41a0b365df5bb83ef9abfcd32f4e9e807
 apps/web/src/router.tsx	e74e13dd5ef156a4afd8dc7c824e29451517cd4eff77bf5e4d9d78036fd2c050
 apps/web/src/routes/root.tsx	474384d7e96eb6120c510cbf2cbc1a7f88013da30a67601ec67fd8f31d4a4acc
 apps/web/src/shared/api/client.ts	4a28bbd81220e8abb1c1b4fcf2596ffc282ff767425ed1646da1d9174ccb1606

@@ -31,6 +31,19 @@ describe('the provider step decisions', () => {
     // Once the reads answer, the same evidence may claim readiness again.
     expect(planStatus(ready, false, false)).toBe('ready');
   });
+
+  it('withdraws Ready and Continue once a Check has failed, until a fresh Check answers', () => {
+    const ready = { kind: 'ready', accountId: 'a', model: 'gpt-5.5' } as const;
+    // The counterexample: a held Check over a ready fixture, then 500. The old
+    // readings were older than the failure, so the card was Ready with Continue
+    // beside its own error (criterion 30).
+    expect(planStatus(ready, false, false, true)).toBe('unavailable');
+    expect(planContinue(ready, false, false, true)).toBeNull();
+    // The fresh reads a successful Check starts put the card at pending first,
+    // and only their own answer may restore readiness.
+    expect(planStatus(ready, false, true, true)).toBe('pending');
+    expect(planStatus(ready, false, false, false)).toBe('ready');
+  });
 });
 
 describe('the provider step’s one Back control', () => {

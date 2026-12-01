@@ -171,8 +171,13 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     catalog: catalog.data?.backends ?? [],
     inventory: inventory.data,
   });
-  const status = planStatus(readiness, readFailed, reading);
-  const model = planContinue(readiness, readFailed, reading);
+  // A Check that came back refused or dropped is not evidence: the reads it left
+  // on screen are older than the failure, so Ready and Continue go with it and
+  // only a successful Check (which re-reads all three) may bring them back
+  // (criterion 30).
+  const verifyFailed = checkFailure !== null;
+  const status = planStatus(readiness, readFailed, reading, verifyFailed);
+  const model = planContinue(readiness, readFailed, reading, verifyFailed);
   const connected = attempt?.state === 'connected';
   const live = attempt?.state === 'waiting' || attempt?.state === 'starting';
   // An attempt the card may still own: live, or started but not read yet.
@@ -213,6 +218,9 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
 
   const forgetAttempt = (): void => {
     if (accountId !== null) queryClient.removeQueries({ queryKey: providerLoginKeys.account(accountId) });
+    // A settled attempt is not an open one: clearing the id stops a dead claim
+    // from blocking the one Back, and keeps the sign-in control honest.
+    setAccountId(null);
     cancel.reset();
   };
 
@@ -243,7 +251,10 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     try {
       await start.mutateAsync(account.id);
     } catch (error) {
+      // A start that failed opens no attempt: clearing the id keeps the Back and
+      // the sign-in control from waiting on a claim the daemon never took.
       setRefusal(error instanceof ApiError ? error.message : 'The sign-in could not be started.');
+      forgetAttempt();
     } finally {
       start.reset();
     }
@@ -252,10 +263,14 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   const cancelAttempt = async (): Promise<boolean> => {
     if (accountId === null) return true;
     if (cancel.isPending) return false;
-    setCancelFailed(false);
+    // `cancelFailed` is NOT cleared here: the waiting card still holds the live
+    // answer, so clearing it put the ephemeral hint back on screen for the whole
+    // length of the retry's DELETE (criterion 30). The refusal copy stays until
+    // the daemon answers.
     try {
       await cancel.mutateAsync(accountId);
       forgetAttempt();
+      setCancelFailed(false);
       return true;
     } catch (error) {
       // An attempt the daemon no longer holds is already gone; anything else
@@ -421,7 +436,9 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
                 : status === 'ready' && model !== null
                   ? `Ready with ${model}.`
                   : status === 'unavailable'
-                    ? 'The provider state could not be read. Check again, or continue anyway to set up your profile.'
+                    ? checkFailure !== null
+                      ? 'The check did not finish, so nothing here is verified. Check again, or continue anyway to set up your profile.'
+                      : 'The provider state could not be read. Check again, or continue anyway to set up your profile.'
                     : attempt?.state === 'waiting'
                       ? 'Waiting for the provider to confirm the sign-in…'
                       : attempt?.state === 'starting'
@@ -491,7 +508,10 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
             className="ry-button"
             data-provider-connect
             onClick={() => void connect()}
-            disabled={start.isPending || create.isPending || readiness.kind === 'no-installation'}
+            disabled={
+              start.isPending || create.isPending || cancel.isPending || reading || attemptOpen
+              || readiness.kind === 'no-installation'
+            }
           >
             {start.isPending || create.isPending
               ? 'Connecting…'

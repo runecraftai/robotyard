@@ -10,24 +10,36 @@
  * pattern — a path is listed exactly or it is not listed at all.
  *
  * What it checks:
- *  - the list itself: the exact header, nine columns, a non-empty
+ *  - the list itself: the exact header, ten columns, a non-empty
  *    `allowed-delta` and `purpose` on every row, no wildcard in a target;
- *  - every row's frozen origin: a `name@commit` pin and a sha256 digest, so an
- *    approved delta names what it was measured against; a placeholder delta is
- *    an unexplained one and fails;
+ *  - the approved delta is VALIDATED, not described: every row carries the
+ *    sha256 of the target as approved, and the gate recomputes it, so a changed
+ *    or edited target fails until its delta is reviewed again;
+ *  - every row's frozen origin: a `name@commit` pin and a sha256 digest that must
+ *    equal the digest of the same target in `slice-s2-origins.tsv`, the reviewed
+ *    origin record. A digest edited in the allowlist alone (or a placeholder such
+ *    as 64 zeros) is no longer an accepted answer; a placeholder delta is an
+ *    unexplained one and fails;
  *  - every listed target exists on disk (no phantom approval);
  *  - every changed path in the deny scope is listed: `apps/**`, `packages/**`,
  *    `package.json` and `bun.lock` — the product tree, the dependency edge and
  *    the bundle edge. Tooling outside that scope (`.github/`, `tools/`, docs) is
  *    reviewed as tooling, not as ported product source;
  *  - THE REACHABLE GRAPH, not just changed paths: static imports, re-exports,
- *    dynamic `import()` and CSS `@import` / `url()` are followed from the five
- *    document entry points. Every product file they reach must be listed with
- *    its delta or frozen in the baseline, and a frozen file whose bytes drifted
- *    fails until its delta is recorded. A newly reached source that no path in
- *    the diff names is therefore rejected (the review's negative control);
+ *    dynamic `import()`, Vite's `new URL('…', import.meta.url)` asset form and
+ *    CSS `@import` / `url()` are followed from the five document entry points.
+ *    A local specifier that resolves to nothing fails — Vite would ship or reject
+ *    it later, and this gate must not pass a file it could not walk — and an
+ *    `import.meta.glob` (which this walker cannot enumerate) fails rather than
+ *    being skipped. Every product file the graph reaches must be listed with its
+ *    delta or frozen in the baseline, and a frozen file whose bytes drifted fails
+ *    until its delta is recorded;
  *  - every file in the onboarding asset directory and the stylesheet are listed,
  *    so a new byte of borrowed art or CSS cannot arrive unrecorded.
+ *
+ * What it cannot know offline: the origin tree itself. The source digest is
+ * compared against the checked-in origin record, never invented; both files and
+ * the reviewed delta travel in the same change.
  *
  * Fail closed means fail closed: if the diff cannot be computed (no base ref, no
  * git), this exits non-zero instead of passing vacuously.
@@ -46,6 +58,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const CWD = process.cwd();
 const ROOT = relative(CWD, join(HERE, '..', '..')).replace(/\\/g, '/') || '.';
 const TSV = join(HERE, 'slice-s2.tsv');
+const ORIGINS = join(HERE, 'slice-s2-origins.tsv');
+const TARGETS = join(HERE, 'slice-s2-targets.txt');
 const BASELINE = join(HERE, 'slice-s2-baseline.txt');
 const ASSET_DIR = join(HERE, '..', '..', 'apps', 'web', 'src', 'pages', 'onboarding', 'ui', 'assets');
 const STYLESHEET = 'apps/web/src/styles.css';
@@ -67,9 +81,15 @@ const ENTRY_POINTS = [
 const RESOLUTIONS = ['', '.ts', '.tsx', '.js', '.mjs', '.css', '/index.ts', '/index.tsx'];
 /** `from '...'`, a side-effect `import '...'` and a dynamic `import('...')`. */
 const IMPORT_SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]/g;
+/** Vite's asset edge: `new URL('./x.svg', import.meta.url)` is shipped as written. */
+const BUNDLER_URL = /\bnew\s+URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g;
+/** The form this walker cannot enumerate, and must therefore refuse. */
+const UNFOLLOWABLE = /\bimport\.meta\.glob\s*\(/;
 /** CSS `@import` and every `url(...)` asset a listed stylesheet pulls in. */
 const CSS_SPEC = /@import\s+(?:url\(\s*)?['"]([^'"]+)['"]|url\(\s*['"]?([^'")]+?)['"]?\s*\)/g;
 const PLACEHOLDER_DELTA = /^(?:-|n\/?a|none|tbd|todo|unknown|\?+)$/i;
+/** Zeros or one repeated nibble: a digest-shaped placeholder, never a measurement. */
+const PLACEHOLDER_DIGEST = /^(?:0{64}|([0-9a-f])\1{63})$/;
 
 const fail = (message) => {
   process.stderr.write(`provenance: ${message}\n`);
@@ -117,18 +137,50 @@ function rows() {
     }
     // A digest of the frozen source, or the two recorded no-source cases: an
     // in-tree file, or a document this build authors rather than ports.
-    if (!/[0-9a-f]{64}/.test(row['source-sha256']) && !['n/a (in-tree)', 'not-a-blob'].includes(row['source-sha256'].trim())) {
+    const sourceDigest = row['source-sha256'].trim();
+    const noSource = ['n/a (in-tree)', 'not-a-blob'].includes(sourceDigest);
+    if (!noSource && !/^[0-9a-f]{64}(?: \+ [0-9a-f]{64})*$/.test(sourceDigest)) {
       fail(`${at}: no frozen sha256 of the source`);
     }
+    if (sourceDigest.split(' + ').some((digest) => PLACEHOLDER_DIGEST.test(digest))) {
+      fail(`${at}: placeholder sha256 of the source`);
+    }
+    // The approved result is measured, never asserted: the allowlist's
+    // `allowed-delta` prose is only as good as the bytes it was reviewed on, and
+    // `slice-s2-targets.txt` (below) is where those bytes are recorded. The
+    // provenance files cannot hash themselves; the record says so.
     if (row['source-path'].trim() === '') fail(`${at}: no source path`);
     return row;
   });
 }
 
+/**
+ * The reviewed origin record: for each ported target, the pin, the source path
+ * and the digest of the frozen source. The allowlist's own claims are compared
+ * against it, so a digest edited in one file alone is not an approval.
+ */
+function origins() {
+  const text = readFileSync(ORIGINS, 'utf8').replace(/^\ufeff/, '');
+  const lines = text.split('\n').filter((line) => line.trim() !== '' && !line.startsWith('#'));
+  const header = (lines.shift() ?? '').split('\t');
+  if (header.join('\t') !== 'target\torigin\tsource-path\tsource-sha256') fail(`origins: unexpected header: ${header.join(', ')}`);
+  const record = new Map();
+  for (const line of lines) {
+    const [target, origin, sourcePath, digest] = line.split('\t');
+    if (!target || !origin || !sourcePath || !digest) fail(`origins: not target<TAB>origin<TAB>source-path<TAB>sha256: ${line}`);
+    if (record.has(target)) fail(`origins: duplicate target: ${target}`);
+    if (!/^[0-9a-f]{64}(?: \+ [0-9a-f]{64})*$/.test(digest) || digest.split(' + ').some((part) => PLACEHOLDER_DIGEST.test(part))) {
+      fail(`origins: bad sha256 for ${target}`);
+    }
+    record.set(target, { origin, sourcePath, digest });
+  }
+  if (record.size === 0) fail('the origin record is empty');
+  return record;
+}
+
 /** The frozen, unchanged product files this slice reaches: path + sha256. */
 function baseline() {
-  const text = readFileSync(BASELINE, 'utf8').replace(/^\ufeff/, '');
-  const frozen = new Map();
+  const text = readFileSync(BASELINE, 'utf8').replace(/^\ufeff/, '');  const frozen = new Map();
   for (const line of text.split('\n')) {
     if (line.trim() === '' || line.startsWith('#')) continue;
     const [path, sha] = line.split('\t');
@@ -140,7 +192,28 @@ function baseline() {
   return frozen;
 }
 
-/** Resolve one import/asset specifier to a product file, or null for a package. */
+/**
+ * The approved result of every listed target: `path<TAB>sha256` of the bytes the
+ * delta was reviewed on. Without it the allowlist validates its own prose; with
+ * it, an edited target is a changed approval and the gate refuses until the row
+ * and the record are reviewed together. The provenance files cannot hash
+ * themselves and are simply absent here.
+ */
+function approvedTargets() {
+  const text = readFileSync(TARGETS, 'utf8').replace(/^\ufeff/, '');
+  const record = new Map();
+  for (const line of text.split('\n')) {
+    if (line.trim() === '' || line.startsWith('#')) continue;
+    const [path, sha] = line.split('\t');
+    if (path === undefined || sha === undefined) fail(`targets: not path<TAB>sha256: ${line}`);
+    if (!/^[0-9a-f]{64}$/.test(sha.trim()) || PLACEHOLDER_DIGEST.test(sha.trim())) fail(`targets: bad sha256 for ${path}`);
+    record.set(path.trim(), sha.trim());
+  }
+  if (record.size === 0) fail('the approved target record is empty');
+  return record;
+}
+
+/** Resolve one import/asset specifier: a product file, `null` for a package, `undefined` when a local path has no file. */
 function resolveSpec(fromFile, spec) {
   const clean = spec.split('#')[0].split('?')[0];
   if (!clean.startsWith('.') && !clean.startsWith('/')) return null;
@@ -151,7 +224,20 @@ function resolveSpec(fromFile, spec) {
       return toPosix(relative(here('.'), candidate));
     }
   }
-  return null;
+  return undefined;
+}
+
+/**
+ * One edge of the graph, or a refusal. A local specifier with no file behind it
+ * is dropped by a resolver that cannot tell "package" from "typo", and the
+ * file it names is then never reached — the review's missing-local-edge control
+ * passed for exactly that reason. Vite would either ship the edge (a URL asset)
+ * or fail the build later, so this gate refuses instead of walking past it.
+ */
+function edge(fromFile, spec) {
+  const next = resolveSpec(fromFile, spec);
+  if (next === undefined) fail(`unresolved local import from ${fromFile}: ${spec}`);
+  return next;
 }
 
 /** Every product file reachable from the five document entry points. */
@@ -168,14 +254,17 @@ function reachable() {
       for (const match of text.matchAll(CSS_SPEC)) {
         const spec = (match[1] ?? match[2] ?? '').trim();
         if (spec === '') continue;
-        const next = resolveSpec(file, spec);
-        if (next !== null && !reached.has(next)) queue.push(next);
+        const next = edge(file, spec);
+        if (next !== null && next !== undefined && !reached.has(next)) queue.push(next);
       }
       continue;
     }
-    for (const match of text.matchAll(IMPORT_SPEC)) {
-      const next = resolveSpec(file, match[1]);
-      if (next !== null && !reached.has(next)) queue.push(next);
+    if (UNFOLLOWABLE.test(text)) {
+      fail(`unfollowable bundler edge in ${file}: import.meta.glob cannot be enumerated by this gate`);
+    }
+    for (const match of [...text.matchAll(IMPORT_SPEC), ...text.matchAll(BUNDLER_URL)]) {
+      const next = edge(file, match[1]);
+      if (next !== null && next !== undefined && !reached.has(next)) queue.push(next);
     }
   }
   return [...reached].sort();
@@ -210,13 +299,18 @@ function changed() {
 
 const listed = rows();
 const targets = new Set(listed.map((row) => row.target));
+const recorded = origins();
+const approved = approvedTargets();
 const frozen = baseline();
 const graph = reachable();
 const changedPaths = changed();
 
 if (!existsSync(TSV)) fail('no allowlist');
-for (const row of listed) {
-  if (!existsSync(here(row.target))) fail(`listed but missing on disk: ${row.target}`);
+for (const target of recorded.keys()) {
+  if (!targets.has(target)) fail(`origin record for an unlisted target: ${target}`);
+}
+for (const target of approved.keys()) {
+  if (!targets.has(target)) fail(`approved-target record for an unlisted target: ${target}`);
 }
 for (const [path, sha] of frozen) {
   if (targets.has(path)) fail(`both listed and frozen: ${path} (a delta row replaces the baseline entry)`);
@@ -227,11 +321,40 @@ for (const root of expectedRoots()) {
   if (!targets.has(root.path)) fail(`unrecorded ${root.why}: ${root.path}`);
 }
 
-// The graph, not the diff: a product file reached by an already-listed importer
-// is not allowed to arrive unnamed, even when its own path never changed.
+// The graph, not the diff, and before the byte checks: a product file reached by
+// an already-listed importer is not allowed to arrive unnamed, even when its own
+// path never changed. Running it first is also what makes a negative control
+// report the real defect instead of the digest it perturbed to inject it.
 const unnamed = graph.filter((path) => DENY_SCOPE.test(path) && !targets.has(path) && !frozen.has(path));
 if (unnamed.length > 0) {
   fail(`reached but unlisted product source:\n  ${unnamed.join('\n  ')}\nRecord each path and its approved delta in tools/source-provenance/slice-s2.tsv (or freeze it in slice-s2-baseline.txt).`);
+}
+
+for (const row of listed) {
+  if (!existsSync(here(row.target))) fail(`listed but missing on disk: ${row.target}`);
+  // The approved delta is the bytes that won the approval: a later edit is not
+  // covered by the same review, and the gate says so instead of trusting prose.
+  const self = row.target.startsWith('tools/source-provenance/');
+  const measured = approved.get(row.target);
+  if (self) {
+    if (measured !== undefined) fail(`approved-target record for a provenance file: ${row.target}`);
+  } else if (measured === undefined) {
+    fail(`no approved target record for ${row.target}: add its sha256 to tools/source-provenance/slice-s2-targets.txt`);
+  } else if (digest(row.target) !== measured) {
+    fail(`approved target changed: ${row.target}\nRe-measure it and record the new approved delta in tools/source-provenance/slice-s2.tsv.`);
+  }
+  // A ported row's source digest must be the reviewed origin record's own.
+  const sourceDigest = row['source-sha256'].trim();
+  if (sourceDigest !== 'n/a (in-tree)' && sourceDigest !== 'not-a-blob') {
+    const entry = recorded.get(row.target);
+    if (entry === undefined) fail(`no origin record for ${row.target}: add it to tools/source-provenance/slice-s2-origins.tsv`);
+    if (entry.digest !== sourceDigest) fail(`source digest disagrees with the origin record: ${row.target}`);
+    if (entry.origin !== row.origin || entry.sourcePath !== row['source-path']) {
+      fail(`origin or source path disagrees with the origin record: ${row.target}`);
+    }
+  } else if (recorded.has(row.target)) {
+    fail(`origin record for an in-tree target: ${row.target}`);
+  }
 }
 
 const unlisted = changedPaths.filter((path) => DENY_SCOPE.test(path) && !targets.has(path));

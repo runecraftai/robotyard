@@ -844,6 +844,109 @@ body {
   letter-spacing: -0.02em;
 }
 
+/* V6: the subscription card's tool list — the source's grouped rows (mark, name,
+   state with its dot) inside one bordered card. This build installs nothing and
+   opens no vendor page, so the row carries the honest state and no button: the
+   one Check control sits in the card's head and reads the local tool only. */
+.ry-cli-cards {
+  display: flex;
+  width: 100%;
+  max-width: 470px;
+  flex-direction: column;
+  /* The card is a list, not a flexible pane: in the column it must keep its
+     rows and let the page scroll instead of clipping them. */
+  flex-shrink: 0;
+  overflow: hidden;
+  margin-top: 14px;
+  border: 1px solid var(--ry-border);
+  border-radius: 14px;
+  background: var(--ry-card);
+}
+
+.ry-cli-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--ry-border);
+  text-align: left;
+}
+
+.ry-cli-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  text-align: left;
+}
+
+.ry-cli-row + .ry-cli-row {
+  border-top: 1px solid var(--ry-border);
+}
+
+.ry-cli-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ry-color-foreground) 9%, var(--ry-color-background));
+  color: var(--ry-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ry-cli-row[data-lane='selected'] .ry-cli-icon {
+  background: var(--ry-accent-soft);
+  color: var(--ry-color-accent);
+}
+
+.ry-cli-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.ry-cli-text .ry-choice-title {
+  font-size: 14px;
+}
+
+.ry-cli-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--ry-muted);
+}
+
+.ry-cli-state::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: #d9a13b;
+}
+
+.ry-cli-state[data-cli-state='ready'] {
+  color: var(--ry-ready);
+}
+
+.ry-cli-state[data-cli-state='ready']::before {
+  background: var(--ry-ready);
+}
+
+.ry-cli-cards > .ry-choice-detail,
+.ry-cli-cards > .ry-hint {
+  margin: 0;
+  padding: 9px 14px;
+  border-top: 1px solid var(--ry-border);
+  text-align: left;
+}
+
 /* V8: the sign-in shell and its text wordmark in the source's mark slot. */
 .ry-login {
   position: relative;

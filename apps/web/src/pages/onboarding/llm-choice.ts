@@ -28,16 +28,33 @@ export type PlanStatus =
  * `reading` is a Check in flight or the fresh reads it (or the sign-in) started:
  * while those answers are outstanding the card is pending, and no Continue is
  * offered, however ready the pre-Check answers looked (criterion 30).
+ *
+ * `verifyFailed` is a Check that came back refused, rejected or dropped: the
+ * answers on screen predate that failure, so they are no longer evidence of a
+ * usable toolchain and the card is unavailable until a fresh Check succeeds.
+ * Without it, a failed Check left Ready and Continue beside its own error.
  */
-export function planStatus(readiness: ProviderReadiness, readFailed: boolean, reading = false): PlanStatus {
+export function planStatus(
+  readiness: ProviderReadiness,
+  readFailed: boolean,
+  reading = false,
+  verifyFailed = false,
+): PlanStatus {
   if (reading) return 'pending';
-  if (readFailed) return 'unavailable';
+  if (readFailed || verifyFailed) return 'unavailable';
   return readiness.kind === 'ready' ? 'ready' : 'pending';
 }
 
 /** Whether a normal Continue is legitimate: only real selected-lane evidence. */
-export function planContinue(readiness: ProviderReadiness, readFailed: boolean, reading = false): string | null {
-  return planStatus(readiness, readFailed, reading) === 'ready' && readiness.kind === 'ready' ? readiness.model : null;
+export function planContinue(
+  readiness: ProviderReadiness,
+  readFailed: boolean,
+  reading = false,
+  verifyFailed = false,
+): string | null {
+  return planStatus(readiness, readFailed, reading, verifyFailed) === 'ready' && readiness.kind === 'ready'
+    ? readiness.model
+    : null;
 }
 
 /**

@@ -719,6 +719,16 @@ if (unit === 'u3' || unit === 'u4') {
       const sheet = page.locator('[data-onboarding-step="agent"]');
       await sheet.waitFor({ state: 'visible', timeout: 20_000 });
       ok(`u3.recommendation.${savedProfile}`, (await sheet.getAttribute('data-recommended-view')) === view);
+      // 32: the NORMAL root entry, not the recovery door. The installation is
+      // written and the seat is unsaved, so `/` must reach the same Sheet with
+      // the saved profile's recommendation instead of the not-configured board.
+      await page.goto(`${base}/`, { waitUntil: 'load' });
+      await sheet.waitFor({ state: 'visible', timeout: 20_000 });
+      ok(
+        `u3.recommendation.${savedProfile}.root`,
+        new URL(page.url()).pathname === '/onboarding' && (await sheet.getAttribute('data-recommended-view')) === view,
+        `landed on ${new URL(page.url()).pathname} with ${await sheet.getAttribute('data-recommended-view')}`,
+      );
     }
     const saved = await context.request.get(`${base}/api/onboarding/profile`);
     const answer = saved.ok() ? await saved.json().catch(() => null) : null;
@@ -817,7 +827,14 @@ if (unit === 'u3' || unit === 'u4') {
     ok('u4.plan.check-error-shown', (await page.locator('[data-provider-check-error]').count()) === 1, 'a failed Check reports itself');
     await page.unroute('**/api/host/provider-clis/check');
     const beforeCheck = statuses.length;
+    // Wait for the answer itself: a fixed pause raced the daemon on a loaded
+    // host and read an empty status list (the check had not been sent yet).
+    const checkAnswered = page.waitForResponse(
+      (response) => response.url().includes('/api/host/provider-clis/check') && response.request().method() === 'POST',
+      { timeout: 20_000 },
+    );
     await page.locator('[data-provider-check]').click();
+    await checkAnswered;
     await page.waitForTimeout(1600);
     const afterCheck = statuses.slice(beforeCheck);
     ok('u4.plan.check-local', afterCheck.some((line) => line.startsWith('POST /api/host/provider-clis/check 200')), JSON.stringify(afterCheck));
@@ -826,6 +843,41 @@ if (unit === 'u3' || unit === 'u4') {
     ok('u4.plan.check-fresh-accounts', afterCheck.some((line) => line.startsWith('GET /api/backends/accounts 200')), JSON.stringify(afterCheck));
     ok('u4.plan.check-fresh-catalog', afterCheck.some((line) => line.startsWith('GET /api/backends/catalog 200')), JSON.stringify(afterCheck));
     ok('u4.plan.check-error-cleared', (await page.locator('[data-provider-check-error]').count()) === 0);
+
+    // 30: the counterexample the third review produced — a genuinely READY
+    // fixture (installed lane, signed-in scoped account, its own listed model),
+    // a Check that comes back 500. The old readings are older than the failure,
+    // so Ready and Continue must go with it until a fresh Check answers.
+    const readyInventory = {
+      backends: [{ provider: 'codex', name: 'codex', label: 'Codex', installed: true, ready: true, reason: null }],
+      jobs: {},
+      updateCheck: false,
+    };
+    const readyAccounts = { accounts: [{ id: 'a-1', instanceId: 'codex@a-1', backend: 'codex', name: 'RobotYard', ready: true }], backends: ['codex'] };
+    const readyCatalog = {
+      backends: [{ id: 'codex@a-1', label: 'Codex', models: [{ id: 'gpt-5.5', label: 'GPT-5.5', efforts: [] }], defaultModel: 'gpt-5.5', permissionModes: [], ready: true }],
+    };
+    await page.unroute('**/api/host/provider-clis/check');
+    await page.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(readyInventory) }));
+    await page.route('**/api/host/provider-clis', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(readyInventory) }));
+    await page.route('**/api/backends/accounts', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(readyAccounts) }));
+    await page.route('**/api/backends/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(readyCatalog) }));
+    await page.locator('[data-provider-check]').click();
+    await page.locator('[data-continue]').waitFor({ state: 'visible', timeout: 15_000 });
+    ok('u4.ready.before-failure', (await page.locator('[data-plan-state="ready"]').count()) === 1 && (await page.locator('[data-continue]').count()) === 1);
+    await page.unroute('**/api/host/provider-clis/check');
+    await page.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'the local check did not finish' }) }));
+    await page.locator('[data-provider-check]').click();
+    await page.waitForTimeout(1200);
+    ok('u4.failed-check.error', (await page.locator('[data-provider-check-error]').count()) === 1);
+    ok('u4.failed-check.no-ready', (await page.locator('[data-plan-state="ready"]').count()) === 0, 'a failed Check leaves no Ready from the older readings');
+    ok('u4.failed-check.no-continue', (await page.locator('[data-continue]').count()) === 0, 'and no Continue that would imply readiness');
+    ok('u4.failed-check.anyway', (await page.locator('[data-provider-anyway]').count()) === 1, 'exploring without readiness stays available');
+    await page.unroute('**/api/host/provider-clis/check');
+    await page.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(readyInventory) }));
+    await page.locator('[data-provider-check]').click();
+    await page.locator('[data-continue]').waitFor({ state: 'visible', timeout: 15_000 });
+    ok('u4.failed-check.recovered', (await page.locator('[data-plan-state="ready"]').count()) === 1, 'only a fresh Check restores readiness');
 
     // The controlled sign-in replay (the second review's own counterexample):
     // an installed Codex, one scoped unready account, start answered 202, the
@@ -851,6 +903,9 @@ if (unit === 'u3' || unit === 'u4') {
     let activeAttempt = true;
     let deleteRefused = true;
     let deletes = 0;
+    // A held retry: the DELETE the owner just sent is not answered yet, and the
+    // ephemeral hint must not come back while it is out (criterion 30).
+    let holdDelete = null;
     const loginRoute = async (route) => {
       const method = route.request().method();
       if (method === 'POST') {
@@ -864,6 +919,7 @@ if (unit === 'u3' || unit === 'u4') {
           await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'refused' }) });
           return;
         }
+        if (holdDelete !== null) await holdDelete;
         activeAttempt = false;
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
         return;
@@ -897,9 +953,18 @@ if (unit === 'u3' || unit === 'u4') {
       `view=${await page.locator('[data-provider-view]').first().getAttribute('data-provider-view')} deletes=${deletes} login=${await page.locator('[data-provider-login]').count()}`,
     );
     ok('u4.exit.refused-cancel-visible', (await page.locator('[data-provider-login="cancel-refused"]').count()) === 1);
-    // The retry is the way out, and only a confirmed cancellation leaves.
+    // The retry is the way out, and only a confirmed cancellation leaves. The
+    // retry is HELD first: while the second DELETE is out, the refusal stays and
+    // the hint stays gone — the transition the third review caught redisclosing.
     deleteRefused = false;
+    let releaseRetry = null;
+    holdDelete = new Promise((resolve) => { releaseRetry = resolve; });
     await page.getByRole('button', { name: /Cancel again/ }).click();
+    await page.waitForTimeout(700);
+    ok('u4.cancel.retry-held-refusal', (await page.locator('[data-provider-login="cancel-refused"]').count()) === 1, 'the refusal stays while the retry is out');
+    ok('u4.cancel.retry-held-no-hint', (await page.locator('[data-provider-code]').count()) === 0, 'and the ephemeral hint is not redisplayed during the retry');
+    releaseRetry();
+    holdDelete = null;
     await page.waitForTimeout(900);
     ok('u4.cancel.retry-clears', (await page.locator('[data-provider-login], [data-provider-code]').count()) === 0);
     await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();

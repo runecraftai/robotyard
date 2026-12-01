@@ -46,6 +46,8 @@ This file is the project's committed base for project-intrinsic agent knowledge:
 - `readdir` is unsorted; `os.homedir()` is fixed at process start; `node:test` mocks of `node:fs`/`node:os` are not seen by named imports; the global console bypasses a patched `stream.write`.
 - A SQLite database stays open while a statement is live; spawning a script with no shebang fails; terminals need `SIGHUP`, since interactive shells ignore `SIGTERM`.
 - `dist/` is one directory shallower than `src/daemon/`: resolve package files with `packageRoot()`, never by counting `..` from `import.meta.url`.
+- The suite's scratch dir (`src/daemon/test-tmp.ts`, set up by `test-preload.ts` in every file) claims `<pid>-<random>` and retries a taken name. A preload that throws aborts that whole file, and `s5-regression-gate.mjs` then reports an unaccounted runner error instead of the known absences — a green local suite proves nothing about the gate if the preload is skipped.
+- `tools/source-provenance/` keeps three records that must move together: the allowlist rows, `slice-s2-origins.tsv` (the source digest each row claims) and `slice-s2-targets.txt` (the approved bytes of each listed target). Editing a listed file without re-measuring its digest fails the gate with `approved target changed`.
 
 ## Maintaining this file
 

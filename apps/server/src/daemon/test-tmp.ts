@@ -92,13 +92,31 @@ export function sweepStale(root: string, opts: { maxAgeMs?: number; now?: number
  * variables `os.tmpdir()` reads (TMPDIR on POSIX, TEMP/TMP on Windows). Throws,
  * before touching anything, if the root fails `ensureRoot`.
  */
-export function setupScratch(opts: { realTmp?: string; uid?: number } = {}): { root: string; dir: string; cleanup: () => void } {
+/**
+ * Claims a fresh `<pid>-<random>` child of `root`. A name already taken is
+ * retried with new randomness, never adopted: the preload runs in every test
+ * process, and a killed process's leftover (or a recycled pid) must not abort
+ * the whole file with EEXIST. Non-recursive on purpose: the root was vetted.
+ */
+function claimDir(root: string, random: () => string = () => randomBytes(3).toString('hex')): string {
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const name = `${process.pid}-${random()}`;
+    try {
+      mkdirSync(join(root, name), { mode: PRIVATE_MODE });
+      return name;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
+  throw new Error(`test scratch dir under ${root} is already taken; remove it and rerun`);
+}
+
+export function setupScratch(opts: { realTmp?: string; uid?: number; random?: () => string } = {}): { root: string; dir: string; cleanup: () => void } {
   const root = join(opts.realTmp ?? tmpdir(), ROOT_NAME);
-  const dir = join(root, `${process.pid}-${randomBytes(3).toString('hex')}`);
   ensureRoot(root, { uid: opts.uid });
-  // Non-recursive on purpose: the root was just vetted, nothing else is created.
-  mkdirSync(dir, { mode: PRIVATE_MODE });
-  sweepStale(root, { keep: dir.slice(root.length + 1) });
+  const name = claimDir(root, opts.random);
+  const dir = join(root, name);
+  sweepStale(root, { keep: name });
   process.env.TMPDIR = dir;
   process.env.TMP = dir;
   process.env.TEMP = dir;

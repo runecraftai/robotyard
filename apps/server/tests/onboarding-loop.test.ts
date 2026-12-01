@@ -316,7 +316,11 @@ test('the first owner creates the local account through the relay, signed in at 
   const me = await browser('/api/auth/me', { cookie });
   const body = me.body as MeResponse;
   assert.equal(body.user?.email, EMAIL);
-  assert.equal(entryRedirect(body, '/'), '/bots');
+  // Signed in at once, and the root is no longer a bare `/bots`: the seat-aware
+  // landing decides between the welcome and the recommended Sheet from `firstRun`
+  // and the seat's own marker (criterion 32), so this door answers nothing and
+  // the page above it reads those two facts.
+  assert.equal(entryRedirect(body, '/'), null);
 });
 
 test('a second tab shares the same session and finds the same account', async () => {

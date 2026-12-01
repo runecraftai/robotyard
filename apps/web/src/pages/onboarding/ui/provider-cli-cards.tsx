@@ -44,17 +44,26 @@ export function ProviderCliCards({
       ) : (
         rows.map((row) => {
           const lane = isSelectedProvider(row.provider);
+          const state = !row.installed ? 'missing' : row.ready ? 'ready' : 'signed-out';
+          const name = row.label || row.name || row.provider;
           return (
             <div key={row.provider} className="ry-cli-row" data-cli={row.provider} data-lane={lane ? 'selected' : 'other'}>
-              <span className="ry-choice-title">{row.label || row.name || row.provider}</span>
-              <span className="ry-cli-state" data-cli-state={!row.installed ? 'missing' : row.ready ? 'ready' : 'signed-out'}>
-                {!row.installed
-                  ? 'Not installed'
-                  : lane
-                    ? row.ready
-                      ? 'Installed · RobotYard account signed in'
-                      : 'Installed · account not signed in'
-                    : 'Installed · not available in this version'}
+              {/* The source's row mark, drawn from the row itself: no vendor logo
+                  and no remote asset travels with this card. */}
+              <span className="ry-cli-icon" aria-hidden data-cli-icon={row.provider}>
+                {name.slice(0, 1).toUpperCase()}
+              </span>
+              <span className="ry-cli-text">
+                <span className="ry-choice-title">{name}</span>
+                <span className="ry-cli-state" data-cli-state={state}>
+                  {!row.installed
+                    ? 'Not installed'
+                    : lane
+                      ? row.ready
+                        ? 'Installed · RobotYard account signed in'
+                        : 'Installed · account not signed in'
+                      : 'Installed · not available in this version'}
+                </span>
               </span>
             </div>
           );
