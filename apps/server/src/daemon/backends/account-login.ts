@@ -32,6 +32,7 @@
  * reported as a closed code, never as the CLI's words.
  */
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { dbApi } from '../db.js';
@@ -60,7 +61,7 @@ export type LoginPrompt =
   | { kind: 'paste-code'; url: string }
   | { kind: 'device-code'; url: string; code: string };
 
-export type LoginState = 'starting' | 'waiting' | 'verifying' | 'connected' | 'failed';
+export type LoginState = 'starting' | 'waiting' | 'verifying' | 'stopping' | 'connected' | 'failed';
 
 export type LoginFailure =
   | 'expired' | 'cancelled' | 'code_rejected' | 'duplicate' | 'mismatch'
@@ -69,6 +70,7 @@ export type LoginFailure =
   | 'not_saved';
 
 export type LoginView = {
+  attemptId?: string;
   accountId: string;
   backend: string;
   state: LoginState;
@@ -161,6 +163,10 @@ type Flow = {
   done: boolean;
   /** The CLI is gone (or never started): it can no longer write the account's credential. */
   exited: boolean;
+  treeEnded: boolean;
+  checking: boolean;
+  terminal: LoginView | null;
+  lease: NodeJS.Timeout | null;
   /** Lets go of the account's sign-in hold; idempotent. */
   release: () => void;
 };
@@ -174,6 +180,8 @@ export type LoginOptions = {
   promptTimeoutMs: number;
   /** How long a finished flow stays readable for the poller. */
   retainMs: number;
+  /** How long an issued attempt may start, on the daemon's own clock. */
+  startWindowMs: number;
   /** Removes a staging directory (swapped by tests to simulate a locked one). */
   removeDir: (dir: string) => void;
   /** Runs a CLI command to the end and returns its stdout (identity probes). */
@@ -188,8 +196,11 @@ export type LoginOptions = {
 };
 
 const OUTPUT_CAP = 64 * 1024;
-/** A CLI that ignores even SIGKILL must not keep its account held until the daemon stops. */
-const RELEASE_GRACE_MS = 15_000;
+const LEASE_MS = 20_000;
+/** Issued attempts one initiator may hold on one account before the oldest is retired. */
+const ISSUED_PER_INITIATOR = 4;
+export const LOGIN_ATTEMPT_ID = /^\d{13}\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export type LoginCancellation = { attemptId: string; outcome: 'stopping' | 'stopped' | 'connected' | 'unknown' };
 // A provider that says nothing about it: a code is short-lived.
 const DEFAULT_TTL_MS = 10 * 60_000;
 
@@ -212,11 +223,12 @@ function defaultRun(cmd: string, args: string[], env: NodeJS.ProcessEnv, timeout
 }
 
 let options: LoginOptions = {
-  spawn: (cmd, args, opts) => getHost().spawn(cmd, args, { ...opts, stdio: ['pipe', 'pipe', 'pipe'] }),
+  spawn: (cmd, args, opts) => getHost().spawn(cmd, args, { ...opts, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] }),
   platform: process.platform,
   ttlMs: (_backend, declared) => declared ?? DEFAULT_TTL_MS,
   promptTimeoutMs: 60_000,
   retainMs: 5 * 60_000,
+  startWindowMs: 120_000,
   removeDir: (dir) => rmSync(dir, { recursive: true, force: true }),
   run: defaultRun,
   resolveBin: (name) => { try { return getHost().bin(name); } catch { return null; } },
@@ -229,6 +241,73 @@ export function setLoginOptions(next: Partial<LoginOptions>): void {
 }
 
 const flows = new Map<string, Flow>();
+type Receipt = Pick<LoginView, 'attemptId' | 'state' | 'failure'>;
+const receipts = new Map<string, Receipt>();
+
+function receiptKey(key: string, who: LoginInitiator, attempt: string): string {
+  return JSON.stringify([key, who.userId, who.binding, attempt]);
+}
+
+/**
+ * The attempts this daemon issued and that have not started yet, per initiator.
+ * The identity comes from here and nowhere else: a browser on another machine
+ * has its own clock, so nothing it writes into an ID can say how old the
+ * attempt is (R1). Admission is membership: an ID this process never issued —
+ * one a previous daemon issued included, since its missing receipt is not
+ * proof of a stop — is never admitted.
+ */
+type Issued = { key: string; accountId: string; who: LoginInitiator; attemptId: string; timer: ReturnType<typeof setTimeout> };
+const issued = new Map<string, Issued>();
+
+function retire(entry: Issued): void {
+  clearTimeout(entry.timer);
+  issued.delete(entry.key);
+  // An issued attempt that can no longer start is a settled one: its late POST
+  // finds this receipt, and its cancel is confirmed rather than unknown.
+  remember(entry.accountId, entry.who, entry.attemptId, 'failed', 'expired');
+}
+
+/**
+ * A new attempt identity for this account and initiator, minted with the
+ * daemon's own clock. The leading digits only keep the shape the relay checks;
+ * nothing reads them. Unstarted, it is admissible for `startWindowMs` of the
+ * daemon's time, then retired.
+ */
+export function issueAccountAttempt(accountId: string, who: LoginInitiator): string {
+  const attemptId = `${Date.now()}.${randomUUID()}`;
+  const key = receiptKey(accountId, who, attemptId);
+  const mine = [...issued.values()].filter((entry) => entry.accountId === accountId && entry.who.userId === who.userId && entry.who.binding === who.binding);
+  for (const entry of mine.slice(0, Math.max(0, mine.length - ISSUED_PER_INITIATOR + 1))) retire(entry);
+  const entry: Issued = { key, accountId, who, attemptId, timer: setTimeout(() => retire(entry), options.startWindowMs) };
+  entry.timer.unref();
+  issued.set(key, entry);
+  return attemptId;
+}
+
+/** Admit an issued, unstarted attempt once: it leaves the issued set as it starts or is cancelled. */
+function admit(accountId: string, who: LoginInitiator, attempt: string): boolean {
+  const entry = issued.get(receiptKey(accountId, who, attempt));
+  if (entry === undefined) return false;
+  clearTimeout(entry.timer);
+  issued.delete(entry.key);
+  return true;
+}
+
+function remember(key: string, who: LoginInitiator, attemptId: string, state: 'connected' | 'failed', failure: LoginFailure | null): void {
+  const id = receiptKey(key, who, attemptId);
+  if (receipts.has(id)) return;
+  receipts.set(id, { attemptId, state, failure });
+  // A late POST must age out before we can forget its cancel receipt.
+  const retain = setTimeout(() => receipts.delete(id), Math.max(options.startWindowMs, options.retainMs));
+  retain.unref();
+}
+
+function renew(flow: Flow): void {
+  if (flow.done || flow.view.attemptId === undefined) return;
+  if (flow.lease !== null) clearTimeout(flow.lease);
+  flow.lease = setTimeout(() => finish(flow, 'failed', 'expired'), LEASE_MS);
+  flow.lease.unref();
+}
 
 /**
  * The environment of a login: the system whitelist, nothing of the daemon's
@@ -313,58 +392,87 @@ function snapshot(flow: Flow): LoginView {
   return { ...flow.view, prompt: flow.view.prompt ? { ...flow.view.prompt } : null };
 }
 
-function stopChild(flow: Flow): void {
+function stopChild(flow: Flow, signal: NodeJS.Signals): void {
   const child = flow.child;
-  flow.child = null;
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  // The whole tree: an orphaned codex would go on polling and could still
-  // write a live sign-in after the flow was cancelled.
-  killProcessTree(child, options.platform);
-  const hard = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 3_000);
-  hard.unref();
-}
-
-function cleanup(flow: Flow): void {
-  for (const timer of flow.timers) clearTimeout(timer);
-  flow.timers = [];
-  stopChild(flow);
-  if (!flow.inPlace) removeStaging(flow.dir);
-}
-
-/**
- * Never throws: it runs from timers and child events, where an exception
- * would take the daemon down. Windows refuses to remove the working directory
- * of a CLI still exiting; the next flow on the account, or the next boot,
- * removes what is left.
- */
-function removeStaging(dir: string): void {
-  try {
-    options.removeDir(dir);
-  } catch {
-    console.warn('[account-login] staging directory left in place, removed at the next flow or boot');
+  if (!child || flow.treeEnded) return;
+  if (options.platform === 'win32' && signal === 'SIGTERM' && child.pid !== undefined && !flow.exited) {
+    void getHost().execAsync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { timeout: 5_000, windowsHide: true })
+      .then((result) => {
+        if (result.code !== 0 || result.timedOut) return;
+        flow.treeEnded = true;
+        publishTerminal(flow);
+      }, () => { /* no process-tree proof */ });
+    return;
+  }
+  if (options.platform !== 'win32' && child.pid !== undefined && child.pid > 1) {
+    try { process.kill(-child.pid, signal); } catch { /* group already gone or not signalable */ }
+  }
+  if (!flow.exited) {
+    if (signal === 'SIGTERM') killProcessTree(child, options.platform);
+    else try { child.kill(signal); } catch { /* still unconfirmed */ }
   }
 }
 
-/** The hold ends once nothing of the flow can write the credential any more. */
-function releaseWhenSettled(flow: Flow): void {
-  if (flow.done && flow.exited) flow.release();
+function groupGone(flow: Flow): boolean {
+  if (flow.treeEnded) return true;
+  const pid = flow.child?.pid;
+  if (pid === undefined) return true;
+  // The Windows shim's root exit is not proof all its children ended.
+  if (options.platform === 'win32' || pid <= 1) return false;
+  try {
+    process.kill(-pid, 0);
+    return false;
+  } catch (error) {
+    flow.treeEnded = (error as NodeJS.ErrnoException).code === 'ESRCH';
+    return flow.treeEnded;
+  }
+}
+
+function removeStaging(dir: string): boolean {
+  try {
+    options.removeDir(dir);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function publishTerminal(flow: Flow): boolean {
+  if (flow.terminal === null || !flow.exited || flow.checking || !groupGone(flow)) return false;
+  if (!flow.inPlace && !removeStaging(flow.dir)) return false;
+  flow.view = flow.terminal;
+  flow.terminal = null;
+  flow.child = null;
+  flow.release();
+  const { attemptId, state, failure } = flow.view;
+  if (attemptId !== undefined) remember(flow.target.key, flow.initiator, attemptId, state === 'connected' ? 'connected' : 'failed', failure);
+  if (state === 'failed') console.warn(`[account-login] ${flow.view.backend} sign-in: ${failure}`);
+  const retain = setTimeout(() => {
+    if (flows.get(flow.target.key) === flow) flows.delete(flow.target.key);
+  }, options.retainMs);
+  retain.unref();
+  return true;
 }
 
 function finish(flow: Flow, state: 'connected' | 'failed', failure: LoginFailure | null, identity: string | null = null): void {
   if (flow.done) return;
   flow.done = true;
-  flow.view = { ...flow.view, state, failure, identity, prompt: null };
-  cleanup(flow);
-  releaseWhenSettled(flow);
-  if (!flow.exited) {
-    const grace = setTimeout(flow.release, RELEASE_GRACE_MS);
-    grace.unref();
-  }
-  if (state === 'failed') console.warn(`[account-login] ${flow.view.backend} account ${flow.view.accountId}: ${failure}`);
-  const retain = setTimeout(() => {
-    if (flows.get(flow.target.key) === flow) flows.delete(flow.target.key);
-  }, options.retainMs);
-  retain.unref();
+  flow.output = '';
+  flow.view = { ...flow.view, state: 'stopping', prompt: null };
+  flow.terminal = { ...flow.view, state, failure, identity };
+  for (const timer of flow.timers) clearTimeout(timer);
+  flow.timers = [];
+  if (flow.lease !== null) clearTimeout(flow.lease);
+  flow.lease = null;
+  if (publishTerminal(flow)) return;
+  stopChild(flow, 'SIGTERM');
+  if (flow.terminal === null) return;
+  const hard = setTimeout(() => {
+    if (flow.terminal === null) return;
+    stopChild(flow, 'SIGKILL');
+    publishTerminal(flow);
+  }, 3_000);
+  hard.unref();
 }
 
 function audit(initiator: LoginInitiator, action: string, row: BackendAccountRow): void {
@@ -379,11 +487,19 @@ function audit(initiator: LoginInitiator, action: string, row: BackendAccountRow
  * The CLI said it is signed in: check who as, then let the target accept it.
  */
 async function verify(flow: Flow): Promise<void> {
-  flow.view = { ...flow.view, state: 'verifying' };
-  const identity = await flow.driver.identity(flow.dir);
-  if (flow.done) return;
-  if (!identity) return finish(flow, 'failed', 'not_signed_in');
-  await flow.target.settle(flow, identity);
+  flow.view = { ...flow.view, state: 'verifying', prompt: null };
+  flow.checking = true;
+  try {
+    const identity = await flow.driver.identity(flow.dir);
+    if (flow.done) return;
+    if (!identity) return finish(flow, 'failed', 'not_signed_in');
+    await flow.target.settle(flow, identity);
+  } catch {
+    finish(flow, 'failed', 'cli_failed');
+  } finally {
+    flow.checking = false;
+    publishTerminal(flow);
+  }
 }
 
 /**
@@ -515,19 +631,35 @@ function hostTarget(backend: string): LoginTarget {
   };
 }
 
-/**
- * Starts signing `account` in. A flow already running on the account is
- * cancelled first: one CLI login per account at a time.
- */
-export function startAccountLogin(account: BackendAccountRow, initiator: LoginInitiator): LoginView {
-  return startLogin(accountTarget(account), initiator);
+/** Start once per attempt; a delayed POST cannot undo its cancel receipt. */
+export function startAccountLogin(account: BackendAccountRow, initiator: LoginInitiator): LoginView;
+export function startAccountLogin(account: BackendAccountRow, initiator: LoginInitiator, attemptId: string | undefined): LoginView | Receipt | undefined;
+export function startAccountLogin(account: BackendAccountRow, initiator: LoginInitiator, attemptId?: string): LoginView | Receipt | undefined {
+  if (attemptId !== undefined) {
+    const existing = readAccountAttempt(account.id, initiator, attemptId, false);
+    if (existing !== undefined) return existing;
+    if (!admit(account.id, initiator, attemptId)) return undefined;
+  }
+  try {
+    return startLogin(accountTarget(account), initiator, attemptId);
+  } catch (error) {
+    if (attemptId === undefined || !(error instanceof LoginFlowError)) throw error;
+    // A refusal before spawn is final for this attempt, even after the hold
+    // that refused it has gone. A replay must not start an abandoned attempt.
+    remember(account.id, initiator, attemptId, 'failed', 'unsupported');
+    return { attemptId, state: 'failed', failure: 'unsupported' };
+  }
 }
 
-function startLogin(target: LoginTarget, initiator: LoginInitiator): LoginView {
+function startLogin(target: LoginTarget, initiator: LoginInitiator, attemptId?: string): LoginView {
+  const previous = flows.get(target.key);
+  if (previous) publishTerminal(previous);
+  if (previous && previous.view.state !== 'failed' && previous.view.state !== 'connected') {
+    throw new LoginFlowError('not_waiting', 'a sign-in is still in progress');
+  }
   const resolved = driverFor(target.backend);
   if (!resolved) throw new LoginFlowError('unsupported', `backend ${target.backend} has no login flow`);
   const { driver } = resolved;
-  cancelLoginInternal(target.key);
 
   // macOS claude keeps the sign-in in a keychain entry named after the config
   // directory: signing in elsewhere and moving the files would lose it.
@@ -538,18 +670,19 @@ function startLogin(target: LoginTarget, initiator: LoginInitiator): LoginView {
     dir = target.dir();
   } else {
     dir = target.stagingDir();
-    removeStaging(dir);
+    if (!removeStaging(dir)) throw new LoginFlowError('not_waiting', 'sign-in cleanup could not be confirmed');
     ensurePrivateDir(LOGIN_STAGING_DIR, options.platform);
     ensurePrivateDir(dir, options.platform);
   }
   const startedAt = Date.now();
   const flow: Flow = {
     view: {
+      ...(attemptId === undefined ? {} : { attemptId }),
       accountId: target.id, backend: target.backend, state: 'starting', prompt: null, failure: null,
       identity: null, codeSent: false, startedAt, expiresAt: startedAt + ttlMs,
     },
     initiator, target, driver, dir, inPlace, child: null, output: '', timers: [], done: false,
-    exited: false, release: target.hold(),
+    exited: false, treeEnded: false, checking: false, terminal: null, lease: null, release: target.hold(),
   };
   flows.set(target.key, flow);
 
@@ -564,11 +697,12 @@ function startLogin(target: LoginTarget, initiator: LoginInitiator): LoginView {
   }
   flow.child = child;
   const onData = (chunk: Buffer | string) => {
-    if (flow.done || flow.output.length >= OUTPUT_CAP) return;
-    flow.output += chunk.toString();
-    if (!flow.view.prompt) {
-      const prompt = driver.parse(flow.output);
-      if (prompt) flow.view = { ...flow.view, prompt, state: 'waiting' };
+    if (flow.done || flow.view.state !== 'starting' || flow.output.length >= OUTPUT_CAP) return;
+    flow.output += chunk.toString().slice(0, OUTPUT_CAP - flow.output.length);
+    const prompt = driver.parse(flow.output);
+    if (prompt) {
+      flow.output = '';
+      flow.view = { ...flow.view, prompt, state: 'waiting' };
     }
   };
   child.stdout?.on('data', onData);
@@ -578,27 +712,34 @@ function startLogin(target: LoginTarget, initiator: LoginInitiator): LoginView {
     // `error` without a process (ENOENT) is never followed by `exit`.
     if (child.pid === undefined) flow.exited = true;
     finish(flow, 'failed', err.code === 'ENOENT' ? 'cli_missing' : 'cli_failed');
-    releaseWhenSettled(flow);
+    publishTerminal(flow);
   });
   child.on('exit', (code) => {
     flow.exited = true;
-    releaseWhenSettled(flow);
-    if (flow.done) return;
-    flow.child = null;
-    // A 0 without a pasted code is a sign-in that completed through the CLI's
-    // own local callback (the person was on the daemon's machine).
-    if (code === 0) {
-      // `finish` never throws (`removeStaging`), so this catch cannot reject.
-    void verify(flow).catch(() => finish(flow, 'failed', 'cli_failed'));
+    flow.output = '';
+    if (flow.done) { publishTerminal(flow); return; }
+    // Windows completes a normal run on closed stdio, not a shim root's exit.
+    // Cancellation instead needs taskkill's proof; a killed shim can close
+    // these pipes even if its provider CLI remained running.
+    if (options.platform === 'win32' && child.pid !== undefined) return;
+    if (code === 0 && groupGone(flow)) {
+      void verify(flow);
       return;
     }
     finish(flow, 'failed', flow.view.codeSent ? 'code_rejected' : 'cli_failed');
   });
+  child.on('close', (code) => {
+    if (options.platform !== 'win32' || !flow.exited || flow.done || child.pid === undefined) return;
+    flow.treeEnded = true;
+    if (code === 0) void verify(flow);
+    else finish(flow, 'failed', flow.view.codeSent ? 'code_rejected' : 'cli_failed');
+  });
   const expire = setTimeout(() => finish(flow, 'failed', 'expired'), ttlMs);
-  const promptGuard = setTimeout(() => { if (!flow.view.prompt) finish(flow, 'failed', 'cli_failed'); }, options.promptTimeoutMs);
+  const promptGuard = setTimeout(() => { if (flow.view.state === 'starting') finish(flow, 'failed', 'cli_failed'); }, options.promptTimeoutMs);
   expire.unref();
   promptGuard.unref();
   flow.timers.push(expire, promptGuard);
+  renew(flow);
   target.started(initiator);
   return snapshot(flow);
 }
@@ -613,6 +754,35 @@ function owned(key: string, initiator: LoginInitiator): Flow | undefined {
 export function getAccountLogin(accountId: string, initiator: LoginInitiator): LoginView | undefined {
   const flow = owned(accountId, initiator);
   return flow ? snapshot(flow) : undefined;
+}
+
+export function readAccountAttempt(accountId: string, who: LoginInitiator, attemptId: string, refresh = true) {
+  const flow = owned(accountId, who);
+  if (flow?.view.attemptId === attemptId) {
+    publishTerminal(flow);
+    if (refresh) renew(flow);
+    return snapshot(flow);
+  }
+  return receipts.get(receiptKey(accountId, who, attemptId));
+}
+
+export function cancelAccountAttempt(accountId: string, who: LoginInitiator, attemptId: string): LoginCancellation {
+  const flow = owned(accountId, who);
+  if (flow?.view.attemptId === attemptId) {
+    finish(flow, 'failed', 'cancelled');
+    publishTerminal(flow);
+    return {
+      attemptId,
+      outcome: flow.view.state === 'connected' ? 'connected' : flow.view.state === 'failed' ? 'stopped' : 'stopping',
+    };
+  }
+  const prior = receipts.get(receiptKey(accountId, who, attemptId));
+  if (prior) return { attemptId, outcome: prior.state === 'connected' ? 'connected' : 'stopped' };
+  if (flows.get(accountId)?.view.attemptId === attemptId || !admit(accountId, who, attemptId)) return { attemptId, outcome: 'unknown' };
+  // A cancel that arrives before the matching POST prevents that POST from
+  // spawning. A miss on GET, by contrast, says nothing about a delayed POST.
+  remember(accountId, who, attemptId, 'failed', 'cancelled');
+  return { attemptId, outcome: 'stopped' };
 }
 
 // Printable ASCII without blanks: the code goes to the CLI's stdin, never to a
@@ -665,15 +835,19 @@ export function cancelAccountLogin(accountId: string, initiator: LoginInitiator)
 }
 
 /** Stops whatever flow runs on the account (account deleted, new flow). */
-export function cancelAccountLoginInternal(accountId: string): void {
+export function cancelAccountLoginInternal(accountId: string): boolean {
   cancelLoginInternal(accountId);
+  const flow = flows.get(accountId);
+  if (flow?.terminal) return false;
+  flows.delete(accountId);
+  return true;
 }
 
 function cancelLoginInternal(key: string): void {
   const flow = flows.get(key);
   if (!flow) return;
   finish(flow, 'failed', 'cancelled');
-  flows.delete(key);
+  publishTerminal(flow);
 }
 
 /** Staging left by a daemon that stopped mid-flow: never a live sign-in. */
@@ -684,6 +858,10 @@ export function purgeLoginStaging(): void {
 /** Tests only. */
 export function resetAccountLogins(): void {
   for (const key of [...flows.keys()]) cancelLoginInternal(key);
+  flows.clear();
+  receipts.clear();
+  for (const entry of issued.values()) clearTimeout(entry.timer);
+  issued.clear();
 }
 
 /* ── The host's own sign-in, kept by Timon ──────────────────────────────── */

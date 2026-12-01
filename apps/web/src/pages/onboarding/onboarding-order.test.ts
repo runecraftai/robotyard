@@ -1,46 +1,65 @@
 import { describe, expect, it } from 'vitest';
 
-import { firstOnboardingStep } from './onboarding-order.ts';
+import type { ServiceStatus } from '@robotyard/contracts';
+
+import { firstOnboardingStep, progressDots } from './onboarding-order.ts';
+
+const registered: ServiceStatus = {
+  ok: true,
+  installed: true,
+  offSession: false,
+  lingering: false,
+  sessionMode: 'session',
+  sessionModeSupported: true,
+  foreign: false,
+  reason: null,
+};
+
+const step = (over: Partial<Parameters<typeof firstOnboardingStep>[0]> = {}) =>
+  firstOnboardingStep({ signedIn: true, needsSetup: false, serviceInstalled: false, servicePending: false, ...over });
 
 /**
- * The Commander's decision of 2026-11-29 (D1=O1) settles the first run's order:
- * the local account comes BEFORE the service choice, because the Surface makes
- * `install-service` the signed-in action. The old order offered the service
- * first, and a fresh owner's every click was refused with `401`/`409`.
+ * The Commander's D1=O1 of 2026-11-29: account before the service question, and
+ * only a real, enabled unit skips it.
  */
-const seen = (over: Partial<Parameters<typeof firstOnboardingStep>[0]> = {}) =>
-  firstOnboardingStep({ signedIn: false, needsSetup: true, serviceInstalled: false, servicePending: false, ...over });
-
-describe('the first run’s amended order', () => {
-  it('lands a fresh home with zero users on the account, never on the service step', () => {
-    expect(seen()).toBe('account');
-    expect(seen({ servicePending: true })).toBe('account');
-    expect(seen({ serviceInstalled: true })).toBe('account');
+describe('the first run\'s order', () => {
+  it('sends a fresh home to the account and a returning one to the sign-in', () => {
+    expect(step({ signedIn: false, needsSetup: true })).toBe('account');
+    expect(step({ signedIn: false, needsSetup: false })).toBe('sign-in');
+    // A session never sees the account: first-admin signup is not for it.
+    expect(step({ signedIn: true, needsSetup: true })).not.toBe('account');
   });
 
-  it('cannot reach the service step before a session exists', () => {
-    for (const needsSetup of [true, false]) {
-      for (const serviceInstalled of [true, false]) {
-        for (const servicePending of [true, false]) {
-          expect(seen({ needsSetup, serviceInstalled, servicePending })).not.toBe('service');
-        }
-      }
-    }
+  it('asks for the service only after the account exists', () => {
+    expect(step()).toBe('service');
+    expect(step({ servicePending: true })).toBe('checking');
   });
 
-  it('meets the service choice only once the session exists', () => {
-    expect(seen({ signedIn: true, needsSetup: false })).toBe('service');
+  it('skips the choice for a registered, enabled unit — and only then', () => {
+    expect(step({ service: registered })).toBe('ready');
+    expect(step({ service: { ...registered, installed: false } })).toBe('service');
+    expect(step({ service: { ...registered, offSession: null } })).toBe('service');
+    // A lingering unit is not the logged-in choice: the machine did not honour it.
+    expect(step({ service: { ...registered, offSession: true, lingering: true } })).toBe('service');
+    // Another installation's unit is not this machine's evidence either.
+    expect(step({ service: { ...registered, installed: false, foreign: true } })).toBe('service');
+    expect(step({ serviceInstalled: true })).toBe('ready');
   });
 
-  it('waits for the daemon’s answer before it picks the step', () => {
-    expect(seen({ signedIn: true, servicePending: true })).toBe('checking');
+  it('never re-asks a first-run question of an already configured owner', () => {
+    // Durable configuration first: a fresh cache or a re-login must not land on
+    // Background because today's service read came back empty (door 3).
+    expect(step({ configured: true })).toBe('ready');
+    expect(step({ configured: true, servicePending: true })).toBe('ready');
+    expect(step({ configuredPending: true })).toBe('checking');
+    // An unfinished run still meets the open step.
+    expect(step({ configured: false })).toBe('service');
   });
 
-  it('moves on to the provider only when the unit is registered for this home', () => {
-    expect(seen({ signedIn: true, serviceInstalled: true, servicePending: true })).toBe('ready');
-  });
-
-  it('sends an installation with an account and no session to the sign-in, not the account', () => {
-    expect(seen({ needsSetup: false })).toBe('sign-in');
+  it('shows four dots on the dotted steps and none on the splash', () => {
+    expect(progressDots('splash')).toBeNull();
+    expect(progressDots('account')).toEqual(['current', 'todo', 'todo', 'todo']);
+    expect(progressDots('provider')).toEqual(['done', 'done', 'current', 'todo']);
+    expect(progressDots('profile')).toEqual(['done', 'done', 'done', 'current']);
   });
 });

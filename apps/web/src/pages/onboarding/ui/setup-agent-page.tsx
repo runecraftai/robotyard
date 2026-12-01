@@ -2,9 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate } from '@tanstack/react-router';
 
 import { sessionQuery } from '../../session/index.ts';
-import { capabilitiesQuery, mainAgentQuery } from '../index.ts';
+import { capabilitiesQuery, mainAgentQuery, onboardingProfileQuery } from '../index.ts';
+import { sheetEntry } from '../onboarding-profile.ts';
 
 import { AgentStep } from './agent-step.tsx';
+import { ReadFailure } from './onboarding-page.tsx';
 
 /**
  * `/setup/agent` — Timon's fallback and recovery for the same main seat: the
@@ -22,6 +24,7 @@ export function SetupAgentPage() {
   const signedIn = session.data?.user != null;
   const capabilities = useQuery(capabilitiesQuery(signedIn));
   const main = useQuery(mainAgentQuery(signedIn));
+  const profile = useQuery(onboardingProfileQuery(signedIn));
   if (session.isPending || session.data === undefined) {
     return (
       <section className="ry-column" aria-busy="true">
@@ -58,5 +61,26 @@ export function SetupAgentPage() {
       </section>
     );
   }
-  return <AgentStep mode="recovery" onDone={() => void navigate({ to: '/bots' })} />;
+  // The recommendation comes from the saved profile: waiting for that read is
+  // what keeps a configured owner from landing on Templates by default. A read
+  // that FAILED is not one still loading: queries do not retry by themselves
+  // (`main.tsx`), so it is said, with its own retry (criterion 32).
+  const entry = sheetEntry({ answer: profile.data, failed: profile.isError });
+  if (entry.kind === 'error') {
+    return <ReadFailure what="profile" retrying={profile.isFetching} onRetry={() => void profile.refetch()} />;
+  }
+  if (entry.kind === 'loading') {
+    return (
+      <section className="ry-column" aria-busy="true">
+        <p className="ry-loading">Loading your profile…</p>
+      </section>
+    );
+  }
+  return (
+    <AgentStep
+      mode="recovery"
+      recommendedView={entry.view}
+      onDone={() => void navigate({ to: '/bots' })}
+    />
+  );
 }

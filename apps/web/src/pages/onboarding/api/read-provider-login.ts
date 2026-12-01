@@ -1,8 +1,9 @@
 import { request } from '../../../shared/api/index.ts';
 
-import type { LoginAnswer } from './start-provider-login.ts';
+import { checkLoginAnswer, loginPath, type LoginAnswer, type LoginAttempt } from './start-provider-login.ts';
 
-/** The sign-in in progress on this account, as the daemon sees it. */
-export function readProviderLogin(accountId: string, signal?: AbortSignal): Promise<LoginAnswer> {
-  return request<LoginAnswer>(`/api/backends/accounts/${encodeURIComponent(accountId)}/login`, { signal });
+/** The prompt has exactly one reader: the mounted attempt, not a query cache. */
+export async function readProviderLogin(attempt: LoginAttempt, signal: AbortSignal) {
+  const answer = await request<LoginAnswer>(loginPath(attempt), { signal });
+  return checkLoginAnswer(answer, attempt.attemptId);
 }

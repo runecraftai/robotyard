@@ -1,30 +1,44 @@
 import { describe, expect, it } from 'vitest';
 
-import { accountDraftProblem, accountNameFrom, looksLikeEmail } from './account-draft.ts';
+import {
+  accountDraftProblem,
+  accountDraftReady,
+  accountNameFrom,
+  emptyAccountDraft,
+  looksLikeEmail,
+  MIN_PASSWORD,
+} from './account-draft.ts';
 
-describe('the account form', () => {
-  it('refuses seven characters and passes eight', () => {
-    expect(accountDraftProblem('seven77', 'seven77')).toBe('short');
-    expect(accountDraftProblem('eight888', 'eight888')).toBeNull();
-  });
-
-  it('refuses two different entries and keeps the refusal while the second is shorter', () => {
-    expect(accountDraftProblem('eight888', 'eight889')).toBe('mismatch');
-    expect(accountDraftProblem('eight888', 'eigh')).toBe('mismatch');
-  });
-
-  it('says nothing before anything is typed, and refuses an empty confirmation', () => {
+describe("the account form's rules", () => {
+  it('shows nothing under untouched fields', () => {
     expect(accountDraftProblem('', '')).toBeNull();
-    expect(accountDraftProblem('eight888', '')).toBe('mismatch');
   });
 
-  it('takes the address own name when the first name is blank', () => {
-    expect(accountNameFrom('   ', 'owner@example.com')).toBe('owner');
-    expect(accountNameFrom('Ada', 'owner@example.com')).toBe('Ada');
+  it('refuses a short password and a mismatch, as the source does', () => {
+    expect(accountDraftProblem('1234567', '1234567')).toBe('short');
+    expect(MIN_PASSWORD).toBe(8);
+    expect(accountDraftProblem('12345678', '12345678')).toBeNull();
+    expect(accountDraftProblem('12345678', '123456789')).toBe('mismatch');
+    expect(accountDraftProblem('12345678', '')).toBe('mismatch');
   });
 
-  it('recognises the addresses the daemon accepts', () => {
-    expect(looksLikeEmail('owner@example.com')).toBe(true);
-    expect(looksLikeEmail('not-an-address')).toBe(false);
+  it("falls back to the address's own name when the first name is blank", () => {
+    expect(accountNameFrom('', 'ada@example.com')).toBe('ada');
+    expect(accountNameFrom('   ', 'ada@example.com')).toBe('ada');
+    expect(accountNameFrom('Grace', 'ada@example.com')).toBe('Grace');
+    expect(accountNameFrom('', 'no-at')).toBe('no-at');
+  });
+
+  it('accepts a plausible address only', () => {
+    expect(looksLikeEmail('ada@example.com')).toBe(true);
+    expect(looksLikeEmail('ada@example')).toBe(false);
+    expect(looksLikeEmail('ada example@x.y')).toBe(false);
+  });
+
+  it('keeps the conditional local proof conditional', () => {
+    const draft = { ...emptyAccountDraft(), email: 'ada@example.com', password: '12345678', confirm: '12345678' };
+    expect(accountDraftReady(draft, false)).toBe(true);
+    expect(accountDraftReady(draft, true)).toBe(false);
+    expect(accountDraftReady({ ...draft, setupToken: 'tok' }, true)).toBe(true);
   });
 });

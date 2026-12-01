@@ -21,6 +21,8 @@
  * - grant: the superadmin only.
  * - sign in (`/login`): like manage, from a browser session only. The flow is
  *   bound to that session: another session, even the same user's, gets 404.
+ *   The attempt's identity is issued here (`POST /login/attempt`), never minted
+ *   by the browser: the daemon's clock alone decides how long it may start.
  *   The pasted code travels in the body, never in the URL, and is never
  *   echoed back nor logged.
  */
@@ -37,13 +39,15 @@ import {
   revokeBackendAccountGrant, setBackendAccountStatus, type BackendAccountRow,
 } from '../../backends/accounts.js';
 import { backendTakesAccounts, profileServes } from '../../backends/registry.js';
-import { isSelectedProvider } from '@robotyard/contracts';
+import { SELECTED_PROVIDER, isSelectedProvider } from '@robotyard/contracts';
+import { launchLaneRecorded } from '../../backends/launch-lane.js';
 import type { SecretTarget } from '../../secrets/resolve.js';
 import { clearBackendCooldown, isBackendCoolingDown } from '../../backend-fallback.js';
 import { backendCatalog, tryDefaultBackendName } from '../../backends/index.js';
 import { productModelBrands } from '../../backends/builtin-declarations.js';
 import {
-  LoginFlowError, cancelAccountLogin, cancelAccountLoginInternal, getAccountLogin, startAccountLogin,
+  LOGIN_ATTEMPT_ID, LoginFlowError, cancelAccountAttempt, cancelAccountLogin, cancelAccountLoginInternal,
+  getAccountLogin, issueAccountAttempt, readAccountAttempt, startAccountLogin,
   submitAccountLoginCode, type LoginInitiator,
 } from '../../backends/account-login.js';
 import { SESSION_COOKIE, hashSessionToken, readCookie } from '../../users/session.js';
@@ -67,6 +71,7 @@ const PatchBody = z.object({
 }).strict().refine((body) => body.name !== undefined || body.status !== undefined, { message: 'nothing to change' });
 const GrantsBody = z.object({ userIds: z.array(z.string().min(1).max(128)).max(500) }).strict();
 const LoginBody = z.object({}).strict();
+const AttemptId = z.string().regex(LOGIN_ATTEMPT_ID);
 /** One line: a line break would feed the CLI's next prompt. */
 const CodeBody = z.object({
   code: z.string().min(1).max(4096).refine((value) => !/[\r\n]/.test(value), { message: 'one line only' }),
@@ -111,10 +116,26 @@ function manager(req: Request, res: Response): DbViewer | null {
   return viewer;
 }
 
+/**
+ * Whether this request is the composed RobotYard browser: a session request on a
+ * daemon whose composition recorded the one provider lane. Only then does the
+ * owned-account scope bind; the inherited CLI, plugin and mission callers keep
+ * their own rules.
+ */
+function composedBrowser(req: Request): boolean {
+  return launchLaneRecorded() && req.auth?.kind === 'session';
+}
+
 /** The account if the viewer may manage it (its owner, or the superadmin). */
 function managed(req: Request, viewer: DbViewer, id: string, res: Response): BackendAccountRow | null {
   const row = getBackendAccountFor(viewer, id);
   if (!row) {
+    res.status(404).json(apiError('account_unknown', 'unknown account'));
+    return null;
+  }
+  // The browser's one account is the caller's OWN, selected-provider account:
+  // an instance account or a grant is not a second door into someone's seat.
+  if (composedBrowser(req) && (row.owner_user_id !== viewer.id || !isSelectedProvider(row.backend))) {
     res.status(404).json(apiError('account_unknown', 'unknown account'));
     return null;
   }
@@ -155,11 +176,18 @@ export function registerAccountRoutes(router: Router): void {
     const viewer = viewerFromRequest(req);
     if (!viewer) return void res.status(401).json({ error: 'unauthorized' });
     // At the `accounts` level, one's own: an account granted by the superadmin is used, not shown here.
-    const rows = listBackendAccountsFor(viewer).filter((row) => access === 'full' || row.owner_user_id === viewer.id);
+    const visible = listBackendAccountsFor(viewer).filter((row) => access === 'full' || row.owner_user_id === viewer.id);
+    // The browser lane lists only the caller's own selected-provider account.
+    const rows = composedBrowser(req)
+      ? visible.filter((row) => row.owner_user_id === viewer.id && isSelectedProvider(row.backend))
+      : visible;
     res.json({
       accounts: rows.map((row) => publicAccount(row, viewer)),
-      // Where an account can be added: the UI offers these, never a guess.
-      backends: backendCatalog().filter((entry) => !entry.account && backendTakesAccounts(entry.id)).map((entry) => entry.id),
+      // Where an account can be added: the UI offers these, never a guess. In the
+      // composed browser that is exactly the one lane.
+      backends: composedBrowser(req)
+        ? [SELECTED_PROVIDER]
+        : backendCatalog().filter((entry) => !entry.account && backendTakesAccounts(entry.id)).map((entry) => entry.id),
     });
   });
 
@@ -168,6 +196,9 @@ export function registerAccountRoutes(router: Router): void {
     if (!viewer) return;
     const parsed = CreateBody.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
+    if (composedBrowser(req) && !isSelectedProvider(parsed.data.backend)) {
+      return void res.status(400).json(apiError('invalid_fields', `the browser offers only ${SELECTED_PROVIDER}`));
+    }
     const owner = parsed.data.ownerUserId === undefined ? viewer.id : parsed.data.ownerUserId;
     if (!viewer.isSuperadmin && owner !== viewer.id) {
       return void forbidden(req, res, { kind: 'operator', reason: 'only the superadmin adds an account for someone else or for the instance' });
@@ -222,11 +253,22 @@ export function registerAccountRoutes(router: Router): void {
     if (!viewer) return;
     const row = managed(req, viewer, String(req.params['id'] ?? ''), res);
     if (!row) return;
-    cancelAccountLoginInternal(row.id);
+    if (!cancelAccountLoginInternal(row.id)) return void res.status(409).json(apiError('signin_refused', 'sign-in cleanup could not be confirmed'));
     deleteBackendAccount(row.id);
     clearBackendCooldown(accountInstance(row));
     auditRequest(req, 'backend_account.delete', accountInstance(row));
     res.json({ ok: true });
+  });
+
+  router.post('/api/backends/accounts/:id/login/attempt', (req, res) => {
+    const who = loginInitiator(req, res);
+    if (!who) return;
+    const row = managed(req, who.viewer, String(req.params['id'] ?? ''), res);
+    if (!row) return;
+    const parsed = LoginBody.safeParse(req.body ?? {});
+    if (!parsed.success) return invalid(res, parsed.error);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({ attempt: { attemptId: issueAccountAttempt(row.id, who.initiator) } });
   });
 
   router.post('/api/backends/accounts/:id/login', (req, res) => {
@@ -236,18 +278,40 @@ export function registerAccountRoutes(router: Router): void {
     if (!row) return;
     const parsed = LoginBody.safeParse(req.body ?? {});
     if (!parsed.success) return invalid(res, parsed.error);
+    const attempt = AttemptId.safeParse(req.query['attemptId']);
+    if (!attempt.success && (req.query['attemptId'] !== undefined || composedBrowser(req))) return invalid(res, attempt.error);
+    res.setHeader('Cache-Control', 'no-store');
     try {
-      res.status(202).json({ login: startAccountLogin(row, who.initiator) });
+      const login = startAccountLogin(row, who.initiator, attempt.data);
+      res.status(202).json({ login: attempt.success ? { attemptId: attempt.data, state: 'unknown', ...login, prompt: null, identity: null } : login });
     } catch (error) {
-      if (error instanceof LoginFlowError) return void res.status(400).json(apiError('signin_refused', error.message, { detail: error.message }));
+      if (error instanceof LoginFlowError) {
+        return void res.status(400).json(apiError('signin_refused', 'The sign-in could not be started.'));
+      }
       throw error;
     }
   });
 
+  /** A read/cancel/code on the browser lane must name the caller's own account. */
+  function ownBrowserAccount(req: Request, viewer: DbViewer, id: string): boolean {
+    if (!composedBrowser(req)) return true;
+    const row = getBackendAccountFor(viewer, id);
+    return row !== undefined && row.owner_user_id === viewer.id && isSelectedProvider(row.backend);
+  }
+
   router.get('/api/backends/accounts/:id/login', (req, res) => {
     const who = loginInitiator(req, res);
     if (!who) return;
-    const login = getAccountLogin(String(req.params['id'] ?? ''), who.initiator);
+    if (!ownBrowserAccount(req, who.viewer, String(req.params['id'] ?? ''))) return void res.status(404).json(apiError('account_unknown', 'unknown account'));
+    const id = String(req.params['id'] ?? '');
+    const attempt = AttemptId.safeParse(req.query['attemptId']);
+    if (!attempt.success && (req.query['attemptId'] !== undefined || composedBrowser(req))) return invalid(res, attempt.error);
+    res.setHeader('Cache-Control', 'no-store');
+    if (attempt.success) {
+      const login = readAccountAttempt(id, who.initiator, attempt.data);
+      return void res.json({ login: login ?? { attemptId: attempt.data, state: 'unknown' } });
+    }
+    const login = getAccountLogin(id, who.initiator);
     if (!login) return void res.status(404).json(apiError('signin_not_in_progress', 'no sign-in in progress'));
     res.json({ login });
   });
@@ -255,6 +319,8 @@ export function registerAccountRoutes(router: Router): void {
   router.post('/api/backends/accounts/:id/login/code', (req, res) => {
     const who = loginInitiator(req, res);
     if (!who) return;
+    if (!ownBrowserAccount(req, who.viewer, String(req.params['id'] ?? ''))) return void res.status(404).json(apiError('account_unknown', 'unknown account'));
+    if (composedBrowser(req)) return void res.status(400).json(apiError('signin_refused', 'this sign-in does not accept pasted codes'));
     const parsed = CodeBody.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
     try {
@@ -270,7 +336,16 @@ export function registerAccountRoutes(router: Router): void {
   router.delete('/api/backends/accounts/:id/login', (req, res) => {
     const who = loginInitiator(req, res);
     if (!who) return;
-    const login = cancelAccountLogin(String(req.params['id'] ?? ''), who.initiator);
+    if (!ownBrowserAccount(req, who.viewer, String(req.params['id'] ?? ''))) return void res.status(404).json(apiError('account_unknown', 'unknown account'));
+    const id = String(req.params['id'] ?? '');
+    const attempt = AttemptId.safeParse(req.query['attemptId']);
+    if (!attempt.success && (req.query['attemptId'] !== undefined || composedBrowser(req))) return invalid(res, attempt.error);
+    res.setHeader('Cache-Control', 'no-store');
+    if (attempt.success) {
+      if (!managed(req, who.viewer, id, res)) return;
+      return void res.json({ cancellation: cancelAccountAttempt(id, who.initiator, attempt.data) });
+    }
+    const login = cancelAccountLogin(id, who.initiator);
     if (!login) return void res.status(404).json(apiError('signin_not_in_progress', 'no sign-in in progress'));
     res.json({ login });
   });
@@ -301,7 +376,20 @@ export function registerAccountRoutes(router: Router): void {
  * fresh install before its first account), no account at all.
  */
 export function catalogFor(req: Request) {
-  return catalogForViewer(viewerFromRequest(req), catalogTarget(req));
+  const viewer = viewerFromRequest(req);
+  const catalog = catalogForViewer(viewer, catalogTarget(req));
+  // The composed browser sees the caller's own selected-provider account only:
+  // no instance row, no grant and no bare host backend is an alternative runtime.
+  if (!composedBrowser(req) || viewer === null) return catalog;
+  const own = new Set(
+    listBackendAccountsFor(viewer)
+      .filter((row) => row.owner_user_id === viewer.id && isSelectedProvider(row.backend))
+      .map((row) => row.id),
+  );
+  return {
+    ...catalog,
+    backends: catalog.backends.filter((entry) => entry.account !== undefined && own.has(entry.account.id) && isSelectedProvider(entry.id)),
+  };
 }
 
 /** `?project=<slug>&agent=<name>`: the mission the picker is for. Absent, or

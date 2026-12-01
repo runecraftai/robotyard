@@ -8,8 +8,14 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      ROBOTYARD_SOURCE_ARCHIVE: ${{ vars.ROBOTYARD_SOURCE_ARCHIVE }}
+      ROBOTYARD_SOURCE_ARCHIVE_SHA256: ${{ vars.ROBOTYARD_SOURCE_ARCHIVE_SHA256 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The provenance gate diffs against the base branch, so it needs history.
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -23,6 +29,17 @@ jobs:
 
       - name: lint
         run: bun run lint
+
+      # The gate must actually reject, for the reason it claims: a reached but
+      # unlisted source, a missing local edge, a bundler `new URL` asset, an
+      # unlisted or missing stylesheet asset, a source pin that is not the frozen
+      # one, a delta whose text no longer matches its approved source, a source
+      # digest the origin record does not agree with, a placeholder digest and an
+      # approved target whose bytes moved. Each control asserts the message, not
+      # merely a non-zero exit, including a missing archive when it isn't
+      # provisioned. The full positive check below still requires the archive.
+      - name: provenance allowlist fails closed
+        run: bash tools/source-provenance/controls.sh
 
       - name: prepare server tests
         run: bun run --cwd apps/server build
@@ -43,6 +60,15 @@ jobs:
 
       - name: boundary
         run: bun run boundary
+
+      # External source bytes and their independently pinned archive are required.
+      - name: provenance allowlist (positive check; skipped when no source archive is provisioned)
+        if: ${{ vars.ROBOTYARD_SOURCE_ARCHIVE_ENABLED == 'true' }}
+        run: node tools/source-provenance/check.mjs --base "origin/$GITHUB_BASE_REF"
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref || 'main' }}
+          ROBOTYARD_SOURCE_ARCHIVE: ${{ secrets.ROBOTYARD_SOURCE_ARCHIVE }}
+          ROBOTYARD_SOURCE_ARCHIVE_SHA256: ${{ secrets.ROBOTYARD_SOURCE_ARCHIVE_SHA256 }}
 
   # Sonda do plano: prova se node-pty carrega sob o Bun no Windows.
   # Enquanto falhar, apenas o processo de terminal fica em Node no Windows.

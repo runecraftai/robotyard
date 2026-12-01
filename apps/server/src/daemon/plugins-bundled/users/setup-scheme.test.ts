@@ -52,6 +52,21 @@ test('the onboarding scheme becomes the account preference and the install appea
   const owner = dbApi.listUsers()[0]!;
   assert.equal(dbApi.userPrefsGet(owner.id).scheme, 'light');
   assert.equal(readAppearance(), 'light');
+
+  // The answer the browser consumes next: the session's own prefs row, and no
+  // emailed verification on this local install.
+  const cookie = r.headers.getSetCookie()
+    .map((line) => line.split(';')[0] ?? '')
+    .filter((line) => line.startsWith('timon_session='))
+    .join('; ');
+  assert.ok(cookie.startsWith('timon_session='), 'the setup answered with the session cookie');
+  const me = await fetch(`${base}/api/auth/me`, { headers: { cookie } });
+  assert.equal(me.status, 200);
+  const body = await me.json() as { user: { id: string } | null; prefs: { scheme?: string }; setupRequiresEmailCode: boolean; needsSetup: boolean };
+  assert.equal(body.user?.id, owner.id);
+  assert.equal(body.prefs.scheme, 'light');
+  assert.equal(body.setupRequiresEmailCode, false);
+  assert.equal(body.needsSetup, false);
 });
 
 test('an install older than the file records its account scheme at boot', async () => {

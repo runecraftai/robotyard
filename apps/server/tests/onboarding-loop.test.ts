@@ -316,7 +316,11 @@ test('the first owner creates the local account through the relay, signed in at 
   const me = await browser('/api/auth/me', { cookie });
   const body = me.body as MeResponse;
   assert.equal(body.user?.email, EMAIL);
-  assert.equal(entryRedirect(body, '/'), '/bots');
+  // Signed in at once, and the root is no longer a bare `/bots`: the seat-aware
+  // landing decides between the welcome and the recommended Sheet from `firstRun`
+  // and the seat's own marker (criterion 32), so this door answers nothing and
+  // the page above it reads those two facts.
+  assert.equal(entryRedirect(body, '/'), null);
 });
 
 test('a second tab shares the same session and finds the same account', async () => {
@@ -371,14 +375,17 @@ test('the gateway refuses an unlisted API path and a wrong method on a listed on
 test('the provider card is not ready without a RobotYard account, whatever the machine offers', async () => {
   const accounts = await browser('/api/backends/accounts', { cookie });
   const catalog = await browser('/api/backends/catalog', { cookie });
+  const inventory = await browser('/api/host/provider-clis', { cookie });
 
   assert.equal(accounts.status, 200);
   const listed = accounts.body as { accounts: ProviderAccount[] };
   assert.deepEqual(listed.accounts, []);
   const models = (catalog.body as { backends: { models: unknown[] }[] }).backends;
-  // The projected catalogue the browser reads, passed straight to the card: no
-  // account means no readiness, whatever the machine has installed.
-  assert.equal(providerReadiness({ accounts: listed.accounts, catalog: models }).kind, 'no-account');
+  // The projected catalogue and the projected inventory the browser reads, passed
+  // straight to the card: no account means no readiness, whatever the machine has
+  // installed and whichever tool the daemon resolves on its own PATH.
+  const tools = inventory.body as Parameters<typeof providerReadiness>[0]['inventory'];
+  assert.equal(providerReadiness({ accounts: listed.accounts, catalog: models, inventory: tools }).kind, 'no-account');
 });
 
 test('the configuration write lands on the fresh home, and the seat is not configured yet', async () => {
@@ -606,6 +613,38 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
   const home = join(scratch, 'home');
   mkdirSync(fakeUser);
   mkdirSync(join(scratch, 'workspace'));
+  // The supervisor stand-ins (the verification harness's): they record what the
+  // daemon asks of systemd and touch nothing on the host. The unit is absent
+  // until `enable` is asked for, then reads back the written unit's identity.
+  const fakebin = join(scratch, 'fakebin');
+  mkdirSync(fakebin);
+  const hostCmdLog = join(scratch, 'hostcmd.log');
+  writeFileSync(hostCmdLog, '');
+  writeFileSync(join(fakebin, 'systemctl'), `#!/bin/sh
+echo "$(date -Is) systemctl $*" >> "$HOSTCMD_LOG"
+STATE="$HOSTCMD_LOG.unit"; U="$HOME/.config/systemd/user/robotyard-daemon.service"
+case "$*" in
+  *" enable "*) touch "$STATE";;
+  *" disable "*) rm -f "$STATE";;
+  *is-system-running*) echo running;;
+  *show*)
+    if [ -f "$STATE" ]; then
+      ENV=$(grep '^Environment=' "$U" | sed 's/^Environment=//' | tr '\n' ' ')
+      WD=$(grep '^WorkingDirectory=' "$U" | sed 's/^WorkingDirectory=//')
+      printf 'LoadState=loaded\nActiveState=active\nEnvironment=%s\nWorkingDirectory=%s\nNeedDaemonReload=no\nUnitFileState=enabled\n' "$ENV" "$WD"
+    else
+      printf 'LoadState=not-found\nActiveState=inactive\nNeedDaemonReload=no\nUnitFileState=\n'
+    fi;;
+esac
+exit 0
+`);
+  writeFileSync(join(fakebin, 'loginctl'), `#!/bin/sh
+echo "$(date -Is) loginctl $*" >> "$HOSTCMD_LOG"
+case "$*" in *show-user*) echo no;; esac
+exit 0
+`);
+  chmodSync(join(fakebin, 'systemctl'), 0o755);
+  chmodSync(join(fakebin, 'loginctl'), 0o755);
   // No `~/.codex/auth.json` here: the welcome must run on a sign-in RobotYard
   // holds (`backend-accounts/<id>/auth.json`), never on the host's ambient login.
   const port = await freePort();
@@ -618,11 +657,12 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
       cwd: serverDir,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: {
-        PATH: `${PROVIDER_BIN}${delimiter}/usr/bin:/bin`,
+        PATH: `${PROVIDER_BIN}${delimiter}${fakebin}${delimiter}/usr/bin:/bin`,
         HOME: fakeUser,
         TMPDIR: scratch,
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(scratch, 'bun-cache'),
         ROBOTYARD_HOME: home,
+        HOSTCMD_LOG: hostCmdLog,
         PORT: String(port),
         NODE_ENV: 'production',
         TIMON_RESOURCE_GUARD_ENABLED: '0',
@@ -689,11 +729,34 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
       'the bundled seed has no owner and is a routine: the build seeded it',
     );
 
-    const written = await call('/api/setup', {
+    // The composed browser's setup is signed-in at every user count AND gated on
+    // the two promises the browser is about to make. With no service and no
+    // account, it refuses and writes nothing.
+    const refused = await call('/api/setup', {
       method: 'POST',
       body: { edition: 'expert', profile: 'linux-desktop', supervisor: 'systemd-user', appEnabled: false },
     });
-    assert.equal(written.status, 200, JSON.stringify(written.body));
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal((refused.body as { code?: string }).code, 'service_not_ready');
+    assert.equal(existsSync(join(home, 'timon.config.json')), false, 'a refused setup writes no configuration');
+
+    // The background step installs the unit; the stand-in records the call it
+    // was given and reads the unit back. This is the S1 service path, reused.
+    const installed = await call('/api/onboarding', { method: 'POST', body: { action: 'install-service', mode: 'session' } });
+    assert.ok([200, 400, 500].includes(installed.status), `POST /api/onboarding -> ${installed.status} ${JSON.stringify(installed.body)}`);
+    const status = await call('/api/onboarding', { method: 'POST', body: { action: 'service-status' } });
+    assert.equal(status.status, 200, JSON.stringify(status.body));
+    const service = status.body as { installed: boolean; offSession: boolean | null };
+    assert.equal(service.installed, true, `the unit must be registered by the install: ${JSON.stringify(status.body)}\n${readFileSync(hostCmdLog, 'utf8')}`);
+    assert.equal(service.offSession, false, 'Linger=no is unchanged');
+
+    // The service is ready; the provider is not. The second precondition refuses.
+    const noProvider = await call('/api/setup', {
+      method: 'POST',
+      body: { edition: 'expert', profile: 'linux-desktop', supervisor: 'systemd-user', appEnabled: false },
+    });
+    assert.equal(noProvider.status, 409, JSON.stringify(noProvider.body));
+    assert.equal((noProvider.body as { code?: string }).code, 'no_provider');
 
     const renamed = await call('/api/setup/main-agent/name', { method: 'POST', body: { name: 'Nova' } });
     assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
@@ -704,11 +767,15 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const providerAccount = (created.body as { account: { id: string; instanceId: string; ready: boolean } }).account;
     assert.equal(providerAccount.ready, false, 'an account exists and is not signed in yet');
-    const loginStarted = await call(`/api/backends/accounts/${providerAccount.id}/login`, { method: 'POST', body: {} });
+    // The attempt's identity is the daemon's, issued through the Surface (R1).
+    const issued = await call(`/api/backends/accounts/${providerAccount.id}/login/attempt`, { method: 'POST', body: {} });
+    assert.equal(issued.status, 201, JSON.stringify(issued.body));
+    const loginPath = `/api/backends/accounts/${providerAccount.id}/login?attemptId=${(issued.body as { attempt: { attemptId: string } }).attempt.attemptId}`;
+    const loginStarted = await call(loginPath, { method: 'POST', body: {} });
     assert.equal(loginStarted.status, 202, JSON.stringify(loginStarted.body));
     let signedIn = false;
     for (let i = 0; i < 100 && !signedIn; i += 1) {
-      const view = await call(`/api/backends/accounts/${providerAccount.id}/login`);
+      const view = await call(loginPath);
       const state = (view.body as { login?: { state?: string } }).login?.state;
       signedIn = state === 'connected';
       if (!signedIn) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -716,6 +783,15 @@ test('the shipped kernel starts the welcome on a real fresh home: chat answers 2
     assert.ok(signedIn, `the witness account never signed in:\n${output}`);
     assert.ok(existsSync(join(home, 'backend-accounts', providerAccount.id, 'auth.json')), 'the sign-in lives under the account root, not in the host home');
     assert.equal(existsSync(join(fakeUser, '.codex')), false, 'nothing of the host\'s own Codex folder is created');
+
+    // Account, service and the caller's own signed-in account are all there: the
+    // composed browser's configuration write may now land, and the same seat is
+    // configured below.
+    const written = await call('/api/setup', {
+      method: 'POST',
+      body: { edition: 'expert', profile: 'linux-desktop', supervisor: 'systemd-user', appEnabled: false },
+    });
+    assert.equal(written.status, 200, JSON.stringify(written.body));
 
     const saved = await call('/api/agents/Nova/config', {
       method: 'PATCH',

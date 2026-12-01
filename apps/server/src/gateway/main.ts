@@ -63,8 +63,14 @@ type Relayed = {
   query?: readonly string[];
   /** The error code of a refused query (documented per route). */
   queryCode?: string;
+  /** An attempt is named on every browser sign-in read and action. */
+  loginAttempt?: true;
+  /** The route that issues that attempt: never cached, and a body it cannot project is a `502`. */
+  issuesAttempt?: true;
   /** The JSON body the Surface names, for the methods that carry one. */
   body?: BodyShape;
+  /** The largest body this route accepts, in UTF-8 bytes; above it is `413 too_large`. */
+  maxBodyBytes?: number;
   /** A refusal decided from the (validated) body, with its documented code. */
   guard?: (body: Record<string, unknown>, request: Request, context: GuardContext) => GuardVerdict | Promise<GuardVerdict>;
   /** The documented projection of the daemon's answer. */
@@ -75,7 +81,15 @@ const USER_FIELDS = ['id', 'email', 'name', 'status', 'is_superadmin', 'created_
 const AGENT_FIELDS = ['name', 'look', 'role', 'backend', 'model', 'permission_mode', 'skills', 'mcp_servers', 'directives', 'cwd'] as const;
 const MISSION_FIELDS = ['id', 'agent_name', 'source_channel', 'started_at', 'last_event_at', 'status'] as const;
 const MISSION_VIEW_FIELDS = ['id', 'agent_name', 'status', 'running', 'turn_active', 'turn_complete', 'has_more', 'oldest_event_id', 'newest_event_id', 'reset', 'prelude', 'resolutions'] as const;
-const LOGIN_FIELDS = ['state', 'verificationUrl', 'userCode', 'expiresAt', 'reason'] as const;
+/** The one provider page a device-code prompt may send the browser to: exact origin and path. */
+const DEVICE_CODE_URL = 'https://auth.openai.com/codex/device';
+/** The Codex declaration's device code (`ABCD-12345`): four to eight groups, one dash. */
+const DEVICE_CODE = /^[A-Z0-9]{4,8}-[A-Z0-9]{4,8}$/;
+/** The failure classes the daemon names; prose never crosses. */
+const LOGIN_FAILURES: readonly string[] = [
+  'expired', 'cancelled', 'code_rejected', 'duplicate', 'mismatch',
+  'not_signed_in', 'cli_failed', 'cli_missing', 'unsupported', 'not_saved',
+];
 const PROVIDER_CLI_FIELDS = ['provider', 'name', 'label', 'installed', 'ready', 'reason'] as const;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -112,10 +126,67 @@ const projectAccount = (value: unknown) => {
   };
 };
 
-const projectLogin = (value: unknown) => {
-  const login = pick(value, LOGIN_FIELDS);
-  return login === null ? null : login;
-};
+/**
+ * The interactive sign-in, projected to the Surface's flat view.
+ *
+ * The daemon's answer is a `LoginView`: a state, a nested `prompt`, a failure,
+ * the account's identity and times. Only the state, the expiry, a stable failure
+ * class and — for a real, unexpired device-code prompt of the selected lane on
+ * the one provider page — the URL and the code cross. `verifying` is a pending
+ * `waiting` with no hints; `failed` + `cancelled` is `cancelled`; terminal
+ * states carry no hints. Anything unexpected fails closed: `waiting`, no link.
+ */
+function projectLogin(value: unknown): unknown {
+  if (!isObject(value)) return null;
+  const state = text(value.state);
+  const expiresAt = number(value.expiresAt);
+  const base = { attemptId: text(value.attemptId), ...(expiresAt === null ? {} : { expiresAt }) };
+  if (state === 'failed') {
+    const failure = text(value.failure);
+    return {
+      state: failure === 'cancelled' ? 'cancelled' : 'failed',
+      ...(failure !== null && LOGIN_FAILURES.includes(failure) ? { reason: failure } : {}),
+      ...base,
+    };
+  }
+  if (state === 'connected') return { state: 'connected', ...base };
+  if (state === 'starting') return { state: 'starting', ...base };
+  if (state === 'stopping') return { state: 'stopping', ...base };
+  if (state !== 'waiting' && state !== 'verifying') return { state: 'unknown', ...base };
+
+  const prompt = isObject(value.prompt) ? value.prompt : null;
+  const expired = expiresAt === null || expiresAt <= Date.now();
+  const lane = isSelectedProvider(text(value.backend));
+  const url = text(prompt?.url);
+  const code = text(prompt?.code);
+  const hints =
+    !expired
+    && lane
+    && prompt?.kind === 'device-code'
+    && url === DEVICE_CODE_URL
+    && code !== null
+    && DEVICE_CODE.test(code);
+  if (state === 'verifying') return { state: 'waiting', ...base };
+  // Suppressing an expired or unsupported hint is not a process-exit verdict.
+  if (!hints) return { state: 'unknown', ...base };
+  return { state: 'waiting', verificationUrl: url, userCode: code, ...base };
+}
+
+/** The sign-in attempt's identity, issued by the daemon with its own clock (R1). */
+const LOGIN_ATTEMPT_ID = /^\d{13}\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function projectLoginAttempt(body: unknown) {
+  const attemptId = isObject(body) && isObject(body.attempt) ? text(body.attempt.attemptId) : null;
+  return attemptId !== null && LOGIN_ATTEMPT_ID.test(attemptId) ? { attempt: { attemptId } } : null;
+}
+
+function projectLoginCancellation(body: unknown) {
+  const value = isObject(body) && isObject(body.cancellation) ? body.cancellation : null;
+  if (value === null) return null;
+  const outcome = text(value.outcome);
+  if (outcome !== 'stopping' && outcome !== 'stopped' && outcome !== 'connected' && outcome !== 'unknown') return null;
+  return { cancellation: { attemptId: text(value.attemptId), outcome } };
+}
 
 const projectMissionEvent = (value: unknown) =>
   isObject(value) ? { ...pick(value, ['id', 'type', 'timestamp']), payload: projectEventPayload(value.payload) } : null;
@@ -165,14 +236,22 @@ function projectAgent(value: unknown): unknown {
 function projectService(value: unknown): unknown {
   if (!isObject(value)) return null;
   const mode = value.sessionMode === 'session' || value.sessionMode === 'always' ? value.sessionMode : null;
+  const installed = bool(value.installed);
+  const ok = bool(value.ok);
+  const foreign = bool(value.foreign);
+  // The daemon's reason is prose about this machine (a path, a command's output).
+  // Only a stable code crosses: the unit in place belongs to someone else, is
+  // registered but not usable, or there is nothing to say.
+  const reason = foreign ? 'service_foreign' : installed && !ok ? 'service_not_ready' : null;
   return {
-    ok: bool(value.ok),
-    installed: bool(value.installed),
+    ok,
+    installed,
     offSession: typeof value.offSession === 'boolean' ? value.offSession : null,
     lingering: typeof value.lingering === 'boolean' ? value.lingering : null,
     sessionMode: mode,
     sessionModeSupported: bool(value.sessionModeSupported),
-    reason: text(value.reason),
+    foreign,
+    reason,
   };
 }
 
@@ -313,7 +392,14 @@ const RELAYED: readonly Relayed[] = [
   {
     methods: ['PUT'], path: /^\/api\/prefs$/, query: [],
     body: { keys: ['scheme'], required: ['scheme'], types: { scheme: 'string' }, values: { scheme: ['light', 'dark'] } },
-    project: (body) => ({ scheme: isObject(body) && body.scheme === 'light' ? 'light' : 'dark' }),
+    // The daemon answers the account's whole preference row (`{prefs:{scheme,…}}`);
+    // the browser reads the scheme only. A body without it keeps the documented
+    // answer shape and reads as the default rather than inventing "light".
+    project: (body) => {
+      const prefs = isObject(body) && isObject(body.prefs) ? body.prefs : null;
+      const scheme = prefs?.scheme ?? (isObject(body) ? body.scheme : null);
+      return { scheme: scheme === 'light' ? 'light' : 'dark' };
+    },
   },
   {
     methods: ['GET'], path: /^\/api\/capabilities$/, query: [],
@@ -425,9 +511,19 @@ const RELAYED: readonly Relayed[] = [
     project: (body) => ({ account: projectAccount(isObject(body) ? body.account : null) }),
   },
   {
-    methods: ['POST', 'GET', 'DELETE'], path: /^\/api\/backends\/accounts\/[^/]+\/login$/, query: [],
+    methods: ['POST'], path: /^\/api\/backends\/accounts\/[^/]+\/login\/attempt$/, query: [], issuesAttempt: true,
+    body: { keys: [] },
+    project: projectLoginAttempt,
+  },
+  {
+    methods: ['POST', 'GET'], path: /^\/api\/backends\/accounts\/[^/]+\/login$/, query: ['attemptId'], loginAttempt: true,
     body: { keys: [] },
     project: (body) => ({ login: projectLogin(isObject(body) ? body.login : null) }),
+  },
+  {
+    methods: ['DELETE'], path: /^\/api\/backends\/accounts\/[^/]+\/login$/, query: ['attemptId'], loginAttempt: true,
+    body: { keys: [] },
+    project: projectLoginCancellation,
   },
   {
     methods: ['POST'], path: /^\/api\/backends\/accounts\/[^/]+\/login\/code$/, query: [],
@@ -446,7 +542,7 @@ const RELAYED: readonly Relayed[] = [
     }),
   },
   {
-    methods: ['PUT'], path: /^\/api\/onboarding\/profile$/, query: [],
+    methods: ['PUT'], path: /^\/api\/onboarding\/profile$/, query: [], maxBodyBytes: 256,
     body: { keys: ['profile'], required: ['profile'], types: { profile: 'string' }, values: { profile: ['developer', 'automation', 'beginner'] } },
     project: (body) => ({
       profile: text(isObject(body) ? body.profile : null),
@@ -461,7 +557,7 @@ const RELAYED: readonly Relayed[] = [
     }),
   },
   {
-    methods: ['PUT'], path: /^\/api\/onboarding\/usage-kind$/, query: [],
+    methods: ['PUT'], path: /^\/api\/onboarding\/usage-kind$/, query: [], maxBodyBytes: 256,
     body: { keys: ['usageKind'], required: ['usageKind'], types: { usageKind: 'string' }, values: { usageKind: ['solo', 'team', 'agency'] } },
     project: (body) => ({
       usageKind: text(isObject(body) ? body.usageKind : null),
@@ -607,6 +703,17 @@ const DOCUMENT_PATHS: ReadonlySet<string> = new Set([
   '/setup/agent',
 ]);
 
+/**
+ * The public documents' Content-Security-Policy: document-only, so the bundled
+ * assets and the API relay are untouched. Inline STYLES are allowed because the
+ * source layout and the token sheet are written inline; inline SCRIPTS are not,
+ * and nothing may load from another origin. `connect-src 'self'` keeps the
+ * same-origin fetch and the mission stream, and the mascot's SVG→canvas bitmap
+ * is a `blob:`/inline image, not a fetch.
+ */
+const DOCUMENT_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
 /** Headers the browser may send upstream. Everything else is dropped, `authorization` included. */
 const FORWARDED = ['accept', 'accept-language', 'content-type', 'cookie', 'origin', 'user-agent'];
 
@@ -722,6 +829,10 @@ function relayedHeaders(upstream: Response): Headers {
 /** The query parameters the Surface names; anything else never reaches the daemon. */
 function refuseQuery(url: URL, route: Relayed): Response | null {
   const allowed = route.query ?? [];
+  if (route.loginAttempt) {
+    const [attempt, extra] = url.searchParams.getAll('attemptId');
+    if (attempt === undefined || extra !== undefined || !LOGIN_ATTEMPT_ID.test(attempt)) return invalidRequest();
+  }
   for (const key of url.searchParams.keys()) {
     if (!allowed.includes(key)) {
       const code = route.queryCode ?? 'invalid_request';
@@ -803,6 +914,11 @@ function errorText(status: number, code: string | null): string {
     setup_fields_required: 'Some details are missing or invalid.',
     unsupported_media_type: 'This request was refused.',
     too_many_attempts: 'Too many attempts. Try again in a moment.',
+    too_large: 'That choice is too large to save.',
+    service_not_ready: 'The background service is not ready yet.',
+    no_provider: 'The AI provider is not connected yet.',
+    invalid_profile: 'That answer could not be saved. Try again.',
+    invalid_usage_kind: 'That answer could not be saved. Try again.',
     throttled: 'Too many attempts. Try again in a moment.',
     chat_unavailable: 'The AI provider is not available right now. Check its connection and try again.',
     provider_not_ready: 'The AI provider is not connected yet.',
@@ -856,8 +972,9 @@ async function mainSeatConfigured(request: Request, upstream: string): Promise<{
   return { status: 200, configured: isObject(seen.body) && seen.body.configured === true };
 }
 
-async function projectResponse(upstream: Response, route: Relayed): Promise<Response> {
+async function projectResponse(upstream: Response, route: Relayed, attemptId: string | null, method: string): Promise<Response> {
   const headers = relayedHeaders(upstream);
+  if (route.loginAttempt || route.issuesAttempt) headers.set('cache-control', 'no-store');
   // Every refusal reaches the browser in ONE shape, whatever the daemon put on
   // the private hop: its raw body may carry a path, a command's output or an
   // internal detail the browser must never see.
@@ -873,6 +990,7 @@ async function projectResponse(upstream: Response, route: Relayed): Promise<Resp
   }
   const type = upstream.headers.get('content-type') ?? '';
   if (!type.startsWith('application/json')) {
+    if (route.loginAttempt || route.issuesAttempt) return json(502, 'upstream_unavailable', 'upstream unavailable');
     return new Response(upstream.body, { status: upstream.status, headers });
   }
   let body: unknown = null;
@@ -881,7 +999,16 @@ async function projectResponse(upstream: Response, route: Relayed): Promise<Resp
   } catch {
     return json(502, 'upstream_unavailable', 'upstream unavailable');
   }
-  return new Response(JSON.stringify(route.project(body)), { status: upstream.status, headers });
+  if (route.loginAttempt) {
+    const value = isObject(body) ? (method === 'DELETE' ? body.cancellation : body.login) : null;
+    if (!isObject(value) || value.attemptId !== attemptId) return json(502, 'upstream_unavailable', 'upstream unavailable');
+    if (method === 'POST' && isObject(body) && isObject(body.login)) {
+      body = { login: { ...body.login, ...(body.login.state === 'waiting' ? { state: 'starting' } : {}), prompt: null } };
+    }
+  }
+  const projected = route.project(body);
+  if ((route.loginAttempt || route.issuesAttempt) && projected === null) return json(502, 'upstream_unavailable', 'upstream unavailable');
+  return new Response(JSON.stringify(projected), { status: upstream.status, headers });
 }
 
 async function relay(request: Request, url: URL, upstreamBase: string): Promise<Response> {
@@ -922,6 +1049,12 @@ async function relay(request: Request, url: URL, upstreamBase: string): Promise<
     if (declared !== 'application/json' && (declared !== '' || raw.trim() !== '')) {
       return json(415, 'unsupported_media_type', 'unsupported content type');
     }
+    // Approved order and bounds: the declared media type first (above), then the
+    // route's byte limit, then the common strict shape and literals. A body one
+    // byte over is refused here, upstream-free, with the Surface's own code.
+    if (route.maxBodyBytes !== undefined && Buffer.byteLength(raw, 'utf8') > route.maxBodyBytes) {
+      return json(413, 'too_large', errorText(413, 'too_large'));
+    }
     const checked = checkBody(route.body, raw);
     if (checked instanceof Response) return checked;
     const guard = await (route.guard?.(checked.body, request, { upstream: upstreamBase }) ?? null);
@@ -946,7 +1079,7 @@ async function relay(request: Request, url: URL, upstreamBase: string): Promise<
     // No upstream redirect target crosses this boundary.
     return json(502, 'upstream_unavailable', 'upstream unavailable');
   }
-  return projectResponse(upstream, route);
+  return projectResponse(upstream, route, url.searchParams.get('attemptId'), request.method);
 }
 
 function fileResponse(path: string): Response | null {
@@ -966,7 +1099,10 @@ function fileResponse(path: string): Response | null {
 /** The Vite build: the approved documents get the shell, bundled assets their file, nothing else a page. */
 function serveStatic(webRoot: string, pathname: string): Response {
   if (DOCUMENT_PATHS.has(pathname)) {
-    return fileResponse(join(webRoot, 'index.html')) ?? json(404, 'not_found', 'not found');
+    const document = fileResponse(join(webRoot, 'index.html'));
+    if (document === null) return json(404, 'not_found', 'not found');
+    document.headers.set('content-security-policy', DOCUMENT_CSP);
+    return document;
   }
   if (pathname.startsWith('/assets/')) {
     const root = resolve(webRoot);

@@ -37,9 +37,10 @@ class FakeCli extends EventEmitter {
   stderr = new PassThrough();
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
+  holdExit = false;
   constructor(readonly args: string[], readonly env: NodeJS.ProcessEnv) { super(); }
   kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
-    if (this.exitCode === null && this.signalCode === null) {
+    if (!this.holdExit && this.exitCode === null && this.signalCode === null) {
       this.signalCode = signal;
       this.emit('exit', null, signal);
     }
@@ -151,6 +152,15 @@ async function login(email: string, password: string): Promise<string> {
   const res = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) });
   const line = res.headers.getSetCookie().find((l) => l.startsWith(`${SESSION_COOKIE}=`))!;
   return decodeURIComponent(line.split(';')[0]!.slice(SESSION_COOKIE.length + 1));
+}
+
+/** The attempt identity, issued by the daemon (never minted by the caller). */
+async function issue(id: string, cookie: string): Promise<string> {
+  const issued = await call('POST', `/api/backends/accounts/${id}/login/attempt`, { cookie, body: {} });
+  assert.equal(issued.status, 201, issued.text);
+  const attemptId = (issued.json['attempt'] as { attemptId?: unknown } | undefined)?.attemptId;
+  assert.equal(typeof attemptId, 'string');
+  return attemptId as string;
 }
 
 async function settled(id: string, cookie: string): Promise<Login> {
@@ -308,6 +318,129 @@ test('a wrong code fails the flow', async () => {
   assert.equal(done.failure, 'code_rejected');
 });
 
+test('an attempt-specific cancel stays nonterminal until the child exits and staging is gone', async () => {
+  const attemptId = await issue(adaPerso, ada);
+  const path = `/api/backends/accounts/${adaPerso}/login?attemptId=${attemptId}`;
+  assert.equal((await call('POST', path, { cookie: ada, body: {} })).status, 202);
+  const child = lastCli!;
+  child.holdExit = true;
+  const staging = accountLoginStagingDir(adaPerso);
+  try {
+    const pending = await call('DELETE', path, { cookie: ada });
+    assert.deepEqual(pending.json.cancellation, { attemptId, outcome: 'stopping' });
+    const read = await call('GET', path, { cookie: ada });
+    assert.equal(read.json.login?.state, 'stopping');
+    assert.equal(read.json.login?.prompt, null);
+    assert.equal(existsSync(staging), true);
+  } finally {
+    child.exit(1);
+  }
+  const stopped = await call('DELETE', path, { cookie: ada });
+  assert.deepEqual(stopped.json.cancellation, { attemptId, outcome: 'stopped' });
+  assert.equal(existsSync(staging), false);
+  assert.equal(logged.some((line) => line.startsWith('[account-login]') && line.includes(adaPerso)), false);
+});
+
+test('a pre-start cancel blocks its late start and does not cancel another attempt', async () => {
+  const attemptId = await issue(adaPerso, ada);
+  const path = `/api/backends/accounts/${adaPerso}/login?attemptId=${attemptId}`;
+  const before = lastCli;
+  assert.deepEqual((await call('DELETE', path, { cookie: ada })).json.cancellation, { attemptId, outcome: 'stopped' });
+  assert.equal((await call('POST', path, { cookie: ada, body: {} })).json.login?.state, 'failed');
+  assert.equal(lastCli, before, 'the cancelled start never spawns');
+  const otherId = await issue(adaPerso, ada);
+  const other = `/api/backends/accounts/${adaPerso}/login?attemptId=${otherId}`;
+  assert.equal((await call('POST', other, { cookie: ada, body: {} })).status, 202);
+  assert.deepEqual((await call('DELETE', path, { cookie: ada })).json.cancellation, { attemptId, outcome: 'stopped' });
+  assert.equal(lastCli!.signalCode, null);
+
+  const refusedId = await issue(adaPerso, ada);
+  const refused = `/api/backends/accounts/${adaPerso}/login?attemptId=${refusedId}`;
+  const child = lastCli;
+  assert.equal((await call('POST', refused, { cookie: ada, body: {} })).json.login?.state, 'failed');
+  await call('DELETE', other, { cookie: ada });
+  assert.equal((await call('POST', refused, { cookie: ada, body: {} })).json.login?.state, 'failed');
+  assert.equal(lastCli, child, 'a refused start cannot spawn on replay after the hold clears');
+});
+
+/** Cancel an attempt until the daemon confirms it (the child exits first). */
+async function stopAttempt(path: string, cookie: string): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    const outcome = ((await call('DELETE', path, { cookie })).json['cancellation'] as { outcome?: string } | undefined)?.outcome;
+    if (outcome === 'stopped') return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('the attempt never stopped');
+}
+
+test('the attempt identity is the daemon\'s: an ID the caller minted is never admitted, whatever clock wrote it (R1)', async () => {
+  // The browser's clock ahead of or behind the daemon's, by 1 s, 5 s and past
+  // the start window: none of it is evidence, because the daemon never reads it.
+  for (const skew of [0, 1_000, 5_000, -1_000, -5_000, -130_000]) {
+    const minted = `${Date.now() + skew}.${crypto.randomUUID()}`;
+    const path = `/api/backends/accounts/${adaPerso}/login?attemptId=${minted}`;
+    const before = lastCli;
+    const started = await call('POST', path, { cookie: ada, body: {} });
+    assert.equal(started.json.login?.state, 'unknown', `skew ${skew}`);
+    assert.equal(lastCli, before, `a minted ID never spawns (skew ${skew})`);
+    assert.deepEqual(started.json.login?.prompt, null);
+  }
+  // The issued one starts at once, and settles: Cancel is confirmed.
+  for (let round = 0; round < 2; round++) {
+    const attemptId = await issue(adaPerso, ada);
+    assert.match(attemptId, /^\d{13}\.[0-9a-f-]{36}$/);
+    const path = `/api/backends/accounts/${adaPerso}/login?attemptId=${attemptId}`;
+    const before = lastCli;
+    const started = await call('POST', path, { cookie: ada, body: {} });
+    assert.equal(started.status, 202);
+    assert.notEqual(started.json.login?.state, 'unknown');
+    assert.notEqual(lastCli, before, 'the issued attempt spawned its CLI');
+    await stopAttempt(path, ada);
+    assert.equal((await call('POST', path, { cookie: ada, body: {} })).json.login?.state, 'failed', 'a replay finds the receipt, never a second CLI');
+  }
+});
+
+test('an issued attempt belongs to the session it was issued to', async () => {
+  const attemptId = await issue(adaPerso, ada);
+  const other = await login('ada@example.com', 'ada-secret');
+  const path = `/api/backends/accounts/${adaPerso}/login?attemptId=${attemptId}`;
+  const before = lastCli;
+  assert.equal((await call('POST', path, { cookie: other, body: {} })).json.login?.state, 'unknown');
+  assert.equal(lastCli, before, 'another session cannot start it');
+  assert.deepEqual((await call('DELETE', path, { cookie: other })).json['cancellation'], { attemptId, outcome: 'unknown' });
+  // Its own session still can: the refusal above consumed nothing.
+  assert.notEqual((await call('POST', path, { cookie: ada, body: {} })).json.login?.state, 'unknown');
+  await stopAttempt(path, ada);
+});
+
+test('an unstarted attempt retires on the daemon\'s clock: its late start cannot spawn and its cancel is confirmed', async () => {
+  setLoginOptions({ startWindowMs: 40 });
+  try {
+    const attemptId = await issue(adaPerso, ada);
+    const path = `/api/backends/accounts/${adaPerso}/login?attemptId=${attemptId}`;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const before = lastCli;
+    assert.equal((await call('POST', path, { cookie: ada, body: {} })).json.login?.state, 'failed');
+    assert.equal(lastCli, before, 'a retired attempt never spawns');
+    assert.deepEqual((await call('DELETE', path, { cookie: ada })).json['cancellation'], { attemptId, outcome: 'stopped' });
+  } finally {
+    setLoginOptions({ startWindowMs: 120_000 });
+  }
+});
+
+test('issuing is bounded per session: the oldest unstarted attempt is retired, never left admissible', async () => {
+  const ids: string[] = [];
+  for (let i = 0; i < 5; i++) ids.push(await issue(adaPerso, ada));
+  const before = lastCli;
+  const oldest = `/api/backends/accounts/${adaPerso}/login?attemptId=${ids[0]}`;
+  assert.equal((await call('POST', oldest, { cookie: ada, body: {} })).json.login?.state, 'failed');
+  assert.equal(lastCli, before);
+  assert.deepEqual((await call('DELETE', oldest, { cookie: ada })).json['cancellation'], { attemptId: ids[0], outcome: 'stopped' });
+  const newest = `/api/backends/accounts/${adaPerso}/login?attemptId=${ids[4]}`;
+  assert.notEqual((await call('POST', newest, { cookie: ada, body: {} })).json.login?.state, 'unknown');
+  await stopAttempt(newest, ada);
+});
+
 test('a cancelled flow stops the CLI and clears its staging', async () => {
   assert.equal((await call('POST', `/api/backends/accounts/${adaPerso}/login`, { cookie: ada, body: {} })).status, 202);
   await waitingFor(adaPerso, ada);
@@ -458,14 +591,16 @@ test('the pasted text may be the code or the final URL of the provider\'s page',
 });
 
 test('a staging directory that cannot be removed never takes the daemon down', async () => {
-  setLoginOptions({ removeDir: () => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); } });
+  const attemptId = await issue(adaPerso, ada);
+  const path = `/api/backends/accounts/${adaPerso}/login?attemptId=${attemptId}`;
+  assert.equal((await call('POST', path, { cookie: ada, body: {} })).status, 202);
+  setLoginOptions({ removeDir: () => { throw Object.assign(new Error('locked'), { code: 'EBUSY' }); } });
   try {
-    assert.equal((await call('POST', `/api/backends/accounts/${adaPerso}/login`, { cookie: ada, body: {} })).status, 202);
-    await waitingFor(adaPerso, ada);
-    const cancelled = await call('DELETE', `/api/backends/accounts/${adaPerso}/login`, { cookie: ada });
-    assert.equal(cancelled.status, 200);
-    assert.equal(cancelled.json.login!.failure, 'cancelled');
+    const pending = await call('DELETE', path, { cookie: ada });
+    assert.deepEqual(pending.json.cancellation, { attemptId, outcome: 'stopping' });
   } finally {
     setLoginOptions({ removeDir: (dir) => rmSync(dir, { recursive: true, force: true }) });
   }
+  const stopped = await call('DELETE', path, { cookie: ada });
+  assert.deepEqual(stopped.json.cancellation, { attemptId, outcome: 'stopped' });
 });

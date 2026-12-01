@@ -93,6 +93,37 @@ export type ProviderAccount = {
   ready: boolean;
 };
 
+/** The browser's view of one provider CLI on this machine (installed, signed in through RobotYard). */
+export type ProviderCliCard = {
+  provider: string;
+  name: string;
+  label: string;
+  installed: boolean;
+  ready: boolean;
+  reason: string | null;
+};
+
+export type ProviderCliInventory = {
+  backends: ProviderCliCard[];
+  jobs: Record<string, unknown>;
+  updateCheck: false;
+};
+
+/**
+ * The interactive sign-in, as the browser may read it: the state, the provider's
+ * page and one-time code while the daemon is really waiting for a device-code
+ * prompt, and the expiry. Never a credential, a CLI line or a private field.
+ */
+export type ProviderLoginView = {
+  attemptId: string;
+  state: 'starting' | 'waiting' | 'stopping' | 'unknown' | 'connected' | 'cancelled' | 'failed';
+  verificationUrl?: string;
+  userCode?: string;
+  expiresAt?: number;
+  /** A stable failure class (`expired`, `cancelled`, `code_rejected`, …), never prose. */
+  reason?: string;
+};
+
 /** The daemon catalogue, projected to the fields this browser consumes. */
 export type CatalogBackend = {
   id: string;
@@ -116,6 +147,17 @@ export type MainAgentStatus = {
   avatarUrl: string | null;
 };
 
+/** The profile answers of the onboarding: one saved id, never a progress flag. */
+export const ONBOARDING_PROFILES = ['developer', 'automation', 'beginner'] as const;
+export type OnboardingProfile = (typeof ONBOARDING_PROFILES)[number];
+
+/** Who the account uses the product for; optional, saved separately. */
+export const USAGE_KINDS = ['solo', 'team', 'agency'] as const;
+export type UsageKind = (typeof USAGE_KINDS)[number];
+
+export type OnboardingProfileAnswer = { profile: OnboardingProfile | null; at: number | null };
+export type UsageKindAnswer = { usageKind: UsageKind | null; at: number | null };
+
 /** The service answer: what the machine says, not what a button was clicked. */
 export type ServiceStatus = {
   ok: boolean;
@@ -124,6 +166,8 @@ export type ServiceStatus = {
   lingering: boolean | null;
   sessionMode: 'session' | 'always' | null;
   sessionModeSupported: boolean;
+  /** A registered unit that belongs to another installation (it was not touched). */
+  foreign: boolean;
   reason: string | null;
 };
 

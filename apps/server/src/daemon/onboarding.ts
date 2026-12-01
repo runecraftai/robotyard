@@ -63,7 +63,7 @@ import type { ExecResult } from './host/types.js';
 
 /** Named gestures. Anything else is refused before it reaches a process. */
 export type OnboardingAction =
-  /** `mode`: the onboarding's answer to "keep running when logged out?", recorded before the install. */
+  /** `mode`: the onboarding's answer to "keep running when logged out?", recorded after a successful registration. */
   | { action: 'install-service'; mode?: ServiceSessionMode }
   | { action: 'service-status' }
   | { action: 'install-binary'; name: string }
@@ -89,6 +89,8 @@ export type OnboardingResult = {
   sessionMode?: ServiceSessionMode | null;
   /** `service-status`: the answer changes something on this OS (`sessionModeSupported`). */
   sessionModeSupported?: boolean;
+  /** `service-status`: the unit in place belongs to another installation, so nothing was touched. */
+  foreign?: boolean;
   /** `install-service`, Windows: asked to keep running when logged out, the
    *  service was registered for the session instead and stops at logout
    *  (`ServiceResult.sessionFallback`; `lines` says it in words). */
@@ -483,13 +485,45 @@ export function foreignServiceRefusal(opts: ServiceOpts, sourceInstallDir: strin
 }
 
 let installInFlight: Promise<OnboardingResult> | undefined;
+
+/** The machine's own answer to whether the install reached the mode asked for. */
+function sessionModeReached(install: ServiceOpts, mode: ServiceSessionMode): boolean {
+  try {
+    return serviceAnswerProvesSession(statusService(install), mode);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether one status answer proves the mode the owner asked for. It is the whole
+ * rule, apart from the process that reads it, so the gate can be tested without a
+ * supervisor: `session` needs a registered unit the machine confirmed stops with
+ * the session, `always` one it confirmed keeps running. `null` proves neither — a
+ * failed `disable-linger` reports `offSession:true`, which must not record the
+ * session choice as done (R25).
+ */
+export function serviceAnswerProvesSession(
+  answer: { installed?: boolean | undefined; offSession?: boolean | null | undefined },
+  mode: ServiceSessionMode,
+): boolean {
+  if (answer.installed !== true) return false;
+  return mode === 'session' ? answer.offSession === false : answer.offSession === true;
+}
+
+/**
+ * Whether this machine can honour the day-one logged-in choice at all: a
+ * supervisor exists and the answer changes something on this OS. A Linux
+ * without systemd runs portable, and the question is not asked (V3).
+ */
+export function serviceModeOffered(): boolean {
+  const opts = serviceOptsFromEnvironment();
+  return sessionModeSupported(opts.platform)
+    && supervisorFor(opts.platform, { systemd: opts.platform === 'linux' && systemdPresent() }) !== null;
+}
 async function installOnboardingService(mode?: ServiceSessionMode): Promise<OnboardingResult> {
   try {
     const opts = serviceOptsFromEnvironment();
-    // Recorded first: the desktop's upgrade runner reads it again at every
-    // update. Also passed with the install: an answer given now is applied
-    // even where it undoes what the machine had (Linux lingering already on).
-    if (mode && sessionModeSupported(opts.platform)) writeServiceSessionMode(opts.timonHome, mode);
     const install: ServiceOpts = mode && sessionModeSupported(opts.platform) ? { ...opts, sessionMode: mode } : opts;
     // Not refused here: a release-candidate test on a throwaway home has to get
     // through onboarding. Its script removes the service at the end (#464).
@@ -497,9 +531,39 @@ async function installOnboardingService(mode?: ServiceSessionMode): Promise<Onbo
     if (temporary) console.warn(`[onboarding] ${temporary.lines.join(' ')}`);
     const refused = foreignServiceRefusal(install, config().daemon.installDir);
     if (refused) return refused;
-    return await installWithRuntime(install, config().daemon.installDir, (o) => runInstallService(o));
+    const result = await installWithRuntime(install, config().daemon.installDir, (o) => runInstallService(o));
+    // The mode is recorded only once the unit is REGISTERED **and** the machine
+    // itself confirms the answer took effect, and the machine's own status is
+    // the readiness gate from then on — never this file. Writing it before an
+    // install that failed left a "choice" on a machine with no service, and the
+    // old page trusted it (R25). A failed `disable-linger` is the same mistake
+    // one step later: the unit is registered, the session answer is not in
+    // place, so nothing is recorded and the screen shows the linger guidance.
+    if (result.installed === true && mode && sessionModeSupported(opts.platform) && sessionModeReached(install, mode)) {
+      writeServiceSessionMode(opts.timonHome, mode);
+    }
+    return result;
   } catch (error) {
     return { ok: false, installed: false, lines: [], command: null, reason: (error as Error).message };
+  }
+}
+
+/**
+ * Whether this machine has the day-one service: an own, registered unit the
+ * machine itself confirmed stops with the session (`offSession:false`).
+ * `installed` alone is the registration (which is what a restart needs); a
+ * lingering unit means the logged-in-only answer did not take effect and is a
+ * failure, not a second kind of success.
+ *
+ * Used by the composed browser's setup precondition (the daemon's own route),
+ * never by the CLI's setup, whose behaviour is unchanged.
+ */
+export function registeredSessionService(): boolean {
+  try {
+    if (!serviceModeOffered()) return false;
+    return serviceAnswerProvesSession(statusService(serviceOptsFromEnvironment()), 'session');
+  } catch {
+    return false;
   }
 }
 
@@ -524,8 +588,10 @@ export async function runOnboardingAction(action: OnboardingAction): Promise<Onb
       lingering: res.lingering ?? null,
       sessionMode: readServiceSessionMode(opts.timonHome),
       // A Linux without systemd runs portable: no service, nothing to choose.
-      sessionModeSupported: sessionModeSupported(opts.platform)
-        && supervisorFor(opts.platform, { systemd: opts.platform === 'linux' && systemdPresent() }) !== null,
+      sessionModeSupported: serviceModeOffered(),
+      // The unit in place is another installation's: the step says so instead of
+      // collapsing into "not installed, run the installer" (U2).
+      foreign: guardServiceGesture(opts, 'install', { sourceInstallDir: config().daemon.installDir }).refusal !== null,
     };
   }
   if (action.action === 'check-path') return checkPath(action.path);

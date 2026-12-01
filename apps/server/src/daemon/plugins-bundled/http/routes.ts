@@ -4,7 +4,7 @@ import { registerSetupChatRoutes } from '../../onboarding-main-agent-routes.js';
 import { stopSetupChat } from '../../onboarding-main-agent-chat.js';
 import { setupTeam } from '../../onboarding-setup-team.js';
 import { requestActor } from '../../users/audit-actor.js';
-import { applyMainAgent, mainAgentStatus, MainAgentSchema, MainAgentSetupError, skipMainAgent } from '../../onboarding-main-agent.js';
+import { applyMainAgent, mainAgentStatus, MainAgentSchema, MainAgentSetupError, ownedLaneAccountForSetup, skipMainAgent } from '../../onboarding-main-agent.js';
 /**
  * Module `@timon/http` — the transport itself: SSE stream, statistics, health
  * of the resources, usage, latest events. Tier `core`.
@@ -25,7 +25,8 @@ import { diagnose } from '../../doctor.js';
 import { fenceCoverage } from '../../fence-coverage.js';
 import { webUiAccess } from '../../web-access.js';
 import { applySetup, isFirstRun, noProviderForSetup, SetupError, type SetupInput } from '../../setup.js';
-import { OnboardingError, parseOnboardingAction, runOnboardingAction } from '../../onboarding.js';
+import { OnboardingError, parseOnboardingAction, registeredSessionService, runOnboardingAction, serviceModeOffered } from '../../onboarding.js';
+import { launchLaneRecorded } from '../../backends/launch-lane.js';
 import { existingInstance, resumeExistingInstance, ResumeError } from '../../onboarding-resume.js';
 import {
   armRestartForFirstSetup, clearRestartPending, restartForOnboarding, restartOnboardingPending, restartStatus,
@@ -133,10 +134,19 @@ export function registerRoutes(app: Router): void {
    * restart is the user's gesture (or the desktop client's).
    */
   app.post('/api/setup', (req, res) => {
-    // Anonymous only while no account exists (first run). Once the instance
-    // has users, rewriting `timon.config.json` is an operator gesture
-    // (SECU-USERS U-3).
-    if (dbApi.countUsers() > 0 && !requireSuperadmin(req, res)) return;
+    // The composed RobotYard browser is a stricter caller than the inherited CLI:
+    // its configuration write is signed-in at EVERY user count (a zero-user home
+    // has no session to offer, and the write is not an anonymous gesture), and
+    // it requires the two things the browser is about to promise — the service
+    // and the selected provider account — before a row is written.
+    //
+    // `launchLaneRecorded()` is the product composition's own seam, not a guess
+    // from a header: the shared library's other mounts and the CLI keep the
+    // inherited behaviour.
+    const composed = launchLaneRecorded();
+    if (composed) {
+      if (!requireSuperadmin(req, res)) return;
+    } else if (dbApi.countUsers() > 0 && !requireSuperadmin(req, res)) return;
     try {
       const body = (req.body ?? {}) as SetupInput & { force?: boolean };
       // The configuration is already written: this is not a first run any more,
@@ -147,10 +157,32 @@ export function registerRoutes(app: Router): void {
         res.status(409).json(apiError('setup_already_configured', 'This installation is already configured.'));
         return;
       }
-      const missing = noProviderForSetup(body);
-      if (missing) {
-        res.status(409).json(apiError('no_provider', missing));
+      // Order: authorization, already-configured, the registered service, then
+      // the provider. The browser's success path must not create a configuration
+      // for a machine that will not run it.
+      if (composed && body.force !== true && !registeredSessionService()) {
+        res.status(409).json(apiError('service_not_ready',
+          'The RobotYard user service is not registered and enabled yet: finish the background step first.'));
         return;
+      }
+      // The composed browser's provider predicate is the account's, not a
+      // discovered binary: the caller's own active Codex account, signed in
+      // through RobotYard, on a resolvable binary, with a model listed for that
+      // instance. The CLI keeps the inherited check.
+      if (composed && body.force !== true) {
+        const viewer = viewerFromRequest(req);
+        const owned = ownedLaneAccountForSetup(viewer?.id ?? null);
+        if (owned === null) {
+          res.status(409).json(apiError('no_provider',
+            'No RobotYard-held provider account can run on this machine yet: connect your account in the provider step first.'));
+          return;
+        }
+      } else {
+        const missing = noProviderForSetup(body);
+        if (missing) {
+          res.status(409).json(apiError('no_provider', missing));
+          return;
+        }
       }
       const written = applySetup(body, undefined, body.force === true);
       // The end of a FIRST setup is the one moment step 5 exists for; the
@@ -197,6 +229,16 @@ export function registerRoutes(app: Router): void {
     }
     try {
       const action = parseOnboardingAction(req.body);
+      // The day-one choice is the logged-in unit. A machine without a session
+      // supervisor cannot honour it, and installing anyway would let the screen
+      // record a choice the machine will never keep (door 4).
+      if (action.action === 'install-service') {
+        if (!serviceModeOffered()) {
+          res.status(409).json({ ...apiError('service_mode_unavailable',
+            'This machine has no supported user service, so the logged-in service cannot be installed here.'), command: null });
+          return;
+        }
+      }
       const result = await runOnboardingAction(action);
       const step = action.action === 'install-service' ? 'install_service' : action.action === 'install-binary' ? 'install_binary' : null;
       if (step) onboardingStep(step, result.ok ? 'completed' : 'failed');

@@ -1,14 +1,20 @@
 import { mutationOptions } from '@tanstack/react-query';
 
-import { startProviderLogin } from './start-provider-login.ts';
+import { issueProviderLoginAttempt, startProviderLogin } from './start-provider-login.ts';
 
-export const startProviderLoginKeys = {
-  root: ['onboarding', 'provider-login-start'] as const,
-};
+/** The daemon issues the attempt's identity; it carries no prompt material. */
+export function issueProviderLoginAttemptMutation() {
+  return mutationOptions({
+    mutationFn: issueProviderLoginAttempt,
+    networkMode: 'always',
+    gcTime: 0,
+  });
+}
 
 export function startProviderLoginMutation() {
   return mutationOptions({
-    mutationKey: startProviderLoginKeys.root,
     mutationFn: startProviderLogin,
+    networkMode: 'always',
+    gcTime: 0,
   });
 }

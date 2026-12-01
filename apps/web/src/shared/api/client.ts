@@ -16,6 +16,7 @@ export type RequestOptions = {
   method?: HttpMethod;
   body?: unknown;
   signal?: AbortSignal;
+  keepalive?: boolean;
 };
 
 /**
@@ -82,6 +83,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
+    keepalive: options.keepalive,
   });
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);

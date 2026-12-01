@@ -1,0 +1,67 @@
+# Frozen product sources the S2 slice reaches without changing them.
+#
+# Every line is `path<TAB>sha256-of-the-bytes-at-the-base-the-slice-was-cut-from`
+# (`8f65fbca7f939f815b17e49849ad8e8e1b1e0304`, the PR 3 base and the frozen `robotyard` source of `check.mjs`). This file is the
+# gate's default: a file listed here is unchanged product code the slice merely
+# imports, so it needs no delta row. A byte that drifts fails the gate until its
+# path moves into `slice-s2.tsv` with an origin and an approved delta.
+#
+# The gate reads each path's blob at that base from git and refuses a line whose
+# digest is not that blob's.
+#
+# Regenerate ONLY by proving each file is unchanged (e.g. `git diff <base> -- <path>`
+# is empty) and recording the sha256 of its bytes; never to silence a failure.
+apps/web/src/pages/bots/api/get-mission-history-queries.ts	f660c1c05abf3b156c31cac4a895f8fe23b64434c29a4751d75b27a0a0b83cd7
+apps/web/src/pages/bots/api/get-mission-history.ts	ff7fcbd2d7e10569cbb155a3cbdde973d5e2e2c8fcff575f89edae47dda39f48
+apps/web/src/pages/bots/api/list-missions-queries.ts	26b63cc3d42b74c44714d5a6c84045d942c35bc6d5995332d19a60b3957ab4c8
+apps/web/src/pages/bots/api/list-missions.ts	7cf0793b22f3cdf1df644ef294b931f05d15d181ccc2f03c50858f54a375f971
+apps/web/src/pages/bots/api/list-pending-permissions-queries.ts	09c08bf28acb071c5ec54c58b32c0346e9b1eb9c995115596823fb01a04b9e8f
+apps/web/src/pages/bots/api/list-pending-permissions.ts	bb73b37e7cc10e29b7af42291f8967f88811b80c57be9742f5bd02a5aac476c8
+apps/web/src/pages/bots/api/live-turn-queries.ts	c1ddac853abd2d28c6af53d175ea9abef100fb7bdc76e2476d63f56c4284447e
+apps/web/src/pages/bots/api/send-message-queries.ts	5cbe07959cdbb4913612d2d83c8488dd60e45dbf72503738c1e7b9fce5576d20
+apps/web/src/pages/bots/api/send-message.ts	1e3c4075ac9291775b8b6e841d88be1e322eb71e38d54b60e4ef046fa86c623b
+apps/web/src/pages/bots/api/start-welcome-queries.ts	621ae6bc5fe32cb8c9a450356bfcfbf256bb4f6aa536b6ffbf2b812e8bc181aa
+apps/web/src/pages/bots/api/start-welcome.ts	fa0f04c09f65ff01c9bbbf31554fb8907ba66e6c0654024cd3dc8e5d4471f1f8
+apps/web/src/pages/bots/index.ts	4e5d53d79de56f6a91f785b08fd01fcb5997b06abd16449f848f8176a3db95d8
+apps/web/src/pages/bots/ui/bots-page.tsx	c7477e788b09e627daebc4e1b63fde3eb8a55dff9ac29017818fea9bdddc84b4
+apps/web/src/pages/bots/ui/composer.tsx	233c2039b56fc46b1c9844f97c33924347e3588f601169482641df37850c210b
+apps/web/src/pages/bots/ui/live-turn.ts	f28e032e7ad82351a07704c4ec7619c55226e3867c058985a08d2d35631b8156
+apps/web/src/pages/bots/ui/message-list.tsx	7ca9469bfc63084a30b170b49cedc3f120ef937ff9670e063082cb7b89207610
+apps/web/src/pages/bots/ui/message-text.ts	54c41aa91004395e1cb11de8a7279a8d73c5e3e9a63e9eb8729d9c9bde31ef1e
+apps/web/src/pages/bots/ui/use-mission-stream.ts	be97e689209069ed0a6bb043395d7e379d36cc13bd6ea6c9a2f96e34416dbfd1
+apps/web/src/pages/login/api/login-queries.ts	67241566effdaf43681e8616dc1e5a6b14326b1830f1650188675781650fc1d1
+apps/web/src/pages/login/api/login.ts	4752907a0dc8de5986923f7591ca5854edfe49be5c1895247e0134e4426cc4d0
+apps/web/src/pages/login/api/logout-queries.ts	cb6b2038263fb8fb59e94c6ba5fbe95c7292b81cab772e38196b0a05e8783caf
+apps/web/src/pages/login/api/logout.ts	a8a3a0c696c8370490dc9aba5ab87d2c4cb6139a5d2223343582a7a7b8cb5acf
+apps/web/src/pages/login/index.ts	308db02c4267f57459960a6d61edbb043fbba4cdb2b7ac8f548acfe7e085cb22
+apps/web/src/pages/onboarding/api/apply-setup-queries.ts	fc6174a25b8a1d34a20749a9741ec6d7ddc30991ce4962c88e8fed51af61fa4d
+apps/web/src/pages/onboarding/api/apply-setup.ts	e71cb0c692714e8ae4c327e2c30a502ed313d5e0a105797a440e16b2b4703930
+apps/web/src/pages/onboarding/api/get-agent-config-queries.ts	73d7f8c2c60f46b3e66e698091fbb9c660696943bdb2d187fa636fd8dfd2a3ff
+apps/web/src/pages/onboarding/api/get-agent-config.ts	473dda693923a36690f3d25ffdc1ead27d93de5231274d9bb5e8582ba10798d2
+apps/web/src/pages/onboarding/api/get-capabilities-queries.ts	0e1d0b40022e74a5f844a406560cd65fa0472b0acdfdd41f4e422dbc79cc1eb7
+apps/web/src/pages/onboarding/api/get-capabilities.ts	da723df8413b7273c1a1c391e6a56a6af89ef06da50a2b4cac92a3260044c250
+apps/web/src/pages/onboarding/api/get-main-agent-queries.ts	a29f2575cb80ffac4ba2c8565aebdbe8dfc20d7a02c762419a7fa3d86f6a1554
+apps/web/src/pages/onboarding/api/get-main-agent.ts	e083db2a275e806918ff736523917f855ab9378e86f1c90b3be478a06abab60e
+apps/web/src/pages/onboarding/api/get-provider-catalog-queries.ts	336f7d6bd672606bd8bbb95949a75edb4aeeb087f305742b64722c5874c88309
+apps/web/src/pages/onboarding/api/get-provider-catalog.ts	0cf90e06c708e4e746fd3e826ace9aa801b8768e2cc38b31e388d81a6c2c18d2
+apps/web/src/pages/onboarding/api/get-service-status-queries.ts	0e4c911cfef1763c9dd3980bcfe21a2adbabb6fafa7984e8f1f3837782e3583a
+apps/web/src/pages/onboarding/api/get-service-status.ts	d534a0aba1a80032a46021007aa32472f057ed0bd5ddee9a2a460be7dbabae89
+apps/web/src/pages/onboarding/api/install-service-queries.ts	9aace98722d455ea1d52e786db4b8bcfb8a5dc343f34c7412145aff465920e02
+apps/web/src/pages/onboarding/api/list-provider-accounts-queries.ts	c6346fb36d8d2545678f91f9c7be7746561e9bf0682bbcf6b5b9935b16779984
+apps/web/src/pages/onboarding/api/list-provider-accounts.ts	18293449e93709f98c384068236fbd9f9ba02f67cfaddc7e08cf360c24da4e34
+apps/web/src/pages/onboarding/api/rename-main-agent-queries.ts	0c0501fd4bc5f97ea9c60201c67bb154f12fdbb50ced24bf268926e1d2457380
+apps/web/src/pages/onboarding/api/rename-main-agent.ts	a9ac283d87dc09101a2f6f9954c2a3736c159b6adf86e0e74f3b0d1bd8925db7
+apps/web/src/pages/onboarding/api/save-agent-config-queries.ts	7ff78447fae2e99774c6f455d17fa6d4c0a1e976d765044523fead7642d32cfe
+apps/web/src/pages/onboarding/api/save-agent-config.ts	5a7ef7e940c0623d3f4a08cfb2bfcccb167192d4e136e8c5c0ee3b87d5d182a1
+apps/web/src/pages/onboarding/api/setup-account-queries.ts	0e229cb07035dfe07eb014cc07d5d4f42630052afc1615d3e07c8e2e320eac58
+apps/web/src/pages/onboarding/api/setup-account.ts	0535b18f1f0d71cf9c9c746a6bbeff0e13f54e9415fc946b9235167d08e80f1f
+apps/web/src/pages/onboarding/api/submit-provider-login-code-queries.ts	07199a2642cdf20d8cd6d79929865b9b526c6b736d7c261a4da9c32ab79fc3ce
+apps/web/src/pages/onboarding/api/submit-provider-login-code.ts	1ec1948122d5d8eb649c5a81a964b99a6f258c3b4b5377cc21439eada7aed804
+apps/web/src/pages/session/api/get-session-queries.ts	790bc42d818ab6b36cfc3afff0717a865ed8cdd9b3789d8bd5dbc517b5e90abb
+apps/web/src/pages/session/api/get-session.ts	e28d78f155a0809d27e74a7a823e0227a383c21988fd1f40f3d0cfe96e85d1d1
+apps/web/src/pages/session/index.ts	aebdff5d6545f9785a931378d34c5e63e605fd9a6e45b6be91ab09a9bee08777
+apps/web/src/router.tsx	e74e13dd5ef156a4afd8dc7c824e29451517cd4eff77bf5e4d9d78036fd2c050
+apps/web/src/routes/root.tsx	474384d7e96eb6120c510cbf2cbc1a7f88013da30a67601ec67fd8f31d4a4acc
+apps/web/src/shared/api/index.ts	57a45ead4b18e312e2abe46802252b1f0d150c359f1f828020ed434f972e417a
+apps/web/vite.config.ts	e70103a7521902c0004cf49b3d8dd20e573b973c66153c786c483e38147d02a8
+packages/ui/src/tokens.ts	e39b89dc61e26f1e9e35b9a799dac4a6c572996a3751f6d801230dd10d8d0bf1
