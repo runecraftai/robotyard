@@ -610,6 +610,7 @@ if (unit === 'u3' || unit === 'u4') {
     ok('u4.local.branch', (await page.locator('[data-provider-view="local"]').count()) === 1);
     ok('u4.local.no-download', (await page.locator('[data-provider-view="local"] a').count()) === 0, 'no download or external link');
     await shot('provider-local');
+    await aria('provider-local');
     await page.getByRole('button', { name: /Continue anyway/ }).click();
     await waitStep('profile');
     ok('u4.anyway.to-profile', (await step()) === 'profile');
@@ -626,6 +627,7 @@ if (unit === 'u3' || unit === 'u4') {
     ok('u4.plan.branch', (await page.locator('[data-provider-view="plan"]').count()) === 1);
     ok('u4.plan.check', (await page.locator('[data-provider-check]').count()) === 1);
     await shot('provider-plan');
+    await aria('provider-plan');
 
     // A Check that fails is said, not swallowed.
     await page.route('**/api/host/provider-clis/check', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'the local check did not finish' }) }));
