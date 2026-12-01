@@ -566,6 +566,26 @@ describe('the gateway', () => {
     await expect((await relay(endpoint)).json()).resolves.toMatchObject({ login: { state: 'connected' } });
   });
 
+  it('relays the daemon-issued attempt identity and nothing else (R1)', async () => {
+    const endpoint = '/api/backends/accounts/acct-1/login/attempt';
+    const attemptId = `${Date.now()}.${crypto.randomUUID()}`;
+    answer({ attempt: { attemptId, accountId: 'acct-1', issuedAt: Date.now() } });
+    const issued = await relay(endpoint, jsonBody({}));
+    expect(issued.headers.get('cache-control')).toBe('no-store');
+    await expect(issued.json()).resolves.toEqual({ attempt: { attemptId } });
+    expect(seen.at(-1)).toMatchObject({ method: 'POST', url: '/api/backends/accounts/acct-1/login/attempt' });
+
+    // An identity the relay cannot vouch for is not handed to the browser.
+    for (const bad of [{ attempt: { attemptId: 'not-an-id' } }, { attempt: {} }, {}]) {
+      answer(bad);
+      expect((await relay(endpoint, jsonBody({}))).status).toBe(502);
+    }
+    // The browser names nothing: no body field, no query, no other method.
+    expect((await relay(endpoint, jsonBody({ attemptId }))).status).toBe(400);
+    expect((await relay(`${endpoint}?attemptId=${attemptId}`, jsonBody({}))).status).toBe(400);
+    expect((await relay(endpoint, { method: 'GET' })).status).toBe(405);
+  });
+
   it('accepts only a matching, recognized cancellation outcome', async () => {
     const attemptId = `${Date.now()}.${crypto.randomUUID()}`;
     const endpoint = `/api/backends/accounts/acct-1/login?attemptId=${attemptId}`;

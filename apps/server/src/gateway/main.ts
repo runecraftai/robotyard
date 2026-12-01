@@ -65,6 +65,8 @@ type Relayed = {
   queryCode?: string;
   /** An attempt is named on every browser sign-in read and action. */
   loginAttempt?: true;
+  /** The route that issues that attempt: never cached, and a body it cannot project is a `502`. */
+  issuesAttempt?: true;
   /** The JSON body the Surface names, for the methods that carry one. */
   body?: BodyShape;
   /** The largest body this route accepts, in UTF-8 bytes; above it is `413 too_large`. */
@@ -168,6 +170,14 @@ function projectLogin(value: unknown): unknown {
   // Suppressing an expired or unsupported hint is not a process-exit verdict.
   if (!hints) return { state: 'unknown', ...base };
   return { state: 'waiting', verificationUrl: url, userCode: code, ...base };
+}
+
+/** The sign-in attempt's identity, issued by the daemon with its own clock (R1). */
+const LOGIN_ATTEMPT_ID = /^\d{13}\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function projectLoginAttempt(body: unknown) {
+  const attemptId = isObject(body) && isObject(body.attempt) ? text(body.attempt.attemptId) : null;
+  return attemptId !== null && LOGIN_ATTEMPT_ID.test(attemptId) ? { attempt: { attemptId } } : null;
 }
 
 function projectLoginCancellation(body: unknown) {
@@ -501,6 +511,11 @@ const RELAYED: readonly Relayed[] = [
     project: (body) => ({ account: projectAccount(isObject(body) ? body.account : null) }),
   },
   {
+    methods: ['POST'], path: /^\/api\/backends\/accounts\/[^/]+\/login\/attempt$/, query: [], issuesAttempt: true,
+    body: { keys: [] },
+    project: projectLoginAttempt,
+  },
+  {
     methods: ['POST', 'GET'], path: /^\/api\/backends\/accounts\/[^/]+\/login$/, query: ['attemptId'], loginAttempt: true,
     body: { keys: [] },
     project: (body) => ({ login: projectLogin(isObject(body) ? body.login : null) }),
@@ -816,7 +831,7 @@ function refuseQuery(url: URL, route: Relayed): Response | null {
   const allowed = route.query ?? [];
   if (route.loginAttempt) {
     const [attempt, extra] = url.searchParams.getAll('attemptId');
-    if (attempt === undefined || extra !== undefined || !/^\d{13}\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(attempt)) return invalidRequest();
+    if (attempt === undefined || extra !== undefined || !LOGIN_ATTEMPT_ID.test(attempt)) return invalidRequest();
   }
   for (const key of url.searchParams.keys()) {
     if (!allowed.includes(key)) {
@@ -959,7 +974,7 @@ async function mainSeatConfigured(request: Request, upstream: string): Promise<{
 
 async function projectResponse(upstream: Response, route: Relayed, attemptId: string | null, method: string): Promise<Response> {
   const headers = relayedHeaders(upstream);
-  if (route.loginAttempt) headers.set('cache-control', 'no-store');
+  if (route.loginAttempt || route.issuesAttempt) headers.set('cache-control', 'no-store');
   // Every refusal reaches the browser in ONE shape, whatever the daemon put on
   // the private hop: its raw body may carry a path, a command's output or an
   // internal detail the browser must never see.
@@ -975,7 +990,7 @@ async function projectResponse(upstream: Response, route: Relayed, attemptId: st
   }
   const type = upstream.headers.get('content-type') ?? '';
   if (!type.startsWith('application/json')) {
-    if (route.loginAttempt) return json(502, 'upstream_unavailable', 'upstream unavailable');
+    if (route.loginAttempt || route.issuesAttempt) return json(502, 'upstream_unavailable', 'upstream unavailable');
     return new Response(upstream.body, { status: upstream.status, headers });
   }
   let body: unknown = null;
@@ -992,7 +1007,7 @@ async function projectResponse(upstream: Response, route: Relayed, attemptId: st
     }
   }
   const projected = route.project(body);
-  if (route.loginAttempt && projected === null) return json(502, 'upstream_unavailable', 'upstream unavailable');
+  if ((route.loginAttempt || route.issuesAttempt) && projected === null) return json(502, 'upstream_unavailable', 'upstream unavailable');
   return new Response(JSON.stringify(projected), { status: upstream.status, headers });
 }
 

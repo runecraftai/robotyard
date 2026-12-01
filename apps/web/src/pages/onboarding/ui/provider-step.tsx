@@ -49,6 +49,7 @@ import {
   cancelProviderLoginMutation,
   checkProviderClisMutation,
   createProviderAccountMutation,
+  issueProviderLoginAttemptMutation,
   providerAccountsQuery,
   providerCatalogQuery,
   providerClisQuery,
@@ -170,6 +171,7 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   const catalog = useQuery(providerCatalogQuery());
   const inventory = useQuery(providerClisQuery());
   const create = useMutation(createProviderAccountMutation());
+  const issue = useMutation(issueProviderLoginAttemptMutation());
   const start = useMutation(startProviderLoginMutation());
   const cancel = useMutation(cancelProviderLoginMutation());
   const check = useMutation(checkProviderClisMutation());
@@ -363,7 +365,20 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
         }
       }
       if (signal.aborted) return;
-      const current = { accountId: account.id, attemptId: `${Date.now()}.${crypto.randomUUID()}` };
+      // The daemon names the attempt, with its own clock (R1). Nothing has
+      // started yet, so a refusal here is a definitive one.
+      let attemptId: string;
+      try {
+        attemptId = await issue.mutateAsync({ accountId: account.id, signal });
+      } catch {
+        if (signal.aborted) return;
+        setRefusal('The sign-in could not be started.');
+        return;
+      } finally {
+        issue.reset();
+      }
+      if (signal.aborted) return;
+      const current = { accountId: account.id, attemptId };
       active.current = current;
       setClaim(current);
       try {
@@ -708,11 +723,11 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
             data-provider-connect
             onClick={() => void connect()}
             disabled={
-              start.isPending || create.isPending || cancel.isPending || reading || attemptOpen
+              start.isPending || create.isPending || issue.isPending || cancel.isPending || reading || attemptOpen
               || readiness.kind === 'no-installation'
             }
           >
-            {start.isPending || create.isPending
+            {start.isPending || create.isPending || issue.isPending
               ? 'Connecting…'
               : refusal !== null
                 ? 'Try again'

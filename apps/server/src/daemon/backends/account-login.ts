@@ -32,6 +32,7 @@
  * reported as a closed code, never as the CLI's words.
  */
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { dbApi } from '../db.js';
@@ -179,6 +180,8 @@ export type LoginOptions = {
   promptTimeoutMs: number;
   /** How long a finished flow stays readable for the poller. */
   retainMs: number;
+  /** How long an issued attempt may start, on the daemon's own clock. */
+  startWindowMs: number;
   /** Removes a staging directory (swapped by tests to simulate a locked one). */
   removeDir: (dir: string) => void;
   /** Runs a CLI command to the end and returns its stdout (identity probes). */
@@ -194,8 +197,8 @@ export type LoginOptions = {
 
 const OUTPUT_CAP = 64 * 1024;
 const LEASE_MS = 20_000;
-const START_WINDOW_MS = 120_000;
-const LOGIN_EPOCH = Date.now();
+/** Issued attempts one initiator may hold on one account before the oldest is retired. */
+const ISSUED_PER_INITIATOR = 4;
 export const LOGIN_ATTEMPT_ID = /^\d{13}\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export type LoginCancellation = { attemptId: string; outcome: 'stopping' | 'stopped' | 'connected' | 'unknown' };
 // A provider that says nothing about it: a code is short-lived.
@@ -225,6 +228,7 @@ let options: LoginOptions = {
   ttlMs: (_backend, declared) => declared ?? DEFAULT_TTL_MS,
   promptTimeoutMs: 60_000,
   retainMs: 5 * 60_000,
+  startWindowMs: 120_000,
   removeDir: (dir) => rmSync(dir, { recursive: true, force: true }),
   run: defaultRun,
   resolveBin: (name) => { try { return getHost().bin(name); } catch { return null; } },
@@ -244,12 +248,49 @@ function receiptKey(key: string, who: LoginInitiator, attempt: string): string {
   return JSON.stringify([key, who.userId, who.binding, attempt]);
 }
 
-function admissible(attempt: string): boolean {
-  if (!LOGIN_ATTEMPT_ID.test(attempt)) return false;
-  const age = Date.now() - Number(attempt.slice(0, 13));
-  // A previous daemon could have admitted an older ID. Its missing receipt
-  // is not proof of a stop. Never admit a future timestamp either.
-  return Number(attempt.slice(0, 13)) > LOGIN_EPOCH && age >= 0 && age < START_WINDOW_MS;
+/**
+ * The attempts this daemon issued and that have not started yet, per initiator.
+ * The identity comes from here and nowhere else: a browser on another machine
+ * has its own clock, so nothing it writes into an ID can say how old the
+ * attempt is (R1). Admission is membership: an ID this process never issued —
+ * one a previous daemon issued included, since its missing receipt is not
+ * proof of a stop — is never admitted.
+ */
+type Issued = { key: string; accountId: string; who: LoginInitiator; attemptId: string; timer: ReturnType<typeof setTimeout> };
+const issued = new Map<string, Issued>();
+
+function retire(entry: Issued): void {
+  clearTimeout(entry.timer);
+  issued.delete(entry.key);
+  // An issued attempt that can no longer start is a settled one: its late POST
+  // finds this receipt, and its cancel is confirmed rather than unknown.
+  remember(entry.accountId, entry.who, entry.attemptId, 'failed', 'expired');
+}
+
+/**
+ * A new attempt identity for this account and initiator, minted with the
+ * daemon's own clock. The leading digits only keep the shape the relay checks;
+ * nothing reads them. Unstarted, it is admissible for `startWindowMs` of the
+ * daemon's time, then retired.
+ */
+export function issueAccountAttempt(accountId: string, who: LoginInitiator): string {
+  const attemptId = `${Date.now()}.${randomUUID()}`;
+  const key = receiptKey(accountId, who, attemptId);
+  const mine = [...issued.values()].filter((entry) => entry.accountId === accountId && entry.who.userId === who.userId && entry.who.binding === who.binding);
+  for (const entry of mine.slice(0, Math.max(0, mine.length - ISSUED_PER_INITIATOR + 1))) retire(entry);
+  const entry: Issued = { key, accountId, who, attemptId, timer: setTimeout(() => retire(entry), options.startWindowMs) };
+  entry.timer.unref();
+  issued.set(key, entry);
+  return attemptId;
+}
+
+/** Admit an issued, unstarted attempt once: it leaves the issued set as it starts or is cancelled. */
+function admit(accountId: string, who: LoginInitiator, attempt: string): boolean {
+  const entry = issued.get(receiptKey(accountId, who, attempt));
+  if (entry === undefined) return false;
+  clearTimeout(entry.timer);
+  issued.delete(entry.key);
+  return true;
 }
 
 function remember(key: string, who: LoginInitiator, attemptId: string, state: 'connected' | 'failed', failure: LoginFailure | null): void {
@@ -257,7 +298,7 @@ function remember(key: string, who: LoginInitiator, attemptId: string, state: 'c
   if (receipts.has(id)) return;
   receipts.set(id, { attemptId, state, failure });
   // A late POST must age out before we can forget its cancel receipt.
-  const retain = setTimeout(() => receipts.delete(id), Math.max(START_WINDOW_MS, options.retainMs));
+  const retain = setTimeout(() => receipts.delete(id), Math.max(options.startWindowMs, options.retainMs));
   retain.unref();
 }
 
@@ -597,7 +638,7 @@ export function startAccountLogin(account: BackendAccountRow, initiator: LoginIn
   if (attemptId !== undefined) {
     const existing = readAccountAttempt(account.id, initiator, attemptId, false);
     if (existing !== undefined) return existing;
-    if (!admissible(attemptId)) return undefined;
+    if (!admit(account.id, initiator, attemptId)) return undefined;
   }
   try {
     return startLogin(accountTarget(account), initiator, attemptId);
@@ -737,7 +778,7 @@ export function cancelAccountAttempt(accountId: string, who: LoginInitiator, att
   }
   const prior = receipts.get(receiptKey(accountId, who, attemptId));
   if (prior) return { attemptId, outcome: prior.state === 'connected' ? 'connected' : 'stopped' };
-  if (!admissible(attemptId) || flows.get(accountId)?.view.attemptId === attemptId) return { attemptId, outcome: 'unknown' };
+  if (flows.get(accountId)?.view.attemptId === attemptId || !admit(accountId, who, attemptId)) return { attemptId, outcome: 'unknown' };
   // A cancel that arrives before the matching POST prevents that POST from
   // spawning. A miss on GET, by contrast, says nothing about a delayed POST.
   remember(accountId, who, attemptId, 'failed', 'cancelled');
@@ -819,6 +860,8 @@ export function resetAccountLogins(): void {
   for (const key of [...flows.keys()]) cancelLoginInternal(key);
   flows.clear();
   receipts.clear();
+  for (const entry of issued.values()) clearTimeout(entry.timer);
+  issued.clear();
 }
 
 /* ── The host's own sign-in, kept by Timon ──────────────────────────────── */

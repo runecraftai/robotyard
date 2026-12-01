@@ -92,10 +92,12 @@ export function startProvesNothingStarted(status: number | null): boolean {
  * apart (criterion 30):
  *
  * - `idle`: no attempt is claimed;
- * - `starting`: the account create or the start request is out — not observable
- *   yet, so every exit waits, but the owner's own Cancel abandons the request
- *   and cancels whatever the daemon may have started (a held request has no
- *   other way out);
+ * - `starting`: the account create, the attempt's identity (issued by the
+ *   daemon, never minted from this browser's clock: R1) or the start request is
+ *   out — not observable yet, so every exit waits, but the owner's own Cancel
+ *   abandons the request and cancels whatever the daemon may have started (a
+ *   held request has no other way out; an issued identity alone starts
+ *   nothing, and the daemon retires it unstarted);
  * - `confirming`: the start was sent (its answer may have been lost) and the
  *   first status read has not answered;
  * - `unconfirmed`: the status read FAILED — the provider may or may not be
@@ -109,7 +111,7 @@ export type SignInPhase = 'idle' | 'starting' | 'confirming' | 'unconfirmed' | '
 export function signInPhase(input: {
   /** The account the card started (or is starting) a sign-in on. */
   accountId: string | null;
-  /** The account create or the start request is in flight. */
+  /** The account create, the identity request or the start request is in flight. */
   starting: boolean;
   /** The last status read failed (whatever an earlier read answered). */
   readFailed: boolean;

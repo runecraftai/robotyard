@@ -21,6 +21,8 @@
  * - grant: the superadmin only.
  * - sign in (`/login`): like manage, from a browser session only. The flow is
  *   bound to that session: another session, even the same user's, gets 404.
+ *   The attempt's identity is issued here (`POST /login/attempt`), never minted
+ *   by the browser: the daemon's clock alone decides how long it may start.
  *   The pasted code travels in the body, never in the URL, and is never
  *   echoed back nor logged.
  */
@@ -45,7 +47,7 @@ import { backendCatalog, tryDefaultBackendName } from '../../backends/index.js';
 import { productModelBrands } from '../../backends/builtin-declarations.js';
 import {
   LOGIN_ATTEMPT_ID, LoginFlowError, cancelAccountAttempt, cancelAccountLogin, cancelAccountLoginInternal,
-  getAccountLogin, readAccountAttempt, startAccountLogin,
+  getAccountLogin, issueAccountAttempt, readAccountAttempt, startAccountLogin,
   submitAccountLoginCode, type LoginInitiator,
 } from '../../backends/account-login.js';
 import { SESSION_COOKIE, hashSessionToken, readCookie } from '../../users/session.js';
@@ -256,6 +258,17 @@ export function registerAccountRoutes(router: Router): void {
     clearBackendCooldown(accountInstance(row));
     auditRequest(req, 'backend_account.delete', accountInstance(row));
     res.json({ ok: true });
+  });
+
+  router.post('/api/backends/accounts/:id/login/attempt', (req, res) => {
+    const who = loginInitiator(req, res);
+    if (!who) return;
+    const row = managed(req, who.viewer, String(req.params['id'] ?? ''), res);
+    if (!row) return;
+    const parsed = LoginBody.safeParse(req.body ?? {});
+    if (!parsed.success) return invalid(res, parsed.error);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({ attempt: { attemptId: issueAccountAttempt(row.id, who.initiator) } });
   });
 
   router.post('/api/backends/accounts/:id/login', (req, res) => {

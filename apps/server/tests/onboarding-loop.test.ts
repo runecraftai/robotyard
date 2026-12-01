@@ -767,7 +767,10 @@ exit 0
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const providerAccount = (created.body as { account: { id: string; instanceId: string; ready: boolean } }).account;
     assert.equal(providerAccount.ready, false, 'an account exists and is not signed in yet');
-    const loginPath = `/api/backends/accounts/${providerAccount.id}/login?attemptId=${Date.now()}.${crypto.randomUUID()}`;
+    // The attempt's identity is the daemon's, issued through the Surface (R1).
+    const issued = await call(`/api/backends/accounts/${providerAccount.id}/login/attempt`, { method: 'POST', body: {} });
+    assert.equal(issued.status, 201, JSON.stringify(issued.body));
+    const loginPath = `/api/backends/accounts/${providerAccount.id}/login?attemptId=${(issued.body as { attempt: { attemptId: string } }).attempt.attemptId}`;
     const loginStarted = await call(loginPath, { method: 'POST', body: {} });
     assert.equal(loginStarted.status, 202, JSON.stringify(loginStarted.body));
     let signedIn = false;
