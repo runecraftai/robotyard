@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The provenance gate's negative controls: each one corrupts a single fact and
 # must be REJECTED for the reason it claims — the message is asserted, not merely
-# a non-zero exit — and the clean run passes first, so a broken gate cannot pass
-# by saying nothing. CI runs this file; run it locally the same way:
+# a non-zero exit. The clean case checks the provisioned archive, or proves
+# it fails closed without one. CI runs this file; run it locally the same way:
 #
 #   bash tools/source-provenance/controls.sh
 #
@@ -60,8 +60,17 @@ corrupt () { # <label> <expected> <awk program> <file the message names> [record
   cp "$work/$record" "$record"
 }
 
-# The control's own clean run: a listed file passes.
-check --file "$splash"
+# Separate a missing input from each negative control. Asset and ledger
+# validations still run before the archive check, with no bypass in proof mode.
+if [ -n "${ROBOTYARD_SOURCE_ARCHIVE:-}" ] && [ -f "$ROBOTYARD_SOURCE_ARCHIVE" ]; then
+  check --file "$splash" || exit 1
+else
+  reject missing-source-archive 'missing frozen source archive' check --file "$splash"
+fi
+reject wrong-source-archive 'frozen source archive does not match' env \
+  ROBOTYARD_SOURCE_ARCHIVE="$work/$allowlist" \
+  ROBOTYARD_SOURCE_ARCHIVE_SHA256="$(printf '%064d' 0)" \
+  node tools/source-provenance/check.mjs --file "$splash"
 
 # Reachability: a reached but unlisted source, a bundler URL asset, a missing edge.
 printf 'export const provenanceProbe = 1;\n' > "$probe"
@@ -102,11 +111,11 @@ shipped=$'unlisted product source:\n  apps/web/src/provenance-probe.svg'
 printf '<svg xmlns="http://www.w3.org/2000/svg"/>\n' > "$cssProbe"
 printf "\n.ry-provenance-probe { background-image: image-set('provenance-probe.svg' 1x); }\n" >> "$styles"
 approve "$styles"
-reject shipped-image-set "shipped but $shipped" check --file "$styles"
+reject shipped-image-set "$shipped" check --file "$styles"
 cp "$work/$styles" "$styles"; cp "$work/$targets" "$targets"
 printf '\n.ry-provenance-probe { background-image: -webkit-image-set("provenance-probe.svg" 1x); }\n' >> "$styles"
 approve "$styles"
-reject shipped-webkit-image-set "shipped but $shipped" check --file "$styles"
+reject shipped-webkit-image-set "$shipped" check --file "$styles"
 cp "$work/$styles" "$styles"; cp "$work/$targets" "$targets"
 printf "\n@font-face { font-family: ProvenanceProbe; src: url(provenance-probe.svg#probe) format('svg'); }\n" >> "$styles"
 approve "$styles"
@@ -114,9 +123,28 @@ reject font-face-format "$shipped" check --file "$styles"
 cp "$work/$styles" "$styles"; cp "$work/$targets" "$targets"
 sed -i 's|</head>|  <link rel="icon" href="/src/provenance-probe.svg" />\n  </head>|' "$document"
 approve "$document"
-reject shipped-document-link "shipped but $shipped" check --file "$document"
+reject shipped-document-link "$shipped" check --file "$document"
 cp "$work/$document" "$document"; cp "$work/$targets" "$targets"
 rm -f "$cssProbe"
+
+# Remote forms survive bundling without a source filename. Approve the edited
+# importer, not its referenced asset, and demand the dependency-specific error.
+printf '\n.ry-provenance-probe { background-image: image-set("https://example.invalid/probe.svg" 1x); }\n' >> "$styles"
+approve "$styles"
+reject remote-image-set 'unapproved stylesheet asset reference' check --file "$styles"
+cp "$work/$styles" "$styles"; cp "$work/$targets" "$targets"
+printf '\n.ry-provenance-probe { background-image: -webkit-image-set("https://example.invalid/probe.svg" 1x); }\n' >> "$styles"
+approve "$styles"
+reject remote-webkit-image-set 'unapproved stylesheet asset reference' check --file "$styles"
+cp "$work/$styles" "$styles"; cp "$work/$targets" "$targets"
+sed -i 's|</head>|  <link rel="icon" href="https://example.invalid/probe.svg" />\n  </head>|' "$document"
+approve "$document"
+reject remote-document-link 'unapproved document asset reference' check --file "$document"
+cp "$work/$document" "$document"; cp "$work/$targets" "$targets"
+printf '\n@media screen { @import "https://example.invalid/probe.css" print; }\n' >> "$styles"
+approve "$styles"
+reject remote-media-import 'unapproved stylesheet asset reference' check --file "$styles"
+cp "$work/$styles" "$styles"; cp "$work/$targets" "$targets"
 
 # The frozen source pin: another syntactically valid commit of the same source,
 # an abbreviation of the frozen one, and the in-tree base mistyped by one digit

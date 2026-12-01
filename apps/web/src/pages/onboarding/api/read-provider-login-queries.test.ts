@@ -1,51 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
-import { providerLoginQuery } from './read-provider-login-queries.ts';
+import { readLoginStatus, shouldPollLogin } from './read-provider-login-queries.ts';
 
-/**
- * 30: the sign-in poll stops on every terminal answer, on a failed read and on
- * an expired attempt. The answer it asks with is the same factory the card uses,
- * so this is the behaviour, not a copy of it.
- */
-function interval(state: { status: 'pending' | 'success' | 'error'; data?: unknown }): number | false {
-  const options = providerLoginQuery('a-1', 2_000);
-  const next = options.refetchInterval as (query: { state: unknown }) => number | false | undefined;
-  return next({ state }) ?? false;
-}
+const attempt = { accountId: 'a-1', attemptId: 'first' };
+const signal = new AbortController().signal;
+afterEach(() => vi.unstubAllGlobals());
 
-const waiting = (over: Record<string, unknown> = {}) => ({
-  status: 'success' as const,
-  data: { login: { state: 'waiting', expiresAt: Date.now() + 60_000, ...over } },
+it('an absent status is unconfirmed, not a terminal receipt', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 'signin_not_in_progress' }, { status: 404 })));
+  await expect(readLoginStatus(attempt, signal)).rejects.toMatchObject({ status: 404 });
 });
 
-describe('the provider sign-in poll', () => {
-  it('keeps asking only while an attempt can still be in progress', () => {
-    expect(interval({ status: 'pending' })).toBe(2_000);
-    expect(interval(waiting())).toBe(2_000);
-    expect(interval(waiting({ state: 'starting' }))).toBe(2_000);
-  });
+it('does not read a different attempt, even if it says connected', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ login: { attemptId: 'stale', state: 'connected' } })));
+  await expect(readLoginStatus(attempt, signal)).rejects.toThrow('could not be confirmed');
+});
 
-  it('stops on every terminal answer', () => {
-    for (const state of ['connected', 'failed', 'cancelled']) {
-      expect(interval(waiting({ state }))).toBe(false);
-    }
-  });
-
-  it('stops on an expired attempt', () => {
-    expect(interval(waiting({ expiresAt: Date.now() - 1 }))).toBe(false);
-  });
-
-  it('stops on a failed read instead of asking a refusal every two seconds', () => {
-    // `read-provider-login.ts` turns the daemon's "no attempt" answer into the
-    // terminal `cancelled` view; any other refusal is still terminal here.
-    expect(interval({ status: 'error' })).toBe(false);
-  });
-
-  it('is not sent while the card holds it for an in-flight start', () => {
-    // A read racing the start answered "none in progress" and, landing after the
-    // start's own answer, painted a live attempt as cancelled (criterion 30).
-    expect(providerLoginQuery('a-1', 2_000, true).enabled).toBe(false);
-    expect(providerLoginQuery('a-1', 2_000).enabled).toBe(true);
-    expect(providerLoginQuery(null, 2_000).enabled).toBe(false);
-  });
+it('polls while the process may be live, never after an authoritative terminal receipt', () => {
+  for (const phase of ['starting', 'waiting', 'stopping'] as const) expect(shouldPollLogin(phase)).toBe(true);
+  for (const phase of ['unknown', 'connected', 'cancelled', 'failed'] as const) expect(shouldPollLogin(phase)).toBe(false);
 });

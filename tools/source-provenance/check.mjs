@@ -109,8 +109,6 @@ const FROZEN_SOURCES = new Map([
 const IN_TREE = 'robotyard';
 /** The app's own roots for a `/` path: Vite's public folder, then the app. */
 const WEB_ROOTS = ['apps/web/public', 'apps/web'];
-/** What a stylesheet may name without naming a product file. */
-const CSS_EXTERNAL = /^(?:data:|https?:|\/\/|#|about:)/i;
 const HEADER = ['slice', 'target', 'export-or-resource', 'origin', 'source-path', 'source-pin', 'source-sha256', 'allowed-delta', 'purpose'];
 /** The paths whose provenance is the product's own: the tree, the dependency edge, the bundle edge. */
 const DENY_SCOPE = /^(apps\/|packages\/|package\.json$|bun\.lock$)/;
@@ -120,6 +118,8 @@ const DENY_SCOPE = /^(apps\/|packages\/|package\.json$|bun\.lock$)/;
  * and the other four are the pages the router declares.
  */
 const ENTRY_POINTS = [
+  'apps/web/index.html',
+  'apps/web/vite.config.ts',
   'apps/web/src/main.tsx',
   'apps/web/src/pages/onboarding/ui/onboarding-page.tsx',
   'apps/web/src/pages/login/ui/login-page.tsx',
@@ -133,8 +133,6 @@ const IMPORT_SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]/g;
 const BUNDLER_URL = /\bnew\s+URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g;
 /** The form this walker cannot enumerate, and must therefore refuse. */
 const UNFOLLOWABLE = /\bimport\.meta\.glob\s*\(/;
-/** CSS `@import` and every `url(...)` asset a listed stylesheet pulls in. */
-const CSS_SPEC = /@import\s+(?:url\(\s*)?['"]([^'"]+)['"]|url\(\s*['"]?([^'")]+?)['"]?\s*\)/g;
 const PLACEHOLDER_DELTA = /^(?:-|n\/?a|none|tbd|todo|unknown|\?+)$/i;
 /** Zeros or one repeated nibble: a digest-shaped placeholder, never a measurement. */
 const PLACEHOLDER_DIGEST = /^(?:0{64}|([0-9a-f])\1{63})$/;
@@ -332,21 +330,88 @@ function resolveSpec(fromFile, spec) {
   return undefined;
 }
 
-/**
- * One stylesheet edge. CSS resolves `url(name.svg)` against the stylesheet
- * itself — Vite ships that file — so a bare name is a LOCAL asset here, not a
- * package the walker may skip (the fifth review's probe passed for exactly that
- * reason). Only a data URI, a remote URL, a fragment and a custom-property
- * reference name no file; a bare `@import` that is not beside the stylesheet is
- * a package stylesheet; anything else that resolves to nothing fails.
- */
-function cssEdge(fromFile, spec, isImport) {
-  if (CSS_EXTERNAL.test(spec) || /^(?:var|env)\(/.test(spec)) return null;
-  const bare = !spec.startsWith('.') && !spec.startsWith('/');
-  const next = resolveSpec(fromFile, bare ? `./${spec}` : spec);
-  if (next !== undefined) return next;
-  if (bare && isImport) return null;
-  return fail(`unresolved stylesheet edge from ${fromFile}: ${spec}`);
+/** Resolve CSS escapes before interpreting identifiers and resource URLs. */
+function cssText(text) {
+  return text.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\n\r\f])|([^]))/gi, (_match, hex, newline, escaped) => {
+    if (hex !== undefined) {
+      const point = Number.parseInt(hex, 16);
+      return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : '\ufffd';
+    }
+    return newline === undefined ? escaped : '';
+  });
+}
+
+const cssTokens = /\/\*[^]*?\*\/|"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|(?:[-\w]|\\(?:[0-9a-f]{1,6}(?:\r\n|[ \t\r\n\f])?|[^]))+|[^\s]/gi;
+
+/** Resource-bearing tokens; image-set strings are URLs, type() strings aren't. */
+function cssReferences(value, importRule = false) {
+  const tokens = (value.match(cssTokens) ?? []).filter((token) => !token.startsWith('/*'));
+  const refs = [];
+  const stack = [];
+  if (importRule && tokens[0]?.match(/^['"]/)) refs.push(cssText(tokens[0].slice(1, -1)));
+  for (let i = 0; i < tokens.length; i += 1) {
+    const word = tokens[i];
+    if (word === ')') { stack.pop(); continue; }
+    if (word === '(') { stack.push(''); continue; }
+    const name = cssText(word).toLowerCase();
+    if (tokens[i + 1] === '(' && /^[-\w]+$/.test(name)) {
+      i += 1;
+      if (name !== 'url') { stack.push(name); continue; }
+      const end = tokens.indexOf(')', i + 1);
+      if (end < 0) fail('unterminated stylesheet url()');
+      const raw = tokens.slice(i + 1, end).join('');
+      refs.push(cssText(/^['"]/.test(raw) ? raw.slice(1, -1) : raw));
+      i = end;
+      continue;
+    }
+    if (/^['"]/.test(word) && ['image-set', '-webkit-image-set'].includes(stack.at(-1))) refs.push(cssText(word.slice(1, -1)));
+  }
+  if (importRule && refs.length === 0) fail('unsupported stylesheet @import target');
+  return refs;
+}
+
+function stylesheetReferences(file, source) {
+  const fromApp = createRequire(resolve(here(WEB_APP), 'package.json'));
+  let root;
+  try {
+    root = createRequire(fromApp.resolve('vite'))('postcss').parse(source, { from: file });
+  } catch {
+    fail(`cannot parse stylesheet ${file}`);
+  }
+  const refs = [];
+  root.walkAtRules((rule) => {
+    if (cssText(rule.name).toLowerCase() === 'import') refs.push(...cssReferences(rule.params, true));
+  });
+  root.walkDecls((decl) => refs.push(...cssReferences(decl.value)));
+  return refs;
+}
+
+/** Asset attributes on document tags. Quoted values may contain >. */
+function documentReferences(file, source) {
+  const refs = [];
+  const html = source.replace(/<!--[^]*?-->/g, '');
+  const tags = /<(link|img|source|script|video|audio|track)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+  for (const [, tag, attrs] of html.matchAll(tags)) {
+    for (const [, name, double, single, bare] of attrs.matchAll(/([^\s/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+      const value = double ?? single ?? bare;
+      if (/^srcset$/i.test(name) && value !== '') fail(`unsupported document srcset in ${file}`);
+      if (/^href$/i.test(name) && tag.toLowerCase() !== 'link') continue;
+      if (!/^(?:src|href|poster)$/i.test(name)) continue;
+      if (value.includes('&')) fail(`unresolved document asset in ${file}`);
+      refs.push(value);
+    }
+  }
+  return refs;
+}
+
+function assetEdge(file, spec, kind) {
+  if (spec.startsWith('#')) return null;
+  if (spec === '' || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(spec) || /[\u0000-\u0020\\]/.test(spec)) {
+    fail(`unapproved ${kind} asset reference in ${file}`);
+  }
+  const next = resolveSpec(file, spec.startsWith('.') || spec.startsWith('/') ? spec : `./${spec}`);
+  if (next === undefined) fail(`unresolved ${kind} edge from ${file}: ${spec}`);
+  return next;
 }
 
 /**
@@ -372,15 +437,16 @@ function reachable() {
     if (!existsSync(here(file))) fail(`reached but missing on disk: ${file}`);
     reached.add(file);
     const text = readFileSync(here(file), 'utf8');
-    if (file.endsWith('.css')) {
-      for (const match of text.matchAll(CSS_SPEC)) {
-        const spec = (match[1] ?? match[2] ?? '').trim();
-        if (spec === '') continue;
-        const next = cssEdge(file, spec, match[1] !== undefined);
-        if (next !== null && next !== undefined && !reached.has(next)) queue.push(next);
+    if (file.endsWith('.css') || file.endsWith('.html')) {
+      const kind = file.endsWith('.css') ? 'stylesheet' : 'document';
+      const specs = kind === 'stylesheet' ? stylesheetReferences(file, text) : documentReferences(file, text);
+      for (const spec of specs) {
+        const next = assetEdge(file, spec, kind);
+        if (next !== null && !reached.has(next)) queue.push(next);
       }
       continue;
     }
+    if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
     if (UNFOLLOWABLE.test(text)) {
       fail(`unfollowable bundler edge in ${file}: import.meta.glob cannot be enumerated by this gate`);
     }
@@ -423,6 +489,25 @@ async function shipped() {
   const outputs = (Array.isArray(result) ? result : [result]).flatMap((entry) => entry?.output ?? []);
   if (outputs.length === 0) fail(`the ${WEB_APP} build emitted nothing`);
   const files = new Set();
+  const emitted = new Set(outputs.map((output) => output.fileName));
+  for (const output of outputs) {
+    if (output.type !== 'asset' || !/\.(?:css|html)$/i.test(output.fileName)) continue;
+    const source = Buffer.from(output.source).toString('utf8');
+    const specs = output.fileName.endsWith('.css')
+      ? stylesheetReferences(output.fileName, source)
+      : documentReferences(output.fileName, source);
+    for (const spec of specs) {
+      if (spec.startsWith('#')) continue;
+      if (spec === '' || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(spec) || /[\u0000-\u0020\\]/.test(spec)) {
+        fail(`unapproved shipped asset reference in ${output.fileName}`);
+      }
+      const clean = spec.split(/[?#]/, 1)[0];
+      const resolved = clean.startsWith('/') ? clean.slice(1) : toPosix(relative(webRoot, resolve(webRoot, dirname(output.fileName), clean)));
+      if (!emitted.has(resolved) && !existsSync(resolve(webRoot, 'public', resolved))) {
+        fail(`unresolved shipped asset from ${output.fileName}: ${spec}`);
+      }
+    }
+  }
   const repository = resolve(here('.'));
   for (const output of outputs) {
     const sources = output.type === 'chunk' ? output.moduleIds : (output.originalFileNames ?? []);
@@ -443,7 +528,9 @@ async function shipped() {
   const publicDir = here(join(WEB_APP, 'public'));
   if (existsSync(publicDir)) {
     for (const entry of readdirSync(publicDir, { recursive: true, withFileTypes: true })) {
-      if (entry.isFile()) files.add(toPosix(relative(repository, join(entry.parentPath ?? entry.path, entry.name))));
+      const path = toPosix(relative(repository, join(entry.parentPath ?? entry.path, entry.name)));
+      if (entry.isSymbolicLink()) fail(`unsupported symlink in shipped public files: ${path}`);
+      if (entry.isFile()) files.add(path);
     }
   }
   return [...files].sort();
@@ -504,6 +591,44 @@ function approvalOf(row, source) {
   return sha256(
     ['approval/v1', row.target, row['source-pin'].trim(), row['source-path'].trim(), source, row['allowed-delta'].trim(), digest(row.target)].join('\n'),
   );
+}
+
+/**
+ * Trusted archive supplied outside the checkout. Its pinned envelope binds the
+ * source pin/path to the archived bytes independently of the PR's TSV files.
+ * Format: { sources: [{ pin, sourcePath, blobs: [{ sha256, base64 }] }] }.
+ */
+function verifySourceArchive(listed) {
+  const path = process.env.ROBOTYARD_SOURCE_ARCHIVE;
+  const expected = process.env.ROBOTYARD_SOURCE_ARCHIVE_SHA256;
+  if (!path || !existsSync(path)) fail('missing frozen source archive: set ROBOTYARD_SOURCE_ARCHIVE to the provisioned file');
+  if (!expected || !/^[0-9a-f]{64}$/.test(expected)) fail('missing or invalid ROBOTYARD_SOURCE_ARCHIVE_SHA256 for the frozen source archive');
+  const bytes = readFileSync(path);
+  if (sha256(bytes) !== expected) fail('frozen source archive does not match ROBOTYARD_SOURCE_ARCHIVE_SHA256');
+  let sources;
+  try { ({ sources } = JSON.parse(bytes.toString('utf8'))); } catch { fail('invalid frozen source archive JSON'); }
+  if (!Array.isArray(sources)) fail('missing source inventory in the frozen source archive');
+  for (const row of listed) {
+    if (row.inTree) continue;
+    const archived = sources.filter((source) => source?.pin === row['source-pin'].trim() && source.sourcePath === row['source-path'].trim());
+    const blobs = archived.length === 1 ? archived[0].blobs : null;
+    if (!Array.isArray(blobs) || blobs.length === 0) fail(`missing pinned source in the frozen source archive: ${row.target}`);
+    const measured = blobs.map((blob) => {
+      if (!blob || typeof blob.base64 !== 'string' || typeof blob.sha256 !== 'string') {
+        fail(`invalid archived source blob: ${row.target}`);
+      }
+      const decoded = Buffer.from(blob.base64, 'base64');
+      const digest = sha256(decoded);
+      if (decoded.toString('base64') !== blob.base64 || digest !== blob.sha256) fail(`archived source hash mismatch: ${row.target}`);
+      return digest;
+    });
+    const wanted = row['source-sha256'].trim();
+    // Authoring-only references still need pinned archive bytes; they have no
+    // historical copied-blob hash in the allowlist to compare against.
+    if (wanted !== 'not-a-blob' && wanted !== 'n/a (in-tree)' && measured.join(' + ') !== wanted) {
+      fail(`source digest disagrees with the frozen source archive: ${row.target}`);
+    }
+  }
 }
 
 const listed = rows();
@@ -607,6 +732,8 @@ const unnamedShipped = shippedFiles.filter((path) => !(DENY_SCOPE.test(path) && 
 if (unnamedShipped.length > 0) {
   fail(`shipped but unlisted product source:\n  ${unnamedShipped.join('\n  ')}\nVite emits each of these for the app. Record each path and its approved delta in tools/source-provenance/slice-s2.tsv (or freeze it in slice-s2-baseline.txt).`);
 }
+
+verifySourceArchive(listed);
 
 process.stdout.write(
   `provenance: ${listed.length} entries, ${frozen.size} frozen, ${graph.length} reached, ${shippedFiles.length} shipped, ${changedPaths.length} changed paths, all listed\n`,

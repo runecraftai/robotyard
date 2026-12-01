@@ -115,7 +115,8 @@ export type ProviderCliInventory = {
  * prompt, and the expiry. Never a credential, a CLI line or a private field.
  */
 export type ProviderLoginView = {
-  state: 'starting' | 'waiting' | 'connected' | 'cancelled' | 'failed';
+  attemptId: string;
+  state: 'starting' | 'waiting' | 'stopping' | 'unknown' | 'connected' | 'cancelled' | 'failed';
   verificationUrl?: string;
   userCode?: string;
   expiresAt?: number;

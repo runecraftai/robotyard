@@ -767,11 +767,12 @@ exit 0
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const providerAccount = (created.body as { account: { id: string; instanceId: string; ready: boolean } }).account;
     assert.equal(providerAccount.ready, false, 'an account exists and is not signed in yet');
-    const loginStarted = await call(`/api/backends/accounts/${providerAccount.id}/login`, { method: 'POST', body: {} });
+    const loginPath = `/api/backends/accounts/${providerAccount.id}/login?attemptId=${Date.now()}.${crypto.randomUUID()}`;
+    const loginStarted = await call(loginPath, { method: 'POST', body: {} });
     assert.equal(loginStarted.status, 202, JSON.stringify(loginStarted.body));
     let signedIn = false;
     for (let i = 0; i < 100 && !signedIn; i += 1) {
-      const view = await call(`/api/backends/accounts/${providerAccount.id}/login`);
+      const view = await call(loginPath);
       const state = (view.body as { login?: { state?: string } }).login?.state;
       signedIn = state === 'connected';
       if (!signedIn) await new Promise((resolve) => setTimeout(resolve, 100));

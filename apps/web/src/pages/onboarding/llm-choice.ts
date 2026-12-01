@@ -114,13 +114,13 @@ export function signInPhase(input: {
   /** The last status read failed (whatever an earlier read answered). */
   readFailed: boolean;
   /** The daemon's last answered state, when the last read succeeded. */
-  state: 'starting' | 'waiting' | 'connected' | 'failed' | 'cancelled' | undefined;
+  state: 'starting' | 'waiting' | 'stopping' | 'unknown' | 'connected' | 'failed' | 'cancelled' | undefined;
 }): SignInPhase {
   // A create in flight has no account yet and is still an attempt the owner
   // must be able to abandon (criterion 30).
   if (input.starting) return 'starting';
   if (input.accountId === null) return 'idle';
-  if (input.readFailed) return 'unconfirmed';
+  if (input.readFailed || input.state === 'unknown' || input.state === 'stopping') return 'unconfirmed';
   if (input.state === undefined) return 'confirming';
   if (input.state === 'starting' || input.state === 'waiting') return 'live';
   return 'settled';
@@ -166,7 +166,7 @@ export function signInBand(phase: SignInPhase, cancelRefused: boolean, startLost
  * (`waiting` is followed by the provider's hint when there is one).
  */
 export const SIGN_IN_BAND_COPY: Record<SignInBand, string> = {
-  'cancel-refused': 'The daemon did not confirm the cancellation. Cancel again — nothing is kept until it does.',
+  'cancel-refused': 'The daemon did not confirm that the sign-in stopped. Cancel again.',
   unconfirmed:
     'This sign-in could not be confirmed: the provider may still be waiting for you. Cancel it, or check its status again.',
   confirming: 'Checking the sign-in with the provider…',

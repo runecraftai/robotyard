@@ -3,7 +3,7 @@ import { Navigate, useNavigate } from '@tanstack/react-router';
 
 import { sessionQuery } from '../../session/index.ts';
 import { capabilitiesQuery, mainAgentQuery, onboardingProfileQuery } from '../index.ts';
-import { agentViewFor } from '../onboarding-profile.ts';
+import { sheetEntry } from '../onboarding-profile.ts';
 
 import { AgentStep } from './agent-step.tsx';
 import { ReadFailure } from './onboarding-page.tsx';
@@ -65,10 +65,11 @@ export function SetupAgentPage() {
   // what keeps a configured owner from landing on Templates by default. A read
   // that FAILED is not one still loading: queries do not retry by themselves
   // (`main.tsx`), so it is said, with its own retry (criterion 32).
-  if (profile.isError) {
+  const entry = sheetEntry({ answer: profile.data, failed: profile.isError });
+  if (entry.kind === 'error') {
     return <ReadFailure what="profile" retrying={profile.isFetching} onRetry={() => void profile.refetch()} />;
   }
-  if (profile.isPending || profile.data === undefined) {
+  if (entry.kind === 'loading') {
     return (
       <section className="ry-column" aria-busy="true">
         <p className="ry-loading">Loading your profile…</p>
@@ -78,7 +79,7 @@ export function SetupAgentPage() {
   return (
     <AgentStep
       mode="recovery"
-      recommendedView={agentViewFor(profile.data.profile)}
+      recommendedView={entry.view}
       onDone={() => void navigate({ to: '/bots' })}
     />
   );

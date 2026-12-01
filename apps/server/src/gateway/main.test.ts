@@ -502,22 +502,24 @@ describe('the gateway', () => {
   });
 
   it('projects the sign-in to the Surface view: device hints only when real, no private fields', async () => {
+    const attemptId = `${Date.now()}.${crypto.randomUUID()}`;
+    const endpoint = `/api/backends/accounts/acct-1/login?attemptId=${attemptId}`;
     const login = (over: Record<string, unknown>) => ({
-      accountId: 'acct-1', backend: 'codex', state: 'waiting', failure: null, identity: 'ada@example.com',
+      attemptId, accountId: 'acct-1', backend: 'codex', state: 'waiting', failure: null, identity: 'ada@example.com',
       codeSent: false, startedAt: Date.now(), expiresAt: Date.now() + 600_000,
       prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device', code: 'ABCD-12345' }, ...over,
     });
 
     // A real, unexpired device-code prompt of the selected lane crosses flat.
     answer({ login: login({}) });
-    const waiting = await relay('/api/backends/accounts/acct-1/login');
+    const waiting = await relay(endpoint);
     await expect(waiting.json()).resolves.toEqual({
-      login: { state: 'waiting', verificationUrl: 'https://auth.openai.com/codex/device', userCode: 'ABCD-12345', expiresAt: expect.any(Number) },
+      login: { attemptId, state: 'waiting', verificationUrl: 'https://auth.openai.com/codex/device', userCode: 'ABCD-12345', expiresAt: expect.any(Number) },
     });
 
     // `verifying` is pending, with no hints; the private identity never crosses.
     answer({ login: login({ state: 'verifying', prompt: { kind: 'paste-code', url: 'https://evil.example/x' } }) });
-    const verifying = await relay('/api/backends/accounts/acct-1/login');
+    const verifying = await relay(endpoint);
     const verifyingBody = (await verifying.json()) as { login: Record<string, unknown> };
     expect(verifyingBody.login['state']).toBe('waiting');
     expect(verifyingBody.login['verificationUrl']).toBeUndefined();
@@ -527,16 +529,15 @@ describe('the gateway', () => {
 
     // A cancelled flow is cancelled; other failures keep a stable class, not prose.
     answer({ login: login({ state: 'failed', failure: 'cancelled', prompt: null }) });
-    await expect((await relay('/api/backends/accounts/acct-1/login')).json()).resolves.toMatchObject({ login: { state: 'cancelled' } });
+    await expect((await relay(endpoint)).json()).resolves.toMatchObject({ login: { state: 'cancelled' } });
     answer({ login: login({ state: 'failed', failure: 'cli said: token xyz', prompt: null }) });
-    const failed = (await (await relay('/api/backends/accounts/acct-1/login')).json()) as { login: Record<string, unknown> };
+    const failed = (await (await relay(endpoint)).json()) as { login: Record<string, unknown> };
     expect(failed.login['state']).toBe('failed');
     expect(failed.login['reason']).toBeUndefined();
     expect(JSON.stringify(failed)).not.toContain('xyz');
 
     // A prompt outside the one provider page, another lane, an expired attempt or
-    // a malformed code is a terminal refusal with a stable class: no link, and
-    // nothing left pending that the page would poll forever.
+    // a malformed code must withhold the hint without claiming the process ended.
     for (const bad of [
       login({ prompt: { kind: 'device-code', url: 'https://auth.openai.com.evil/codex/device', code: 'ABCD-12345' } }),
       login({ prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device?x=1', code: 'ABCD-12345' } }),
@@ -544,23 +545,41 @@ describe('the gateway', () => {
       login({ prompt: { kind: 'device-code', url: 'https://auth.openai.com/codex/device', code: 'not a code' } }),
     ]) {
       answer({ login: bad });
-      const closed = (await (await relay('/api/backends/accounts/acct-1/login')).json()) as { login: Record<string, unknown> };
-      expect(closed.login['state']).toBe('failed');
-      expect(closed.login['reason']).toBe('unsupported');
+      const closed = (await (await relay(endpoint)).json()) as { login: Record<string, unknown> };
+      expect(closed.login['state']).toBe('unknown');
       expect(closed.login['verificationUrl']).toBeUndefined();
       expect(closed.login['userCode']).toBeUndefined();
     }
 
-    // An expired attempt is its own terminal answer, not a waiting line.
+    // Expiry withholds the prompt; only the daemon can confirm exit.
     answer({ login: login({ expiresAt: Date.now() - 1 }) });
-    const expired = (await (await relay('/api/backends/accounts/acct-1/login')).json()) as { login: Record<string, unknown> };
-    expect(expired.login['state']).toBe('failed');
-    expect(expired.login['reason']).toBe('expired');
+    const expired = (await (await relay(endpoint)).json()) as { login: Record<string, unknown> };
+    expect(expired.login['state']).toBe('unknown');
     expect(expired.login['verificationUrl']).toBeUndefined();
+
+    answer({ login: login({ attemptId: 'another attempt' }) });
+    expect((await relay(endpoint)).status).toBe(502);
+    expect((await relay('/api/backends/accounts/acct-1/login')).status).toBe(400);
 
     // Terminal success carries no hints either.
     answer({ login: login({ state: 'connected', prompt: null, identity: 'ada@example.com' }) });
-    await expect((await relay('/api/backends/accounts/acct-1/login')).json()).resolves.toMatchObject({ login: { state: 'connected' } });
+    await expect((await relay(endpoint)).json()).resolves.toMatchObject({ login: { state: 'connected' } });
+  });
+
+  it('accepts only a matching, recognized cancellation outcome', async () => {
+    const attemptId = `${Date.now()}.${crypto.randomUUID()}`;
+    const endpoint = `/api/backends/accounts/acct-1/login?attemptId=${attemptId}`;
+    const cancel = () => relay(endpoint, { method: 'DELETE', headers: { origin: 'http://localhost:3000' } });
+    for (const outcome of ['stopping', 'stopped', 'connected', 'unknown']) {
+      answer({ cancellation: { attemptId, outcome, accountId: 'acct-1' } });
+      const received = await cancel();
+      expect(received.headers.get('cache-control')).toBe('no-store');
+      await expect(received.json()).resolves.toEqual({ cancellation: { attemptId, outcome } });
+    }
+    answer({ login: { attemptId }, cancellation: { attemptId: `${Date.now()}.${crypto.randomUUID()}`, outcome: 'stopped' } });
+    expect((await cancel()).status).toBe(502);
+    answer({ cancellation: { attemptId, outcome: 'unrecognized' } });
+    expect((await cancel()).status).toBe(502);
   });
 
   it('projects the service answer to stable codes, never the machine\'s prose', async () => {

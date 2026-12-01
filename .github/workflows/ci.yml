@@ -8,6 +8,9 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      ROBOTYARD_SOURCE_ARCHIVE: ${{ vars.ROBOTYARD_SOURCE_ARCHIVE }}
+      ROBOTYARD_SOURCE_ARCHIVE_SHA256: ${{ vars.ROBOTYARD_SOURCE_ARCHIVE_SHA256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,20 +30,14 @@ jobs:
       - name: lint
         run: bun run lint
 
-      # Door 1 of the landing plan: default deny. Any changed path in the product
-      # tree, the dependency edge or the bundle edge must already be recorded in
-      # tools/source-provenance/slice-s2.tsv with its approved delta.
-      - name: provenance allowlist
-        run: node tools/source-provenance/check.mjs --base origin/${{ github.base_ref || 'main' }}
-
       # The gate must actually reject, for the reason it claims: a reached but
       # unlisted source, a missing local edge, a bundler `new URL` asset, an
       # unlisted or missing stylesheet asset, a source pin that is not the frozen
       # one, a delta whose text no longer matches its approved source, a source
       # digest the origin record does not agree with, a placeholder digest and an
       # approved target whose bytes moved. Each control asserts the message, not
-      # merely a non-zero exit, and the clean run passes first so a broken check
-      # cannot pass by saying nothing. The same file runs locally.
+      # merely a non-zero exit, including a missing archive when it isn't
+      # provisioned. The full positive check below still requires the archive.
       - name: provenance allowlist fails closed
         run: bash tools/source-provenance/controls.sh
 
@@ -63,6 +60,12 @@ jobs:
 
       - name: boundary
         run: bun run boundary
+
+      # External source bytes and their independently pinned archive are required.
+      - name: provenance allowlist
+        run: node tools/source-provenance/check.mjs --base "origin/$GITHUB_BASE_REF"
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref || 'main' }}
 
   # Sonda do plano: prova se node-pty carrega sob o Bun no Windows.
   # Enquanto falhar, apenas o processo de terminal fica em Node no Windows.

@@ -2,26 +2,26 @@ import type { ProviderLoginView } from '@robotyard/contracts';
 
 import { request } from '../../../shared/api/index.ts';
 
-/**
- * The provider's own sign-in, started for one account of this installation.
- * The daemon runs it in the account's RobotYard-owned root and returns the
- * interactive hints only; no credential ever reaches this browser.
- */
 export type LoginState = ProviderLoginView['state'];
-
 export type LoginAnswer = { login: ProviderLoginView };
+export type LoginAttempt = { accountId: string; attemptId: string };
 
-/**
- * `signal` is the owner's Cancel on a start that has not answered: the request
- * is abandoned in the browser, and the card cancels on the daemon whatever the
- * start may already have begun there.
- */
-export type StartLogin = { accountId: string; signal?: AbortSignal };
+export function loginPath({ accountId, attemptId }: LoginAttempt): string {
+  return `/api/backends/accounts/${encodeURIComponent(accountId)}/login?attemptId=${encodeURIComponent(attemptId)}`;
+}
 
-export function startProviderLogin({ accountId, signal }: StartLogin): Promise<LoginAnswer> {
-  return request<LoginAnswer>(`/api/backends/accounts/${encodeURIComponent(accountId)}/login`, {
-    method: 'POST',
-    body: {},
-    ...(signal === undefined ? {} : { signal }),
-  });
+export function checkLoginAnswer(answer: LoginAnswer | undefined, attemptId: string): ProviderLoginView {
+  const login = answer?.login;
+  if (login?.attemptId !== attemptId ||
+      !['starting', 'waiting', 'stopping', 'unknown', 'connected', 'failed', 'cancelled'].includes(login.state)) {
+    throw new Error('The sign-in could not be confirmed.');
+  }
+  return login;
+}
+
+/** Start replies carry only a receipt; the live prompt is read separately. */
+export async function startProviderLogin(attempt: LoginAttempt & { signal: AbortSignal }): Promise<Omit<ProviderLoginView, 'verificationUrl' | 'userCode'>> {
+  const answer = await request<LoginAnswer>(loginPath(attempt), { method: 'POST', body: {}, signal: attempt.signal });
+  const { attemptId, state, reason, expiresAt } = checkLoginAnswer(answer, attempt.attemptId);
+  return { attemptId, state, ...(reason === undefined ? {} : { reason }), ...(expiresAt === undefined ? {} : { expiresAt }) };
 }

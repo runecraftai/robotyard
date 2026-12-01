@@ -44,7 +44,8 @@ import { clearBackendCooldown, isBackendCoolingDown } from '../../backend-fallba
 import { backendCatalog, tryDefaultBackendName } from '../../backends/index.js';
 import { productModelBrands } from '../../backends/builtin-declarations.js';
 import {
-  LoginFlowError, cancelAccountLogin, cancelAccountLoginInternal, getAccountLogin, startAccountLogin,
+  LOGIN_ATTEMPT_ID, LoginFlowError, cancelAccountAttempt, cancelAccountLogin, cancelAccountLoginInternal,
+  getAccountLogin, readAccountAttempt, startAccountLogin,
   submitAccountLoginCode, type LoginInitiator,
 } from '../../backends/account-login.js';
 import { SESSION_COOKIE, hashSessionToken, readCookie } from '../../users/session.js';
@@ -68,6 +69,7 @@ const PatchBody = z.object({
 }).strict().refine((body) => body.name !== undefined || body.status !== undefined, { message: 'nothing to change' });
 const GrantsBody = z.object({ userIds: z.array(z.string().min(1).max(128)).max(500) }).strict();
 const LoginBody = z.object({}).strict();
+const AttemptId = z.string().regex(LOGIN_ATTEMPT_ID);
 /** One line: a line break would feed the CLI's next prompt. */
 const CodeBody = z.object({
   code: z.string().min(1).max(4096).refine((value) => !/[\r\n]/.test(value), { message: 'one line only' }),
@@ -249,7 +251,7 @@ export function registerAccountRoutes(router: Router): void {
     if (!viewer) return;
     const row = managed(req, viewer, String(req.params['id'] ?? ''), res);
     if (!row) return;
-    cancelAccountLoginInternal(row.id);
+    if (!cancelAccountLoginInternal(row.id)) return void res.status(409).json(apiError('signin_refused', 'sign-in cleanup could not be confirmed'));
     deleteBackendAccount(row.id);
     clearBackendCooldown(accountInstance(row));
     auditRequest(req, 'backend_account.delete', accountInstance(row));
@@ -263,10 +265,16 @@ export function registerAccountRoutes(router: Router): void {
     if (!row) return;
     const parsed = LoginBody.safeParse(req.body ?? {});
     if (!parsed.success) return invalid(res, parsed.error);
+    const attempt = AttemptId.safeParse(req.query['attemptId']);
+    if (!attempt.success && (req.query['attemptId'] !== undefined || composedBrowser(req))) return invalid(res, attempt.error);
+    res.setHeader('Cache-Control', 'no-store');
     try {
-      res.status(202).json({ login: startAccountLogin(row, who.initiator) });
+      const login = startAccountLogin(row, who.initiator, attempt.data);
+      res.status(202).json({ login: attempt.success ? { attemptId: attempt.data, state: 'unknown', ...login, prompt: null, identity: null } : login });
     } catch (error) {
-      if (error instanceof LoginFlowError) return void res.status(400).json(apiError('signin_refused', error.message, { detail: error.message }));
+      if (error instanceof LoginFlowError) {
+        return void res.status(400).json(apiError('signin_refused', 'The sign-in could not be started.'));
+      }
       throw error;
     }
   });
@@ -282,7 +290,15 @@ export function registerAccountRoutes(router: Router): void {
     const who = loginInitiator(req, res);
     if (!who) return;
     if (!ownBrowserAccount(req, who.viewer, String(req.params['id'] ?? ''))) return void res.status(404).json(apiError('account_unknown', 'unknown account'));
-    const login = getAccountLogin(String(req.params['id'] ?? ''), who.initiator);
+    const id = String(req.params['id'] ?? '');
+    const attempt = AttemptId.safeParse(req.query['attemptId']);
+    if (!attempt.success && (req.query['attemptId'] !== undefined || composedBrowser(req))) return invalid(res, attempt.error);
+    res.setHeader('Cache-Control', 'no-store');
+    if (attempt.success) {
+      const login = readAccountAttempt(id, who.initiator, attempt.data);
+      return void res.json({ login: login ?? { attemptId: attempt.data, state: 'unknown' } });
+    }
+    const login = getAccountLogin(id, who.initiator);
     if (!login) return void res.status(404).json(apiError('signin_not_in_progress', 'no sign-in in progress'));
     res.json({ login });
   });
@@ -291,6 +307,7 @@ export function registerAccountRoutes(router: Router): void {
     const who = loginInitiator(req, res);
     if (!who) return;
     if (!ownBrowserAccount(req, who.viewer, String(req.params['id'] ?? ''))) return void res.status(404).json(apiError('account_unknown', 'unknown account'));
+    if (composedBrowser(req)) return void res.status(400).json(apiError('signin_refused', 'this sign-in does not accept pasted codes'));
     const parsed = CodeBody.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
     try {
@@ -307,7 +324,15 @@ export function registerAccountRoutes(router: Router): void {
     const who = loginInitiator(req, res);
     if (!who) return;
     if (!ownBrowserAccount(req, who.viewer, String(req.params['id'] ?? ''))) return void res.status(404).json(apiError('account_unknown', 'unknown account'));
-    const login = cancelAccountLogin(String(req.params['id'] ?? ''), who.initiator);
+    const id = String(req.params['id'] ?? '');
+    const attempt = AttemptId.safeParse(req.query['attemptId']);
+    if (!attempt.success && (req.query['attemptId'] !== undefined || composedBrowser(req))) return invalid(res, attempt.error);
+    res.setHeader('Cache-Control', 'no-store');
+    if (attempt.success) {
+      if (!managed(req, who.viewer, id, res)) return;
+      return void res.json({ cancellation: cancelAccountAttempt(id, who.initiator, attempt.data) });
+    }
+    const login = cancelAccountLogin(id, who.initiator);
     if (!login) return void res.status(404).json(apiError('signin_not_in_progress', 'no sign-in in progress'));
     res.json({ login });
   });
