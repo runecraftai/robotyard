@@ -19,6 +19,11 @@ splash=apps/web/src/pages/onboarding/ui/splash-step.tsx
 styles=apps/web/src/styles.css
 probe=apps/web/src/pages/onboarding/ui/provenance-probe.ts
 cssProbe=apps/web/src/provenance-probe.svg
+# Committed files under a `node_modules` segment (the P1 probe): one outside any
+# install root, one inside the app's own install root. Both are staged with
+# `git add -N`, so git tracks them as committed source while the control runs.
+nmProbe=docs/node_modules/provenance-probe.js
+pkgProbeDir=apps/web/node_modules/ry-provenance-probe
 for file in "$allowlist" "$origins" "$targets" "$document" "$splash" "$styles"; do
   mkdir -p "$work/$(dirname "$file")"
   cp "$file" "$work/$file"
@@ -26,6 +31,9 @@ done
 restore () {
   for file in "$allowlist" "$origins" "$targets" "$document" "$splash" "$styles"; do cp "$work/$file" "$file"; done
   rm -f "$probe" "$cssProbe" apps/web/src/pages/onboarding/ui/provenance-absent.ts
+  git rm -q --cached --ignore-unmatch -- "$nmProbe" "$pkgProbeDir/index.js" "$pkgProbeDir/package.json" >/dev/null 2>&1
+  rm -rf "$nmProbe" "$pkgProbeDir"
+  rmdir docs/node_modules docs 2>/dev/null
   git checkout -- apps/web/src/pages/onboarding/ui/style-switch.tsx 2>/dev/null || true
   rm -rf "$work"
 }
@@ -126,6 +134,29 @@ approve "$document"
 reject shipped-document-link "$shipped" check --file "$document"
 cp "$work/$document" "$document"; cp "$work/$targets" "$targets"
 rm -f "$cssProbe"
+
+# A `node_modules` segment is a name, not an origin (AD-011; the P1 probe). A
+# file committed under one ships like any other source, so it must be named:
+# outside the product tree it cannot be, and even inside the app's own install
+# root a tracked file is not an installed dependency. The importer is approved
+# each time, so the committed file is the only unnamed fact.
+mkdir -p "$(dirname "$nmProbe")"
+printf 'globalThis.__ryProvenanceProbe = 1;\n' > "$nmProbe"
+git add -f -N -- "$nmProbe"
+printf '\nimport "../../../../../../%s";\n' "$nmProbe" >> "$splash"
+approve "$splash"
+reject committed-node-modules $'unlisted product source:\n  '"$nmProbe" check --file "$splash"
+cp "$work/$splash" "$splash"; cp "$work/$targets" "$targets"
+mkdir -p "$pkgProbeDir"
+printf 'globalThis.__ryProvenanceProbe = 2;\n' > "$pkgProbeDir/index.js"
+printf '{ "name": "ry-provenance-probe", "main": "index.js" }\n' > "$pkgProbeDir/package.json"
+git add -f -N -- "$pkgProbeDir/index.js" "$pkgProbeDir/package.json"
+printf '\nimport "ry-provenance-probe";\n' >> "$splash"
+approve "$splash"
+reject committed-install-root $'unlisted product source:\n  '"$pkgProbeDir/index.js" check --file "$splash"
+cp "$work/$splash" "$splash"; cp "$work/$targets" "$targets"
+git rm -q --cached -- "$nmProbe" "$pkgProbeDir/index.js" "$pkgProbeDir/package.json"
+rm -rf "$nmProbe" "$pkgProbeDir"; rmdir docs/node_modules docs 2>/dev/null
 
 # Remote forms survive bundling without a source filename. Approve the edited
 # importer, not its referenced asset, and demand the dependency-specific error.

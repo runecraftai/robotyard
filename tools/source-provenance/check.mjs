@@ -78,7 +78,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -463,8 +463,9 @@ function reachable() {
  * output rather than from import syntax: each module id of each emitted chunk
  * and each emitted asset's `originalFileNames`. The build runs in memory with
  * the app's own config, inlining disabled so that a small asset is emitted (and
- * named) instead of folded into a data URI. Dependencies under `node_modules`
- * are the dependency edge (`package.json`, `bun.lock`), recorded there.
+ * named) instead of folded into a data URI. Installed dependencies are the
+ * dependency edge (`package.json`, `bun.lock`), recorded there — and only they:
+ * see `installedDependency`.
  */
 async function shipped() {
   const webRoot = resolve(here(WEB_APP));
@@ -519,7 +520,7 @@ async function shipped() {
       const absolute = isAbsolute(clean) ? clean : resolve(webRoot, clean);
       const path = toPosix(relative(repository, absolute));
       if (path.startsWith('../') || isAbsolute(path)) fail(`shipped from outside the repository: ${id} (in ${output.fileName})`);
-      if (path.split('/').includes('node_modules')) continue;
+      if (installedDependency(path, absolute)) continue;
       if (!existsSync(absolute)) fail(`shipped but missing on disk: ${path} (in ${output.fileName})`);
       files.add(path);
     }
@@ -534,6 +535,74 @@ async function shipped() {
     }
   }
   return [...files].sort();
+}
+
+/**
+ * Where `bun install` writes dependencies: `node_modules` at the repository root
+ * and at each workspace the root `package.json` declares. A pattern this cannot
+ * expand exactly is refused rather than guessed at.
+ */
+function installRoots() {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(here('package.json'), 'utf8'));
+  } catch {
+    return fail('cannot read the root package.json, so the dependency install roots are unknown');
+  }
+  const patterns = Array.isArray(manifest.workspaces) ? manifest.workspaces : (manifest.workspaces?.packages ?? []);
+  const roots = ['node_modules'];
+  for (const pattern of patterns) {
+    const parent = typeof pattern === 'string' && pattern.endsWith('/*') ? pattern.slice(0, -2) : pattern;
+    if (typeof parent !== 'string' || parent === '' || /[*?[\]{}!]|^\.|^\/|\.\./.test(parent)) {
+      fail(`unsupported workspace pattern in the root package.json: ${String(pattern)}`);
+    }
+    const dirs = parent === pattern
+      ? [parent]
+      : (existsSync(here(parent)) ? readdirSync(here(parent), { withFileTypes: true }) : [])
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => `${parent}/${entry.name}`);
+    for (const dir of dirs) {
+      if (existsSync(here(join(dir, 'package.json')))) roots.push(`${dir}/node_modules`);
+    }
+  }
+  return roots;
+}
+
+/** Every path git tracks under a `node_modules` segment: committed, therefore source. */
+function trackedUnderNodeModules() {
+  let listing;
+  try {
+    listing = git('ls-files', '-z', '--cached').toString('utf8');
+  } catch {
+    return fail('cannot list the tracked files, so a committed node_modules file cannot be told from a dependency');
+  }
+  return new Set(listing.split('\0').filter((path) => path.split('/').includes('node_modules')));
+}
+
+let dependencyFacts = null;
+/**
+ * A shipped module is dependency code, exempt from the allowlist, only when it
+ * is what `bun install` put there: its path AND its real path lie under an
+ * install root (`installRoots`), and git tracks neither. A `node_modules`
+ * segment is a name, not an origin (AD-011: a label does not establish
+ * provenance). A file committed under one — `docs/node_modules/x.js`, or a
+ * force-added `apps/web/node_modules/x/index.js` — and a file in a
+ * `node_modules` folder no install creates are ordinary source: they must be
+ * listed and approved like any other shipped file, and outside the product
+ * tree they cannot be.
+ */
+function installedDependency(path, absolute) {
+  if (!path.split('/').includes('node_modules')) return false;
+  dependencyFacts ??= { roots: installRoots(), tracked: trackedUnderNodeModules() };
+  let real;
+  try {
+    real = toPosix(relative(realpathSync(here('.')), realpathSync(absolute)));
+  } catch {
+    return false;
+  }
+  return [path, real].every(
+    (candidate) => !dependencyFacts.tracked.has(candidate) && dependencyFacts.roots.some((root) => candidate.startsWith(`${root}/`)),
+  );
 }
 
 function expectedRoots() {
