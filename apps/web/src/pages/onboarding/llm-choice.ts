@@ -24,13 +24,32 @@ export type PlanStatus =
  * The subscription card's status. Read errors are unavailable (never "ready");
  * readiness comes only from `providerReadiness`, which needs the account, its
  * RobotYard sign-in and a listed model of THAT instance.
+ *
+ * `reading` is a Check in flight or the fresh reads it (or the sign-in) started:
+ * while those answers are outstanding the card is pending, and no Continue is
+ * offered, however ready the pre-Check answers looked (criterion 30).
  */
-export function planStatus(readiness: ProviderReadiness, readFailed: boolean): PlanStatus {
+export function planStatus(readiness: ProviderReadiness, readFailed: boolean, reading = false): PlanStatus {
+  if (reading) return 'pending';
   if (readFailed) return 'unavailable';
   return readiness.kind === 'ready' ? 'ready' : 'pending';
 }
 
 /** Whether a normal Continue is legitimate: only real selected-lane evidence. */
-export function planContinue(readiness: ProviderReadiness, readFailed: boolean): string | null {
-  return planStatus(readiness, readFailed) === 'ready' && readiness.kind === 'ready' ? readiness.model : null;
+export function planContinue(readiness: ProviderReadiness, readFailed: boolean, reading = false): string | null {
+  return planStatus(readiness, readFailed, reading) === 'ready' && readiness.kind === 'ready' ? readiness.model : null;
+}
+
+/**
+ * What one press of the provider's single Back control does. It is pure so the
+ * escape that mattered — a live attempt outliving the control, or a create/start
+ * that had not been observed yet — is decided and tested here rather than in a
+ * handler nobody can inspect (criterion 30).
+ */
+export type ProviderExit = 'block' | 'cancel' | 'fork' | 'leave';
+
+export function providerExit(input: { starting: boolean; attemptOpen: boolean; view: LlmView }): ProviderExit {
+  if (input.starting) return 'block';
+  if (input.attemptOpen) return 'cancel';
+  return input.view === 'fork' ? 'leave' : 'fork';
 }

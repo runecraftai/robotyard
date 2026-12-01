@@ -1,20 +1,33 @@
 /**
- * "Choose your LLM" (the source's `steps/llm.tsx`, narrowed to day one): a fork
- * between the subscription and local models, then the chosen branch.
+ * "Choose your LLM" (the source's `steps/llm.tsx`, narrowed to day one): one
+ * persistent masthead — the approved `robot-heads` cast and the title — and only
+ * the block under it changes in place: the fork, then the subscription branch or
+ * the local guidance. The source's header stays put, so the masthead is drawn in
+ * every branch.
  *
  * The subscription branch shows the selected lane's own tool state, and one
  * Connect that starts the provider's own sign-in through RobotYard. The browser
  * receives interactive hints only — a page and a one-time code — never a
  * credential, and never a paste field for a device flow. Cancel stops the
- * attempt and clears what was shown; Back and Anyway wait for that cancellation
- * before they leave, so a pending attempt never outlives its controls.
+ * attempt and clears what was shown; the ONE Back control — the shell's — and
+ * the two exploration buttons all leave through that same cancellation, so a
+ * pending attempt never outlives its controls. A refused cancellation keeps the
+ * owner on the card with the refusal and a retry, and never leaves the hints
+ * behind as if they still meant something.
+ *
+ * Readiness is fresh evidence, never a remembered answer: a Check in flight, the
+ * post-sign-in re-read and the post-Check re-read all hold the card at pending,
+ * so Ready and Continue exist only after the installation, the account and the
+ * catalogue were read again.
+ *
  * `Continue anyway` (and the Local branch) explore the profile without pretending
  * the provider is ready; the real configuration and welcome stay closed until it
  * is.
  */
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject, type ReactElement } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { RobotHead, type RobotHeadShape } from 'robot-heads';
 
 import { SELECTED_PROVIDER, isSelectedProvider, type ProviderCliInventory } from '@robotyard/contracts';
 
@@ -30,7 +43,7 @@ import {
   providerLoginQuery,
   startProviderLoginMutation,
 } from '../index.ts';
-import { planContinue, planStatus } from '../llm-choice.ts';
+import { planContinue, planStatus, providerExit } from '../llm-choice.ts';
 import { ProviderCliCards } from './provider-cli-cards.tsx';
 
 export type ProviderReadiness =
@@ -81,7 +94,54 @@ type View = 'fork' | 'plan' | 'local';
  */
 export type ProviderAnswer = { kind: 'ready'; model: string } | { kind: 'explore' };
 
-export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) => void; onExplore: () => void }): ReactElement {
+/** The row above the title: the approved cast, one head per shape. */
+const MASTHEAD: readonly { shape: RobotHeadShape; colour: string; size: number }[] = [
+  { shape: 'circle', colour: '#7ed957', size: 48 },
+  { shape: 'square', colour: '#ff5fbf', size: 34 },
+  { shape: 'rectangle', colour: '#d4a373', size: 56 },
+  { shape: 'circle', colour: '#8a5a3b', size: 84 },
+  { shape: 'hexagon', colour: '#a35bff', size: 62 },
+  { shape: 'circle', colour: '#3fa9ff', size: 32 },
+  { shape: 'rectangle', colour: '#ffc233', size: 46 },
+];
+
+/** The source's sticky header: the cast, the title, the promise — same in every branch. */
+function ProviderHeader({ subtitle }: { subtitle: string }): ReactElement {
+  return (
+    <div className="ry-provider-header">
+      <div className="ry-provider-masthead" aria-hidden data-provider-masthead>
+        {MASTHEAD.map((head, index) => (
+          <RobotHead
+            key={index}
+            shape={head.shape}
+            color={head.colour}
+            size={head.size}
+            state="idle"
+            antenna={false}
+            floorShadow={false}
+            interactive={false}
+            seed={index / 10}
+          />
+        ))}
+      </div>
+      <h1 className="ry-provider-title">{'Choose\nyour LLM.'}</h1>
+      <p className="ry-subtitle">{subtitle}</p>
+    </div>
+  );
+}
+
+type ProviderStepProps = {
+  onReady: (model: string) => void;
+  onExplore: () => void;
+  /** Leave the step for Background. Called only after the cancellation settled. */
+  onLeave: () => void;
+  /** The branch on screen, so the page offers the one eligible Back. */
+  onViewChange: (view: View) => void;
+  /** The page's Back calls this: every deliberate exit runs the same guard. */
+  exitRef: MutableRefObject<(() => Promise<void>) | null>;
+};
+
+export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRef }: ProviderStepProps): ReactElement {
   const accounts = useQuery(providerAccountsQuery());
   const catalog = useQuery(providerCatalogQuery());
   const inventory = useQuery(providerClisQuery());
@@ -95,37 +155,52 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
   const [refusal, setRefusal] = useState<string | null>(null);
   const [checkFailure, setCheckFailure] = useState<string | null>(null);
   const [cancelFailed, setCancelFailed] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const login = useQuery(providerLoginQuery(accountId, 2_000));
   const reconciled = useRef(false);
 
   const attempt = login.data?.login;
   const readFailed = accounts.isError || catalog.isError || inventory.isError;
+  // A Check in flight and the reads it triggers are not evidence yet: the card
+  // says pending and the Continue does not exist until they answer (criterion 30).
+  const checking = check.isPending || refreshing;
+  const reading = checking || reconciling;
   const readiness = providerReadiness({
     accounts: accounts.data?.accounts ?? [],
     catalog: catalog.data?.backends ?? [],
     inventory: inventory.data,
   });
-  const status = planStatus(readiness, readFailed);
-  const model = planContinue(readiness, readFailed);
+  const status = planStatus(readiness, readFailed, reading);
+  const model = planContinue(readiness, readFailed, reading);
   const connected = attempt?.state === 'connected';
   const live = attempt?.state === 'waiting' || attempt?.state === 'starting';
+  // An attempt the card may still own: live, or started but not read yet.
+  const attemptOpen = accountId !== null && (attempt === undefined || live);
   // "Anyway" appears once the screen has a real non-ready answer — not while the
   // reads are still in flight, and not while a verification could still succeed.
   const loaded = !accounts.isPending && !catalog.isPending && !inventory.isPending;
-  const answered = loaded && status !== 'ready';
+  const answered = loaded && !reading && status !== 'ready';
+
+  useEffect(() => {
+    onViewChange(view);
+  }, [view, onViewChange]);
 
   // The sign-in turned `connected`: every attempt re-reads the three facts and
-  // waits for those answers, once. The card shows ready only when they say so.
+  // waits for those answers, once. Until they land the card is pending, never
+  // ready from the pre-sign-in answers.
   useEffect(() => {
     if (!connected || reconciled.current) return;
     reconciled.current = true;
+    setReconciling(true);
     void (async () => {
       try {
         await Promise.all([accounts.refetch(), catalog.refetch(), inventory.refetch()]);
       } catch {
         // A failed re-read stays a failed read: the card shows unavailable, never
         // ready from the pre-sign-in answers.
-        reconciled.current = false;
+      } finally {
+        setReconciling(false);
       }
     })();
   }, [connected, accounts, catalog, inventory]);
@@ -197,21 +272,65 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
   };
 
   /**
-   * Leave the branch only once nothing is pending: a live attempt is cancelled
-   * and its hints are dropped first, and a cancellation the daemon did not
-   * confirm keeps the owner here with the refusal instead of a dead claim behind.
+   * Leave the branch only once nothing is pending: a live attempt (or one whose
+   * start was sent and not read yet) is cancelled first, and a cancellation the
+   * daemon did not confirm keeps the owner here with the refusal instead of a
+   * dead claim behind.
    */
   const stopAttempt = async (): Promise<boolean> => {
-    if (live) return await cancelAttempt();
+    if (attemptOpen) return await cancelAttempt();
     forgetAttempt();
     return true;
   };
+
+  /** Creating or starting is not observable yet, so it blocks an exit by itself. */
+  const startingNow = create.isPending || start.isPending;
+
+  const leave = async (): Promise<void> => {
+    switch (providerExit({ starting: startingNow, attemptOpen, view })) {
+      case 'block':
+        setRefusal('The sign-in is starting. Wait for the provider, or cancel it before leaving.');
+        return;
+      case 'cancel':
+        if (!(await cancelAttempt())) return;
+        if (view === 'fork') {
+          onLeave();
+          return;
+        }
+        setView('fork');
+        setRefusal(null);
+        setCheckFailure(null);
+        setCancelFailed(false);
+        return;
+      case 'fork':
+        setView('fork');
+        setRefusal(null);
+        setCheckFailure(null);
+        setCancelFailed(false);
+        return;
+      default:
+        onLeave();
+    }
+  };
+  // The page's one Back control runs this exact handler, so the shell and the
+  // branch cannot diverge: no exit skips the cancellation.
+  useEffect(() => {
+    exitRef.current = leave;
+  });
 
   const runCheck = async (): Promise<void> => {
     if (check.isPending) return;
     setCheckFailure(null);
     try {
       await check.mutateAsync();
+      // The host answered; the account and the catalogue are read again so Ready
+      // is fresh evidence of all three, not the pre-Check answers (criterion 30).
+      setRefreshing(true);
+      try {
+        await Promise.all([accounts.refetch(), catalog.refetch(), inventory.refetch()]);
+      } finally {
+        setRefreshing(false);
+      }
     } catch (error) {
       // A Check that failed proves nothing: the card says so and keeps Anyway.
       setCheckFailure(error instanceof ApiError ? error.message : 'The local check did not finish.');
@@ -220,16 +339,12 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
     }
   };
 
-  const backToFork = async (): Promise<void> => {
-    if (!(await stopAttempt())) return;
-    setView('fork');
-    setRefusal(null);
-    setCheckFailure(null);
-    setCancelFailed(false);
-  };
-
   /** Anyway is an explicit explore intent, not a claim: it cancels a live attempt first. */
   const explore = async (): Promise<void> => {
+    if (startingNow) {
+      setRefusal('The sign-in is starting. Wait for the provider, or cancel it before leaving.');
+      return;
+    }
     if (!(await stopAttempt())) return;
     onExplore();
   };
@@ -237,11 +352,7 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
   if (view === 'fork') {
     return (
       <section className="ry-column" data-onboarding-step="provider" data-provider-view="fork">
-        <h1 className="ry-title">Choose your LLM.</h1>
-        <p className="ry-subtitle">
-          RobotYard runs on the AI subscription you already have. Never a bill per token. Only the provider you choose
-          here receives any traffic.
-        </p>
+        <ProviderHeader subtitle="RobotYard runs on the AI subscription you already have. Never a bill per token. Only the provider you choose here receives any traffic." />
         <div className="ry-card-list" role="group" aria-label="Choose your LLM">
           <button type="button" className="ry-choice" data-choice="plan" onClick={() => setView('plan')}>
             <span>
@@ -271,8 +382,7 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
   if (view === 'local') {
     return (
       <section className="ry-column" data-onboarding-step="provider" data-provider-view="local">
-        <h1 className="ry-title">Use local models.</h1>
-        <p className="ry-subtitle">Runs open models (Llama, Qwen, Mistral…) on this computer with Ollama.</p>
+        <ProviderHeader subtitle="Ollama runs open models on this computer, and nothing leaves your machine. This build cannot launch local models yet." />
         <div className="ry-card-list ry-card-list-flat">
           <div className="ry-choice" data-choice="local-explained">
             <span>
@@ -286,9 +396,6 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
           </div>
         </div>
         <div className="ry-actions">
-          <button type="button" className="ry-button-quiet" onClick={() => void backToFork()}>
-            Back
-          </button>
           <button type="button" className="ry-button-quiet" data-provider-anyway onClick={() => void explore()}>
             Continue anyway
           </button>
@@ -301,75 +408,79 @@ export function ProviderStep({ onReady, onExplore }: { onReady: (model: string) 
 
   return (
     <section className="ry-column" data-onboarding-step="provider" data-provider-view="plan">
-      <h1 className="ry-title">Use my AI subscription.</h1>
-      <p className="ry-subtitle">
-        {SELECTED_PROVIDER}, under a RobotYard-owned account. The provider&apos;s sign-in and inference are the only
-        network traffic of this setup.
-      </p>
-      <ProviderCliCards inventory={inventory.data} checking={check.isPending} onCheck={() => void runCheck()} checkFailure={checkFailure} />
+      <ProviderHeader subtitle={`${SELECTED_PROVIDER}, under a RobotYard-owned account. The provider's sign-in and inference are the only network traffic of this setup.`} />
+      <h2 className="ry-provider-branch">Use my AI subscription.</h2>
+      <ProviderCliCards inventory={inventory.data} checking={checking} onCheck={() => void runCheck()} checkFailure={checkFailure} />
       <div className="ry-card-list ry-card-list-flat" data-plan-card>
         <div className="ry-choice" data-plan-state={status}>
           <span>
             <span className="ry-choice-title">{SELECTED_PROVIDER} subscription</span>
             <span className="ry-choice-detail" role="status" aria-live="polite">
-              {status === 'ready' && model !== null
-                ? `Ready with ${model}.`
-                : status === 'unavailable'
-                  ? 'The provider state could not be read. Check again, or continue anyway to set up your profile.'
-                  : attempt?.state === 'waiting'
-                    ? 'Waiting for the provider to confirm the sign-in…'
-                    : attempt?.state === 'starting'
-                      ? 'Starting the provider sign-in…'
-                      : readiness.kind === 'no-model'
-                        ? 'The account is connected, but it lists no model RobotYard can launch.'
-                        : readiness.kind === 'no-installation'
-                          ? `The ${SELECTED_PROVIDER} tool was not found on this machine. Check below; this build installs no provider.`
-                          : attempt?.state === 'failed'
-                            ? `The sign-in did not finish (${attempt.reason ?? 'failed'}). Try again.`
-                            : attempt?.state === 'cancelled'
-                              ? 'The sign-in was cancelled. Nothing was kept.'
-                              : 'Not signed in. Connect your account to continue.'}
+              {reading
+                ? 'Checking the provider again: the card shows ready only after a fresh answer.'
+                : status === 'ready' && model !== null
+                  ? `Ready with ${model}.`
+                  : status === 'unavailable'
+                    ? 'The provider state could not be read. Check again, or continue anyway to set up your profile.'
+                    : attempt?.state === 'waiting'
+                      ? 'Waiting for the provider to confirm the sign-in…'
+                      : attempt?.state === 'starting'
+                        ? 'Starting the provider sign-in…'
+                        : readiness.kind === 'no-model'
+                          ? 'The account is connected, but it lists no model RobotYard can launch.'
+                          : readiness.kind === 'no-installation'
+                            ? `The ${SELECTED_PROVIDER} tool was not found on this machine. Check below; this build installs no provider.`
+                            : attempt?.state === 'failed'
+                              ? `The sign-in did not finish (${attempt.reason ?? 'failed'}). Try again.`
+                              : attempt?.state === 'cancelled'
+                                ? 'The sign-in was cancelled. Nothing was kept.'
+                                : 'Not signed in. Connect your account to continue.'}
             </span>
           </span>
         </div>
       </div>
 
       {attempt !== undefined && (attempt.state === 'waiting' || attempt.state === 'starting') && (
-        <div className="ry-banner" role="status" aria-live="polite" data-provider-login={attempt.state}>
-          <p style={{ margin: 0 }}>
-            Waiting for the provider&apos;s own sign-in
-            {attempt.verificationUrl !== undefined && (
-              <>
-                {' — '}
-                <a href={attempt.verificationUrl} target="_blank" rel="noreferrer noopener">
-                  open the provider page
-                </a>
-              </>
-            )}
-            {attempt.userCode !== undefined && (
-              <>
-                {' '}and enter the code it shows: <strong data-provider-code>{attempt.userCode}</strong>
-              </>
-            )}
-            .
-          </p>
-          <div className="ry-actions">
-            <button type="button" className="ry-button-quiet" onClick={() => void cancelAttempt()} disabled={cancel.isPending}>
-              Cancel
-            </button>
-          </div>
-          {cancelFailed && (
-            <p className="ry-choice-detail" role="alert">
+        <div
+          className="ry-banner"
+          role={cancelFailed ? 'alert' : 'status'}
+          aria-live="polite"
+          data-provider-login={cancelFailed ? 'cancel-refused' : attempt.state}
+        >
+          {cancelFailed ? (
+            // The hints are ephemeral and are not reused as a claim: the refusal
+            // is what the owner must see, with the retry that settles it.
+            <p style={{ margin: 0 }}>
               The daemon did not confirm the cancellation. Cancel again — nothing is kept until it does.
             </p>
+          ) : (
+            <p style={{ margin: 0 }}>
+              Waiting for the provider&apos;s own sign-in
+              {attempt.verificationUrl !== undefined && (
+                <>
+                  {' — '}
+                  <a href={attempt.verificationUrl} target="_blank" rel="noreferrer noopener">
+                    open the provider page
+                  </a>
+                </>
+              )}
+              {attempt.userCode !== undefined && (
+                <>
+                  {' '}and enter the code it shows: <strong data-provider-code>{attempt.userCode}</strong>
+                </>
+              )}
+              .
+            </p>
           )}
+          <div className="ry-actions">
+            <button type="button" className="ry-button-quiet" onClick={() => void cancelAttempt()} disabled={cancel.isPending}>
+              {cancelFailed ? 'Cancel again' : 'Cancel'}
+            </button>
+          </div>
         </div>
       )}
 
       <div className="ry-actions">
-        <button type="button" className="ry-button-quiet" onClick={() => void backToFork()}>
-          Back
-        </button>
         {status === 'ready' && model !== null ? (
           <button type="button" className="ry-button" data-continue onClick={() => onReady(model)}>
             Continue

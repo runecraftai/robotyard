@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { llmBack, planContinue, planStatus } from './llm-choice.ts';
+import { llmBack, planContinue, planStatus, providerExit } from './llm-choice.ts';
 
 describe('the provider step decisions', () => {
   it('keeps the branch the fork opened', () => {
@@ -20,5 +20,33 @@ describe('the provider step decisions', () => {
     expect(planStatus({ kind: 'no-model', accountId: 'a' }, false)).toBe('pending');
     expect(planStatus({ kind: 'ready', accountId: 'a', model: 'gpt-5.5' }, true)).toBe('unavailable');
     expect(planContinue({ kind: 'ready', accountId: 'a', model: 'gpt-5.5' }, true)).toBeNull();
+  });
+
+  it('holds the card at pending while a Check or its fresh reads are in flight', () => {
+    const ready = { kind: 'ready', accountId: 'a', model: 'gpt-5.5' } as const;
+    // Pre-Check evidence said ready; the Check is still out, so Ready and
+    // Continue must not be on screen together with "Checking…" (criterion 30).
+    expect(planStatus(ready, false, true)).toBe('pending');
+    expect(planContinue(ready, false, true)).toBeNull();
+    // Once the reads answer, the same evidence may claim readiness again.
+    expect(planStatus(ready, false, false)).toBe('ready');
+  });
+});
+
+describe('the provider step’s one Back control', () => {
+  it('is blocked while an attempt is being created or started, before it is observed live', () => {
+    expect(providerExit({ starting: true, attemptOpen: false, view: 'fork' })).toBe('block');
+    expect(providerExit({ starting: true, attemptOpen: false, view: 'plan' })).toBe('block');
+  });
+
+  it('cancels an attempt the card may still own before it goes anywhere', () => {
+    expect(providerExit({ starting: false, attemptOpen: true, view: 'fork' })).toBe('cancel');
+    expect(providerExit({ starting: false, attemptOpen: true, view: 'plan' })).toBe('cancel');
+  });
+
+  it('returns a branch to the fork, and only the fork leaves the step', () => {
+    expect(providerExit({ starting: false, attemptOpen: false, view: 'plan' })).toBe('fork');
+    expect(providerExit({ starting: false, attemptOpen: false, view: 'local' })).toBe('fork');
+    expect(providerExit({ starting: false, attemptOpen: false, view: 'fork' })).toBe('leave');
   });
 });
