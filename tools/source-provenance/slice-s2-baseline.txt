@@ -37,9 +37,7 @@ apps/web/src/pages/login/index.ts	308db02c4267f57459960a6d61edbb043fbba4cdb2b7ac
 apps/web/src/pages/onboarding/api/apply-setup-queries.ts	fc6174a25b8a1d34a20749a9741ec6d7ddc30991ce4962c88e8fed51af61fa4d
 apps/web/src/pages/onboarding/api/apply-setup.ts	e71cb0c692714e8ae4c327e2c30a502ed313d5e0a105797a440e16b2b4703930
 apps/web/src/pages/onboarding/api/cancel-provider-login-queries.ts	bd17d9828ffb186f76e50763deede975e735816e620aa3c8552e6bcbf30d67dd
-apps/web/src/pages/onboarding/api/cancel-provider-login.ts	70151b7899a9de28bfe529688d0cb14ff917e4e9e13b12ef4c2f60fc679c3cdf
 apps/web/src/pages/onboarding/api/create-provider-account-queries.ts	59ff9d58bf047b9c1abaffe6c346d50682f508b43dee61e55ae7ceaa988125c4
-apps/web/src/pages/onboarding/api/create-provider-account.ts	883e45d23ca6390f3563db0dfd2bfab08cb6567035ce3dec6f41f88b74f09d97
 apps/web/src/pages/onboarding/api/get-agent-config-queries.ts	73d7f8c2c60f46b3e66e698091fbb9c660696943bdb2d187fa636fd8dfd2a3ff
 apps/web/src/pages/onboarding/api/get-agent-config.ts	473dda693923a36690f3d25ffdc1ead27d93de5231274d9bb5e8582ba10798d2
 apps/web/src/pages/onboarding/api/get-capabilities-queries.ts	0e1d0b40022e74a5f844a406560cd65fa0472b0acdfdd41f4e422dbc79cc1eb7
@@ -68,3 +66,4 @@ apps/web/src/router.tsx	e74e13dd5ef156a4afd8dc7c824e29451517cd4eff77bf5e4d9d7803
 apps/web/src/routes/root.tsx	474384d7e96eb6120c510cbf2cbc1a7f88013da30a67601ec67fd8f31d4a4acc
 apps/web/src/shared/api/client.ts	4a28bbd81220e8abb1c1b4fcf2596ffc282ff767425ed1646da1d9174ccb1606
 apps/web/src/shared/api/index.ts	57a45ead4b18e312e2abe46802252b1f0d150c359f1f828020ed434f972e417a
+packages/ui/src/tokens.ts	e39b89dc61e26f1e9e35b9a799dac4a6c572996a3751f6d801230dd10d8d0bf1

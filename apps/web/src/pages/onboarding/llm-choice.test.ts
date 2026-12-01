@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  SIGN_IN_BAND_COPY,
+  START_EXIT_COPY,
   llmBack,
   planContinue,
   planStatus,
   providerExit,
+  signInBand,
   signInControls,
   signInOpen,
   signInPhase,
   startProvesNothingStarted,
+  type SignInPhase,
 } from './llm-choice.ts';
 
 describe('the provider step decisions', () => {
@@ -100,10 +104,13 @@ describe('the sign-in attempt, as one state machine', () => {
             const phase = signInPhase({ accountId, starting, readFailed, state });
             for (const cancelRefused of [false, true]) {
               const controls = signInControls(phase, cancelRefused);
-              // Open means every exit cancels first; the band and its Cancel are
-              // on screen in exactly those states, refused or not.
-              expect(controls.cancel).toBe(signInOpen(phase));
-              expect(controls.band).toBe(signInOpen(phase));
+              // Open means every exit cancels first; a start still out is not
+              // open (its exits wait) but it is pending, and a held request has
+              // no other way out. The band and its Cancel are on screen in
+              // exactly those states, refused or not.
+              const pending = signInOpen(phase) || phase === 'starting';
+              expect(controls.cancel).toBe(pending);
+              expect(controls.band).toBe(pending);
               // A hint is never shown for an attempt the card could not confirm.
               if (controls.hint) expect(phase).toBe('live');
             }
@@ -133,11 +140,42 @@ describe('the sign-in attempt, as one state machine', () => {
     expect(signInControls(phase, false)).toEqual({ band: true, cancel: true, recheck: false, hint: false });
   });
 
-  it('cancels nothing while the start is in flight: the exit waits instead', () => {
-    const phase = signInPhase({ accountId: 'a-1', starting: true, readFailed: true, state: 'waiting' });
-    expect(phase).toBe('starting');
-    expect(signInOpen(phase)).toBe(false);
-    expect(providerExit({ starting: true, attemptOpen: signInOpen(phase), view: 'plan' })).toBe('block');
+  it('makes the exits wait for a start in flight, and offers the owner its own Cancel there', () => {
+    // 30b: a held start told the owner to cancel it and showed no Cancel; the
+    // request has no answer to wait for, so the band's Cancel is the way out.
+    for (const accountId of [null, 'a-1']) {
+      const phase = signInPhase({ accountId, starting: true, readFailed: true, state: 'waiting' });
+      expect(phase).toBe('starting');
+      expect(signInOpen(phase)).toBe(false);
+      expect(providerExit({ starting: true, attemptOpen: signInOpen(phase), view: 'plan' })).toBe('block');
+      expect(signInControls(phase, false)).toEqual({ band: true, cancel: true, recheck: false, hint: false });
+      expect(signInBand(phase, false, false)).toBe('starting');
+    }
+  });
+
+  it('names only controls that are on screen, in every phase and after a refused cancellation', () => {
+    // The class behind 30b: a sentence that tells the owner to cancel, or to
+    // check the status again, is only ever shown beside that control.
+    const PHASES: readonly SignInPhase[] = ['idle', 'starting', 'confirming', 'unconfirmed', 'live', 'settled'];
+    for (const phase of PHASES) {
+      for (const cancelRefused of [false, true]) {
+        for (const startLost of [false, true]) {
+          const controls = signInControls(phase, cancelRefused);
+          const band = signInBand(phase, cancelRefused, startLost);
+          expect(band !== null).toBe(controls.band);
+          if (band === null) continue;
+          const copy = SIGN_IN_BAND_COPY[band];
+          if (/\bcancel\b/i.test(copy)) expect(controls.cancel).toBe(true);
+          if (/check its status again/i.test(copy)) expect(controls.recheck).toBe(true);
+        }
+        // An exit that waits says to cancel: the band's Cancel must be there.
+        const starting = phase === 'starting';
+        if (providerExit({ starting, attemptOpen: signInOpen(phase), view: 'plan' }) === 'block') {
+          expect(START_EXIT_COPY).toMatch(/cancel/i);
+          expect(signInControls(phase, cancelRefused).cancel).toBe(true);
+        }
+      }
+    }
   });
 
   it('shows the hint only for a live answer, and not beside a refused cancellation', () => {

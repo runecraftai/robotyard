@@ -93,7 +93,9 @@ export function startProvesNothingStarted(status: number | null): boolean {
  *
  * - `idle`: no attempt is claimed;
  * - `starting`: the account create or the start request is out — not observable
- *   yet, so nothing can be cancelled and every exit waits;
+ *   yet, so every exit waits, but the owner's own Cancel abandons the request
+ *   and cancels whatever the daemon may have started (a held request has no
+ *   other way out);
  * - `confirming`: the start was sent (its answer may have been lost) and the
  *   first status read has not answered;
  * - `unconfirmed`: the status read FAILED — the provider may or may not be
@@ -114,8 +116,10 @@ export function signInPhase(input: {
   /** The daemon's last answered state, when the last read succeeded. */
   state: 'starting' | 'waiting' | 'connected' | 'failed' | 'cancelled' | undefined;
 }): SignInPhase {
-  if (input.accountId === null) return 'idle';
+  // A create in flight has no account yet and is still an attempt the owner
+  // must be able to abandon (criterion 30).
   if (input.starting) return 'starting';
+  if (input.accountId === null) return 'idle';
   if (input.readFailed) return 'unconfirmed';
   if (input.state === undefined) return 'confirming';
   if (input.state === 'starting' || input.state === 'waiting') return 'live';
@@ -129,16 +133,47 @@ export function signInOpen(phase: SignInPhase): boolean {
 
 /**
  * The controls the sign-in band offers. An open attempt ALWAYS offers its own
- * Cancel; an unconfirmed one also offers to read its status again; the
- * provider's one-time hint is shown only while a live answer is on screen and no
- * cancellation was refused.
+ * Cancel, and so does a start still in flight: a held request otherwise left
+ * the owner with no exit but a reload (criterion 30). An unconfirmed attempt
+ * also offers to read its status again; the provider's one-time hint is shown
+ * only while a live answer is on screen and no cancellation was refused.
  */
 export function signInControls(phase: SignInPhase, cancelRefused: boolean): { band: boolean; cancel: boolean; recheck: boolean; hint: boolean } {
-  const open = signInOpen(phase);
+  const pending = signInOpen(phase) || phase === 'starting';
   return {
-    band: open,
-    cancel: open,
+    band: pending,
+    cancel: pending,
     recheck: phase === 'unconfirmed' && !cancelRefused,
     hint: phase === 'live' && !cancelRefused,
   };
 }
+
+/** Which sentence the sign-in band says; `null` when no band is on screen. */
+export type SignInBand = 'cancel-refused' | 'unconfirmed' | 'confirming' | 'confirming-lost' | 'starting' | 'waiting';
+
+export function signInBand(phase: SignInPhase, cancelRefused: boolean, startLost: boolean): SignInBand | null {
+  if (!signInControls(phase, cancelRefused).band) return null;
+  if (cancelRefused) return 'cancel-refused';
+  if (phase === 'unconfirmed') return 'unconfirmed';
+  if (phase === 'confirming') return startLost ? 'confirming-lost' : 'confirming';
+  if (phase === 'starting') return 'starting';
+  return 'waiting';
+}
+
+/**
+ * The band's own words. They live beside the controls so a test can hold them
+ * to one rule: a sentence names only a control the band actually renders
+ * (`waiting` is followed by the provider's hint when there is one).
+ */
+export const SIGN_IN_BAND_COPY: Record<SignInBand, string> = {
+  'cancel-refused': 'The daemon did not confirm the cancellation. Cancel again — nothing is kept until it does.',
+  unconfirmed:
+    'This sign-in could not be confirmed: the provider may still be waiting for you. Cancel it, or check its status again.',
+  confirming: 'Checking the sign-in with the provider…',
+  'confirming-lost': 'The provider did not answer the start. Checking whether the sign-in began…',
+  starting: 'Starting the provider sign-in…',
+  waiting: "Waiting for the provider's own sign-in",
+};
+
+/** What an exit says while the start is out: the band's Cancel is on screen then. */
+export const START_EXIT_COPY = 'The sign-in is starting. Wait for the provider, or cancel it before leaving.';

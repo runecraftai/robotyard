@@ -186,6 +186,60 @@ const panelMetrics = (target) => target.evaluate(() => {
   };
 });
 
+/**
+ * 30a: the provider's sign-in material still held by the browser's own
+ * QueryClient, reached through React's root fiber: query entries whose data,
+ * and mutation entries whose data or variables, carry the hint. A settled
+ * attempt must leave zero of both.
+ */
+const loginMaterial = (target) => target.evaluate(() => {
+  const root = document.getElementById('root');
+  const key = root === null ? undefined : Object.keys(root).find((name) => name.startsWith('__reactContainer$'));
+  const stack = key === undefined ? [] : [root[key]];
+  let client = null;
+  while (stack.length > 0 && client === null) {
+    const fiber = stack.pop();
+    if (!fiber) continue;
+    const props = fiber.memoizedProps;
+    if (props && props.client && typeof props.client.getMutationCache === 'function') client = props.client;
+    if (fiber.sibling) stack.push(fiber.sibling);
+    if (fiber.child) stack.push(fiber.child);
+  }
+  if (client === null) return { found: false, queries: -1, mutations: -1 };
+  const holds = (value) => {
+    try {
+      return /ABCD-1234|example\.invalid|verificationUrl|userCode/.test(JSON.stringify(value) ?? '');
+    } catch {
+      return true;
+    }
+  };
+  return {
+    found: true,
+    queries: client.getQueryCache().getAll().filter((query) => holds(query.state.data)).length,
+    mutations: client.getMutationCache().getAll().filter((mutation) => holds(mutation.state.data) || holds(mutation.state.variables)).length,
+  };
+});
+const noMaterial = (material) => material.found && material.queries === 0 && material.mutations === 0;
+
+/** An in-app navigation (no reload): the router the page mounted, through the same fiber. */
+const spaNavigate = (target, to) => target.evaluate((path) => {
+  const root = document.getElementById('root');
+  const key = root === null ? undefined : Object.keys(root).find((name) => name.startsWith('__reactContainer$'));
+  const stack = key === undefined ? [] : [root[key]];
+  while (stack.length > 0) {
+    const fiber = stack.pop();
+    if (!fiber) continue;
+    const router = fiber.memoizedProps?.router;
+    if (router && typeof router.navigate === 'function') {
+      void router.navigate({ to: path });
+      return true;
+    }
+    if (fiber.sibling) stack.push(fiber.sibling);
+    if (fiber.child) stack.push(fiber.child);
+  }
+  return false;
+}, to);
+
 /** The painted-pixel probe: where the heap really is, for the grab check. */
 const heapProbe = () => page.evaluate(() => {
   const canvas = document.querySelector('.ry-avalanche');
@@ -845,6 +899,48 @@ if (unit === 'u3' || unit === 'u4') {
     );
     await page.unroute('**/api/onboarding/profile');
 
+    // 32, the recovery door's sibling: `/setup/agent` waits on the same saved
+    // profile for its recommendation. One failed GET there left "Loading your
+    // profile…" busy for good, with no control; it is said now, with its retry.
+    let doorProfileFails = true;
+    let doorProfileReads = 0;
+    await page.route('**/api/onboarding/profile', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      doorProfileReads += 1;
+      if (doorProfileFails) {
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'internal', message: 'refused' }) });
+        return;
+      }
+      await route.continue();
+    });
+    await page.goto(`${base}/setup/agent`, { waitUntil: 'load' });
+    await page.locator('[data-onboarding-read-error="profile"]').waitFor({ state: 'visible', timeout: 20_000 }).catch(async (error) => {
+      await shot('setup-agent-profile-read-failed');
+      await aria('setup-agent-profile-read-failed');
+      throw error;
+    });
+    await shot('setup-agent-profile-read-error');
+    await aria('setup-agent-profile-read-error');
+    ok('u3.setup-agent.profile-read.door', new URL(page.url()).pathname === '/setup/agent', `on ${new URL(page.url()).pathname}`);
+    ok('u3.setup-agent.profile-read.one-request', doorProfileReads === 1, `${doorProfileReads} profile GET`);
+    ok('u3.setup-agent.profile-read.error', (await page.locator('[data-onboarding-read-error="profile"] [role="alert"]').count()) === 1, 'the failed read is said');
+    ok('u3.setup-agent.profile-read.no-spinner', (await page.locator('[aria-busy="true"]').count()) === 0, 'and it is not an endless "Loading your profile…"');
+    ok('u3.setup-agent.profile-read.retry', (await page.locator('[data-onboarding-retry]').count()) === 1);
+    doorProfileFails = false;
+    await page.locator('[data-onboarding-retry]').click();
+    await page.locator('[data-onboarding-step="agent"]').waitFor({ state: 'visible', timeout: 20_000 });
+    ok(
+      'u3.setup-agent.profile-read.recommendation',
+      (await page.locator('[data-onboarding-step="agent"]').getAttribute('data-recommended-view')) === 'templates'
+        && doorProfileReads === 2
+        && new URL(page.url()).pathname === '/setup/agent',
+      `the retried read (${doorProfileReads} GET) opens the Sheet on the door with the saved beginner answer’s Templates recommendation`,
+    );
+    await page.unroute('**/api/onboarding/profile');
+
     // The sibling on the onboarding's own entry: a failed SEAT read there is not
     // "not configured" (which reopened the Sheet over a seat that may be saved),
     // and it is not a spinner either. It is the same explicit failure and retry.
@@ -1195,6 +1291,8 @@ if (unit === 'u3' || unit === 'u4') {
     holdDelete = null;
     await page.waitForTimeout(900);
     ok('u4.cancel.retry-clears', (await page.locator('[data-provider-login], [data-provider-code]').count()) === 0);
+    const afterConfirmedCancel = await loginMaterial(page);
+    ok('u4.material.confirmed-cancel', noMaterial(afterConfirmedCancel), `a confirmed Cancel leaves no hint in any query or mutation: ${JSON.stringify(afterConfirmedCancel)}`);
     await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
     await page.waitForTimeout(400);
     ok('u4.plan.back-to-fork', (await page.locator('[data-provider-view="fork"]').count()) === 1);
@@ -1208,6 +1306,8 @@ if (unit === 'u3' || unit === 'u4') {
     await page.waitForTimeout(900);
     ok('u4.exit.live-cancelled', deletes === deletesBefore + 1, 'Back cancels the live attempt');
     ok('u4.exit.live-gone', (await page.locator('[data-provider-view="fork"]').count()) === 1 && (await page.locator('[data-provider-code]').count()) === 0);
+    const afterBack = await loginMaterial(page);
+    ok('u4.material.back', noMaterial(afterBack), `Back over a live attempt leaves no hint behind: ${JSON.stringify(afterBack)}`);
 
     // An attempt whose create/start is still in flight blocks the exit before the
     // card has ever observed it live.
@@ -1229,11 +1329,193 @@ if (unit === 'u3' || unit === 'u4') {
     await page.waitForTimeout(400);
     ok('u4.exit.starting-blocks', (await page.locator('[data-provider-view="plan"]').count()) === 1, 'Back is blocked while the sign-in is being created/started');
     ok('u4.exit.starting-status', /starting/i.test(await page.locator('[data-provider-status]').innerText()), await page.locator('[data-provider-status]').innerText());
+    // 30b: that sentence names a Cancel, and the held start shows it.
+    ok(
+      'u4.held-start.cancel-shown',
+      /cancel/i.test(await page.locator('[data-provider-status]').innerText())
+        && (await page.locator('[data-provider-login="start-sent"] [data-provider-cancel]').count()) === 1
+        && (await page.locator('[data-provider-login="start-sent"] [data-provider-cancel]').isEnabled()),
+      'the copy names only a control that is on screen',
+    );
     releaseStart();
     await page.waitForTimeout(1200);
     await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
     await page.waitForTimeout(400);
     ok('u4.exit.starting-settled', (await page.locator('[data-provider-view="fork"]').count()) === 1);
+    await page.unroute('**/api/backends/accounts/*/login');
+
+    // 30b: a start that NEVER answers (a stalled relay). The band's Cancel is the
+    // way out: it abandons the request, cancels on the daemon whatever the start
+    // may have begun there, and leaves nothing of the attempt in the client.
+    let heldPosts = 0;
+    let heldDeletes = 0;
+    let neverAnswered = true;
+    await page.route('**/api/backends/accounts/*/login', async (route) => {
+      const method = route.request().method();
+      if (method === 'POST') {
+        heldPosts += 1;
+        // Held for good: no answer, ever, while `neverAnswered` holds.
+        if (neverAnswered) return;
+        await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify(waiting) });
+        return;
+      }
+      if (method === 'DELETE') {
+        heldDeletes += 1;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
+    });
+    await page.locator('[data-choice="plan"]').click();
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-login="start-sent"]').waitFor({ state: 'visible', timeout: 10_000 });
+    await page.waitForTimeout(3000);
+    await shot('provider-start-held');
+    await aria('provider-start-held');
+    ok(
+      'u4.held-start.still-cancellable',
+      (await page.locator('[data-provider-login="start-sent"] [data-provider-cancel]').count()) === 1
+        && (await page.locator('[data-provider-login="start-sent"] [data-provider-cancel]').isEnabled())
+        && (await page.locator('[data-provider-code]').count()) === 0,
+      'three seconds into a held start the owner still has a working Cancel, and no hint',
+    );
+    // The card's own line speaks of this start, never of an earlier attempt's
+    // "cancelled" beside the band that is starting a new one.
+    const heldPlanLine = await page.locator('[data-plan-card] [role="status"]').innerText();
+    ok('u4.held-start.plan-line', /starting/i.test(heldPlanLine) && !/cancelled/i.test(heldPlanLine), heldPlanLine);
+    // Back waits and says to cancel; the Cancel it names is the one that works.
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.waitForTimeout(400);
+    ok('u4.held-start.back-names-cancel', /cancel/i.test(await page.locator('[data-provider-status]').innerText()) && (await page.locator('[data-provider-view="plan"]').count()) === 1);
+    await page.locator('[data-provider-login] [data-provider-cancel]').click();
+    await page.locator('[data-provider-login]').waitFor({ state: 'detached', timeout: 10_000 });
+    ok('u4.held-start.cancelled', heldPosts === 1 && heldDeletes === 1, `POST=${heldPosts} DELETE=${heldDeletes}: the daemon is told too`);
+    ok('u4.held-start.copy-settled', (await page.locator('[data-provider-status]').innerText()).trim() === '', `status: ${await page.locator('[data-provider-status]').innerText()}`);
+    ok('u4.held-start.connect-back', await page.locator('[data-provider-connect]').isEnabled());
+    const afterHeldCancel = await loginMaterial(page);
+    ok('u4.material.held-cancel', noMaterial(afterHeldCancel), JSON.stringify(afterHeldCancel));
+    await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
+    await page.locator('[data-provider-view="fork"]').waitFor({ state: 'visible', timeout: 10_000 });
+    ok('u4.held-start.leaves', (await page.locator('[data-provider-view="fork"]').count()) === 1);
+
+    // 30b, the create that comes first: no account yet, and the create itself is
+    // held. The same band and Cancel are there; nothing was started, so nothing
+    // is cancelled on the daemon.
+    let heldCreates = 0;
+    await page.route('**/api/backends/accounts', async (route) => {
+      if (route.request().method() === 'POST') {
+        heldCreates += 1;
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ accounts: [], backends: ['codex'] }) });
+    });
+    await page.locator('[data-choice="plan"]').click();
+    await page.locator('[data-provider-check]').click();
+    await page.waitForTimeout(900);
+    const deletesBeforeCreate = heldDeletes;
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-login="start-sent"] [data-provider-cancel]').waitFor({ state: 'visible', timeout: 10_000 });
+    ok('u4.held-create.cancel-shown', heldCreates === 1, `${heldCreates} create POST held`);
+    await page.locator('[data-provider-login] [data-provider-cancel]').click();
+    await page.locator('[data-provider-login]').waitFor({ state: 'detached', timeout: 10_000 });
+    ok('u4.held-create.cancelled', heldDeletes === deletesBeforeCreate && heldPosts === 1, `no sign-in was asked for, so none is cancelled (DELETE=${heldDeletes - deletesBeforeCreate})`);
+    ok('u4.held-create.connect-back', await page.locator('[data-provider-connect]').isEnabled());
+    await page.unroute('**/api/backends/accounts');
+    await page.route('**/api/backends/accounts', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(syntheticAccounts) }));
+    await page.locator('[data-provider-check]').click();
+    await page.waitForTimeout(900);
+
+    // 30a: the two other ways an attempt settles — the daemon refuses the start,
+    // or answers a Cancel with "none in progress" — leave nothing either.
+    neverAnswered = false;
+    let refuseStart = true;
+    await page.unroute('**/api/backends/accounts/*/login');
+    await page.route('**/api/backends/accounts/*/login', async (route) => {
+      const method = route.request().method();
+      if (method === 'POST') {
+        if (refuseStart) {
+          await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'signin_in_progress', message: 'refused' }) });
+          return;
+        }
+        await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify(waiting) });
+        return;
+      }
+      if (method === 'DELETE') {
+        await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'signin_not_in_progress', message: 'none' }) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(waiting) });
+    });
+    await page.locator('[data-provider-connect]').click();
+    await page.waitForTimeout(900);
+    const afterRefusedStart = await loginMaterial(page);
+    ok('u4.material.refused-start', noMaterial(afterRefusedStart) && (await page.locator('[data-provider-login]').count()) === 0, JSON.stringify(afterRefusedStart));
+    refuseStart = false;
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-code]').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('[data-provider-login] [data-provider-cancel]').click();
+    await page.locator('[data-provider-login]').waitFor({ state: 'detached', timeout: 10_000 });
+    const afterNotInProgress = await loginMaterial(page);
+    ok('u4.material.not-in-progress', noMaterial(afterNotInProgress), JSON.stringify(afterNotInProgress));
+    await page.unroute('**/api/backends/accounts/*/login');
+
+    // 30b, the cancellation itself held: a DELETE that never answers kept the
+    // Cancel disabled and every exit waiting for good. Past its bound the card
+    // says the cancellation was not confirmed, hides the hint, and its "Cancel
+    // again" is the working way out.
+    let heldCancels = 0;
+    let cancelAnswers = false;
+    await page.route('**/api/backends/accounts/*/login', async (route) => {
+      const method = route.request().method();
+      if (method === 'DELETE') {
+        heldCancels += 1;
+        if (!cancelAnswers) return;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
+        return;
+      }
+      if (method === 'POST') {
+        await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify(waiting) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(cancelAnswers && heldCancels > 1 ? { login: { state: 'cancelled' } } : waiting) });
+    });
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-code]').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('[data-provider-login] [data-provider-cancel]').click();
+    await page.locator('[data-provider-login="cancel-refused"]').waitFor({ state: 'visible', timeout: 15_000 });
+    await shot('provider-cancel-held');
+    ok(
+      'u4.held-cancel.bounded',
+      heldCancels === 1
+        && (await page.getByRole('button', { name: /Cancel again/ }).isEnabled())
+        && (await page.locator('[data-provider-code]').count()) === 0,
+      `a DELETE held past its bound leaves a working "Cancel again" and no hint (DELETE=${heldCancels})`,
+    );
+    cancelAnswers = true;
+    await page.getByRole('button', { name: /Cancel again/ }).click();
+    await page.locator('[data-provider-login]').waitFor({ state: 'detached', timeout: 10_000 });
+    const afterHeldDelete = await loginMaterial(page);
+    ok('u4.held-cancel.cleared', heldCancels === 2 && noMaterial(afterHeldDelete), `DELETE=${heldCancels} ${JSON.stringify(afterHeldDelete)}`);
+    await page.unroute('**/api/backends/accounts/*/login');
+
+    // 30a, the view going away mid-start: an in-app navigation unmounts the card
+    // while its start is held. The start is abandoned and cancelled like an
+    // owner's Cancel, and nothing of it is left in the client.
+    let unmountDeletes = 0;
+    await page.route('**/api/backends/accounts/*/login', async (route) => {
+      const method = route.request().method();
+      if (method === 'POST') return;
+      if (method === 'DELETE') unmountDeletes += 1;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ login: { state: 'cancelled' } }) });
+    });
+    await page.locator('[data-provider-connect]').click();
+    await page.locator('[data-provider-login="start-sent"]').waitFor({ state: 'visible', timeout: 10_000 });
+    ok('u4.unmount.navigated', await spaNavigate(page, '/setup/agent'), 'the router was reached');
+    await page.waitForFunction(() => document.querySelector('[data-provider-login]') === null, undefined, { timeout: 10_000 });
+    await page.waitForTimeout(900);
+    const afterUnmount = await loginMaterial(page);
+    ok('u4.unmount.cancelled', unmountDeletes === 1, `the abandoned start was cancelled on the daemon (DELETE=${unmountDeletes})`);
+    ok('u4.material.unmount', noMaterial(afterUnmount), JSON.stringify(afterUnmount));
     await page.unroute('**/api/backends/accounts/*/login');
 
     // 30: a start whose answer was LOST. The daemon starts the provider's program
@@ -1268,12 +1550,14 @@ if (unit === 'u3' || unit === 'u4') {
     if ((await page.locator('[data-provider-view="fork"]').count()) > 0) await page.locator('[data-choice="plan"]').click();
     await page.locator('[data-provider-view="plan"]').waitFor({ state: 'visible', timeout: 10_000 });
     await page.locator('[data-provider-connect]').click();
-    await page.locator('[data-provider-login]').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('[data-provider-login]:not([data-provider-login="start-sent"])').waitFor({ state: 'visible', timeout: 15_000 });
     ok('u4.lost-start.kept', (await page.locator('[data-provider-login]').count()) === 1, 'the attempt the lost answer may have started is still owned');
     await page.locator('[data-onboarding-shell="provider"] button.ry-back').click();
     await page.waitForTimeout(1200);
     ok('u4.lost-start.cancelled', lostDeletes === 1 && !lostLive, `DELETE=${lostDeletes} live=${lostLive}`);
     ok('u4.lost-start.left', (await page.locator('[data-provider-view="fork"]').count()) === 1);
+    const afterLostStart = await loginMaterial(page);
+    ok('u4.material.lost-start', noMaterial(afterLostStart), JSON.stringify(afterLostStart));
     await page.unroute('**/api/backends/accounts/*/login');
 
     // 30, the fifth review's counterexample: the start's answer is LOST and the
@@ -1316,6 +1600,8 @@ if (unit === 'u3' || unit === 'u4') {
     await page.locator('[data-provider-login] [data-provider-cancel]').click();
     await page.locator('[data-provider-login]').waitFor({ state: 'detached', timeout: 10_000 });
     ok('u4.unconfirmed.cancelled', unreadDeletes === 1 && !unreadLive, `DELETE=${unreadDeletes} live=${unreadLive}`);
+    const afterUnconfirmed = await loginMaterial(page);
+    ok('u4.material.unconfirmed-cancel', noMaterial(afterUnconfirmed), JSON.stringify(afterUnconfirmed));
     ok('u4.unconfirmed.connect-back', await page.locator('[data-provider-connect]').isEnabled());
     // The other way out: the same lost start and failed read, then a re-read
     // that finds the attempt WAITING — the hint is shown, nothing contradicts it,
@@ -1406,7 +1692,7 @@ if (unit === 'u3' || unit === 'u4') {
     if ((await page.locator('[data-provider-view="fork"]').count()) > 0) await page.locator('[data-choice="plan"]').click();
     await page.locator('[data-provider-view="plan"]').waitFor({ state: 'visible', timeout: 10_000 });
     await page.locator('[data-provider-connect]').click();
-    await page.locator('[data-provider-login]').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('[data-provider-login]:not([data-provider-login="start-sent"])').waitFor({ state: 'visible', timeout: 15_000 });
     // The account and its own catalogue entry now answer as signed in, so the
     // card is ready while the flow is still live.
     await page.unroute('**/api/backends/accounts');

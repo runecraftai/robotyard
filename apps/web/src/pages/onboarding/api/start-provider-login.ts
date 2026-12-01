@@ -11,9 +11,17 @@ export type LoginState = ProviderLoginView['state'];
 
 export type LoginAnswer = { login: ProviderLoginView };
 
-export function startProviderLogin(accountId: string): Promise<LoginAnswer> {
+/**
+ * `signal` is the owner's Cancel on a start that has not answered: the request
+ * is abandoned in the browser, and the card cancels on the daemon whatever the
+ * start may already have begun there.
+ */
+export type StartLogin = { accountId: string; signal?: AbortSignal };
+
+export function startProviderLogin({ accountId, signal }: StartLogin): Promise<LoginAnswer> {
   return request<LoginAnswer>(`/api/backends/accounts/${encodeURIComponent(accountId)}/login`, {
     method: 'POST',
     body: {},
+    ...(signal === undefined ? {} : { signal }),
   });
 }

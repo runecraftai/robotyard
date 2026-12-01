@@ -99,8 +99,11 @@ const READ_FAILURE_COPY = {
   profile: 'Your saved answer could not be read. Nothing is lost: try again to open the tour it recommends.',
 } as const;
 
-/** A gating read that failed: said, with the one retry that reads it again. */
-function ReadFailure({ what, retrying, onRetry }: { what: keyof typeof READ_FAILURE_COPY; retrying: boolean; onRetry: () => void }) {
+/**
+ * A gating read that failed: said, with the one retry that reads it again. The
+ * recovery door (`setup-agent-page.tsx`) uses the same one for its profile read.
+ */
+export function ReadFailure({ what, retrying, onRetry }: { what: keyof typeof READ_FAILURE_COPY; retrying: boolean; onRetry: () => void }) {
   return (
     <section className="ry-column" data-onboarding-read-error={what}>
       <h1 className="ry-title">{what === 'profile' ? 'The main agent could not be opened.' : 'RobotYard could not be opened.'}</h1>

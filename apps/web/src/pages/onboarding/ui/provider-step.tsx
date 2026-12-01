@@ -21,9 +21,10 @@
  * catalogue were read again.
  *
  * The attempt itself is one state machine (`signInPhase`): every state in which
- * the daemon may still hold a sign-in — a start whose answer never arrived, a
- * status read that failed, a live answer — shows its own Cancel, and a state the
- * card cannot confirm says so instead of a stale hint or a definitive refusal.
+ * the daemon may still hold a sign-in — a start still out, a start whose answer
+ * never arrived, a status read that failed, a live answer — shows its own
+ * Cancel, and a state the card cannot confirm says so instead of a stale hint or
+ * a definitive refusal.
  *
  * `Continue anyway` (and the Local branch) explore the profile without pretending
  * the provider is ready; the real configuration and welcome stay closed until it
@@ -46,6 +47,7 @@ import {
   cancelProviderLoginMutation,
   checkProviderClisMutation,
   createProviderAccountMutation,
+  forgetProviderLoginStarts,
   providerAccountsQuery,
   providerCatalogQuery,
   providerClisQuery,
@@ -54,9 +56,12 @@ import {
   startProviderLoginMutation,
 } from '../index.ts';
 import {
+  SIGN_IN_BAND_COPY,
+  START_EXIT_COPY,
   planContinue,
   planStatus,
   providerExit,
+  signInBand,
   signInControls,
   signInOpen,
   signInPhase,
@@ -182,6 +187,12 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   const [startLost, setStartLost] = useState(false);
   const login = useQuery(providerLoginQuery(accountId, 2_000, startSent));
   const reconciled = useRef(false);
+  // The create or the start that has not answered yet: the band's Cancel (and
+  // the view going away) aborts it, and the card then cancels on the daemon
+  // whatever the start may have begun there (criterion 30).
+  const startAbort = useRef<AbortController | null>(null);
+  const [startCancelling, setStartCancelling] = useState(false);
+  const mounted = useRef(true);
 
   /** Creating or starting is not observable yet, so it blocks an exit by itself. */
   const startingNow = create.isPending || start.isPending || startSent;
@@ -190,6 +201,7 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   const attempt = login.isError ? undefined : login.data?.login;
   const phase = signInPhase({ accountId, starting: startingNow, readFailed: login.isError, state: attempt?.state });
   const controls = signInControls(phase, cancelFailed);
+  const band = signInBand(phase, cancelFailed, startLost);
   const readFailed = accounts.isError || catalog.isError || inventory.isError;
   // A Check in flight and the reads it triggers are not evidence yet: the card
   // says pending and the Continue does not exist until they answer (criterion 30).
@@ -254,8 +266,27 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     if (accountId !== null) queryClient.removeQueries({ queryKey: providerLoginKeys.account(accountId) });
   }, [accountId, queryClient]);
 
-  const forgetAttempt = (): void => {
-    if (accountId !== null) queryClient.removeQueries({ queryKey: providerLoginKeys.account(accountId) });
+  // The view going away abandons a start still out — through the same path as
+  // the owner's Cancel, so a late answer is cancelled and forgotten instead of
+  // landing in the cache — and keeps no settled start behind.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      startAbort.current?.abort();
+      forgetProviderLoginStarts(queryClient);
+    };
+  }, [queryClient]);
+
+  /**
+   * Every terminal path ends here: the attempt's query and every settled start
+   * mutation go, so no query and no mutation still holds the provider's hint
+   * (criterion 30). `id` is explicit for the paths that run after the render
+   * that started them, whose `accountId` is stale.
+   */
+  const forgetAttempt = (id: string | null = accountId): void => {
+    if (id !== null) queryClient.removeQueries({ queryKey: providerLoginKeys.account(id) });
+    forgetProviderLoginStarts(queryClient);
     // A settled attempt is not an open one: clearing the id stops a dead claim
     // from blocking the one Back, and keeps the sign-in control honest.
     setAccountId(null);
@@ -272,52 +303,96 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   };
 
   const connect = async (): Promise<void> => {
-    if (start.isPending || create.isPending) return;
+    if (start.isPending || create.isPending || startAbort.current !== null) return;
     setRefusal(null);
     setCancelFailed(false);
     setStartLost(false);
     reconciled.current = false;
-    const existing = accounts.data?.accounts.find((entry) => entry.backend === SELECTED_PROVIDER);
-    let account = existing ?? null;
-    if (account === null) {
-      try {
-        account = (await create.mutateAsync({ backend: SELECTED_PROVIDER, name: 'RobotYard' })).account;
-      } catch (error) {
-        if (error instanceof ApiError && error.code === 'backend_account_conflict') {
-          // One account per owner: refresh, and use the one that exists on the next click.
-          await accounts.refetch();
-          setRefusal('An account of this provider already exists: click Connect again to sign it in.');
+    const controller = new AbortController();
+    startAbort.current = controller;
+    const { signal } = controller;
+    try {
+      const existing = accounts.data?.accounts.find((entry) => entry.backend === SELECTED_PROVIDER);
+      let account = existing ?? null;
+      if (account === null) {
+        try {
+          account = (await create.mutateAsync({ backend: SELECTED_PROVIDER, name: 'RobotYard', signal })).account;
+        } catch (error) {
+          if (signal.aborted) {
+            // Cancelled before any sign-in was asked for: nothing runs on the
+            // daemon. The account may exist by now, so the next Connect reads it.
+            void accounts.refetch();
+            return;
+          }
+          if (error instanceof ApiError && error.code === 'backend_account_conflict') {
+            // One account per owner: refresh, and use the one that exists on the next click.
+            await accounts.refetch();
+            setRefusal('An account of this provider already exists: click Connect again to sign it in.');
+            return;
+          }
+          setRefusal(error instanceof ApiError ? error.message : 'The provider account could not be created.');
+          return;
+        } finally {
+          create.reset();
+        }
+        if (signal.aborted) {
+          void accounts.refetch();
           return;
         }
-        setRefusal(error instanceof ApiError ? error.message : 'The provider account could not be created.');
-        return;
+      }
+      setStartSent(true);
+      setAccountId(account.id);
+      let answered = false;
+      try {
+        await start.mutateAsync({ accountId: account.id, signal });
+        answered = true;
+      } catch (error) {
+        // An abandoned start is settled below, by the cancellation itself.
+        if (!signal.aborted) {
+          // Only the daemon's own refusal proves nothing started, and only it is
+          // said as a refusal. An answer that never arrived (or a gateway that could
+          // not read the daemon) may have left the provider's program running, so
+          // the card keeps the account, says it is confirming, and lets the read —
+          // or the Cancel it shows, or the cancellation every exit runs — settle it.
+          // "Could not be started" there was a claim the card could not make
+          // (criterion 30).
+          if (startProvesNothingStarted(error instanceof ApiError ? error.status : null)) {
+            setRefusal(error instanceof ApiError ? error.message : 'The sign-in could not be started.');
+            forgetAttempt(account.id);
+          } else {
+            setStartLost(true);
+            reReadAttempt(account.id);
+          }
+        }
       } finally {
-        create.reset();
+        start.reset();
+        // The answer, hint included, now lives only in the attempt's query.
+        forgetProviderLoginStarts(queryClient);
       }
-    }
-    setStartSent(true);
-    setAccountId(account.id);
-    try {
-      await start.mutateAsync(account.id);
-    } catch (error) {
-      // Only the daemon's own refusal proves nothing started, and only it is
-      // said as a refusal. An answer that never arrived (or a gateway that could
-      // not read the daemon) may have left the provider's program running, so
-      // the card keeps the account, says it is confirming, and lets the read —
-      // or the Cancel it shows, or the cancellation every exit runs — settle it.
-      // "Could not be started" there was a claim the card could not make
-      // (criterion 30).
-      if (startProvesNothingStarted(error instanceof ApiError ? error.status : null)) {
-        setRefusal(error instanceof ApiError ? error.message : 'The sign-in could not be started.');
-        forgetAttempt();
-      } else {
-        setStartLost(true);
-        reReadAttempt(account.id);
+      if (signal.aborted) {
+        // The owner cancelled while the start was out (or the view went away).
+        // The daemon starts the provider's program before it answers, so an
+        // abandoned request proves nothing: the attempt is cancelled there too,
+        // and a refusal keeps the claim on screen with its "Cancel again".
+        if (!(await cancelAttempt(account.id)) && !answered) setStartLost(true);
+        if (!mounted.current) queryClient.removeQueries({ queryKey: providerLoginKeys.account(account.id) });
       }
-    } finally {
-      start.reset();
       setStartSent(false);
+    } finally {
+      startAbort.current = null;
+      setStartCancelling(false);
+      // "The sign-in is starting… cancel it" described the start that just
+      // settled: it does not outlive it (a refusal or another line stays).
+      setRefusal((current) => (current === START_EXIT_COPY ? null : current));
     }
+  };
+
+  /** The band's Cancel while the create or the start has not answered. */
+  const cancelStart = (): void => {
+    const controller = startAbort.current;
+    if (controller === null || controller.signal.aborted) return;
+    setStartCancelling(true);
+    controller.abort();
   };
 
   /** The unconfirmed attempt's own re-read: the poll does not retry a failure by itself. */
@@ -326,23 +401,23 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
     void login.refetch();
   };
 
-  const cancelAttempt = async (): Promise<boolean> => {
-    if (accountId === null) return true;
+  const cancelAttempt = async (id: string | null = accountId): Promise<boolean> => {
+    if (id === null) return true;
     if (cancel.isPending) return false;
     // `cancelFailed` is NOT cleared here: the waiting card still holds the live
     // answer, so clearing it put the ephemeral hint back on screen for the whole
     // length of the retry's DELETE (criterion 30). The refusal copy stays until
     // the daemon answers.
     try {
-      await cancel.mutateAsync(accountId);
-      forgetAttempt();
+      await cancel.mutateAsync(id);
+      forgetAttempt(id);
       setCancelFailed(false);
       return true;
     } catch (error) {
       // An attempt the daemon no longer holds is already gone; anything else
       // leaves the claim open until Cancel succeeds.
       if (error instanceof ApiError && error.code === 'signin_not_in_progress') {
-        forgetAttempt();
+        forgetAttempt(id);
         return true;
       }
       setCancelFailed(true);
@@ -367,7 +442,7 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   const leave = async (): Promise<void> => {
     switch (providerExit({ starting: startingNow, attemptOpen, view })) {
       case 'block':
-        setRefusal('The sign-in is starting. Wait for the provider, or cancel it before leaving.');
+        setRefusal(START_EXIT_COPY);
         return;
       case 'cancel':
         if (!(await cancelAttempt())) return;
@@ -420,7 +495,7 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
   /** Anyway is an explicit explore intent, not a claim: it cancels a live attempt first. */
   const explore = async (): Promise<void> => {
     if (startingNow) {
-      setRefusal('The sign-in is starting. Wait for the provider, or cancel it before leaving.');
+      setRefusal(START_EXIT_COPY);
       return;
     }
     if (!(await stopAttempt())) return;
@@ -447,6 +522,9 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
         ? 'The check did not finish, so nothing here is verified. Check again, or continue anyway to set up your profile.'
         : 'The provider state could not be read. Check again, or continue anyway to set up your profile.';
     }
+    // A start still out is this attempt, whatever an earlier one answered: the
+    // line never says "cancelled" beside the band that is starting a new one.
+    if (phase === 'starting') return 'Starting the provider sign-in…';
     if (phase === 'unconfirmed') return 'The sign-in could not be confirmed.';
     if (phase === 'confirming') return 'Checking the sign-in with the provider…';
     if (attempt?.state === 'waiting') return 'Waiting for the provider to confirm the sign-in…';
@@ -539,35 +617,16 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
         </span>
       </div>
 
-      {controls.band && (
+      {band !== null && (
         <div
           className="ry-banner"
-          role={cancelFailed || phase === 'unconfirmed' ? 'alert' : 'status'}
+          role={band === 'cancel-refused' || band === 'unconfirmed' ? 'alert' : 'status'}
           aria-live="polite"
-          data-provider-login={cancelFailed ? 'cancel-refused' : phase === 'live' ? attempt?.state : phase}
+          data-provider-login={cancelFailed ? 'cancel-refused' : phase === 'live' ? attempt?.state : phase === 'starting' ? 'start-sent' : phase}
         >
-          {cancelFailed ? (
-            // The hints are ephemeral and are not reused as a claim: the refusal
-            // is what the owner must see, with the retry that settles it.
+          {band === 'waiting' ? (
             <p style={{ margin: 0 }}>
-              The daemon did not confirm the cancellation. Cancel again — nothing is kept until it does.
-            </p>
-          ) : phase === 'unconfirmed' ? (
-            // Nothing on screen proves the attempt exists or not: the card says
-            // exactly that, and offers both ways to settle it.
-            <p style={{ margin: 0 }}>
-              This sign-in could not be confirmed: the provider may still be waiting for you. Cancel it, or check its
-              status again.
-            </p>
-          ) : phase === 'confirming' ? (
-            <p style={{ margin: 0 }}>
-              {startLost
-                ? 'The provider did not answer the start. Checking whether the sign-in began…'
-                : 'Checking the sign-in with the provider…'}
-            </p>
-          ) : (
-            <p style={{ margin: 0 }}>
-              Waiting for the provider&apos;s own sign-in
+              {SIGN_IN_BAND_COPY.waiting}
               {controls.hint && attempt?.verificationUrl !== undefined && (
                 <>
                   {' — '}
@@ -583,6 +642,11 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
               )}
               .
             </p>
+          ) : (
+            // A refused cancellation does not reuse the hints as a claim; an
+            // unconfirmed attempt says exactly that it could not be confirmed;
+            // a start still out says so, beside the Cancel that abandons it.
+            <p style={{ margin: 0 }}>{SIGN_IN_BAND_COPY[band]}</p>
           )}
           <div className="ry-actions">
             {controls.cancel && (
@@ -590,8 +654,11 @@ export function ProviderStep({ onReady, onExplore, onLeave, onViewChange, exitRe
                 type="button"
                 className="ry-button-quiet"
                 data-provider-cancel
-                onClick={() => void cancelAttempt()}
-                disabled={cancel.isPending}
+                onClick={() => {
+                  if (phase === 'starting') cancelStart();
+                  else void cancelAttempt();
+                }}
+                disabled={cancel.isPending || startCancelling}
               >
                 {cancelFailed ? 'Cancel again' : 'Cancel'}
               </button>

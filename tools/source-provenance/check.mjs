@@ -50,6 +50,14 @@
  *    being skipped. Every product file the graph reaches must be listed with its
  *    delta or frozen in the baseline, and a frozen file whose bytes drifted fails
  *    until its delta is recorded;
+ *  - WHAT VITE SHIPS, not a guess at its syntax: the web app is built in memory
+ *    (`build.write: false`, asset inlining off so nothing hides as a data URI)
+ *    and every module of every emitted chunk and the source file of every
+ *    emitted asset must be listed or frozen. The walk above reads import and
+ *    `url()` syntax; this reads the bundler's own answer, so an `image-set()`
+ *    string, a `-webkit-image-set()`, an `@font-face` source or an `index.html`
+ *    `<link href>` cannot ship a file the gate never named. An emitted asset
+ *    with no source file, or a source outside the repository, fails;
  *  - every file in the onboarding asset directory and the stylesheet are listed,
  *    so a new byte of borrowed art or CSS cannot arrive unrecorded.
  *
@@ -71,8 +79,9 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CWD = process.cwd();
@@ -83,6 +92,8 @@ const TARGETS = join(HERE, 'slice-s2-targets.txt');
 const BASELINE = join(HERE, 'slice-s2-baseline.txt');
 const ASSET_DIR = join(HERE, '..', '..', 'apps', 'web', 'src', 'pages', 'onboarding', 'ui', 'assets');
 const STYLESHEET = 'apps/web/src/styles.css';
+/** The app Vite builds: its own config, its own entry document. */
+const WEB_APP = 'apps/web';
 /**
  * The frozen sources, one immutable id each. A row may name only these, and
  * only by the full id: the gate does not accept "a" Timon commit, it accepts THE
@@ -381,6 +392,63 @@ function reachable() {
   return [...reached].sort();
 }
 
+/**
+ * Every repository file Vite ships for the app, read from the bundler's own
+ * output rather than from import syntax: each module id of each emitted chunk
+ * and each emitted asset's `originalFileNames`. The build runs in memory with
+ * the app's own config, inlining disabled so that a small asset is emitted (and
+ * named) instead of folded into a data URI. Dependencies under `node_modules`
+ * are the dependency edge (`package.json`, `bun.lock`), recorded there.
+ */
+async function shipped() {
+  const webRoot = resolve(here(WEB_APP));
+  let vite;
+  try {
+    const fromApp = createRequire(join(webRoot, 'package.json'));
+    vite = await import(pathToFileURL(fromApp.resolve('vite')).href);
+  } catch {
+    return fail(`cannot load Vite from ${WEB_APP}: install the workspace first; this gate reads what Vite ships`);
+  }
+  let result;
+  try {
+    result = await vite.build({
+      root: webRoot,
+      configFile: join(webRoot, 'vite.config.ts'),
+      logLevel: 'silent',
+      build: { write: false, assetsInlineLimit: 0, sourcemap: false, copyPublicDir: false },
+    });
+  } catch (error) {
+    return fail(`the ${WEB_APP} build failed, so what it ships is unknown: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const outputs = (Array.isArray(result) ? result : [result]).flatMap((entry) => entry?.output ?? []);
+  if (outputs.length === 0) fail(`the ${WEB_APP} build emitted nothing`);
+  const files = new Set();
+  const repository = resolve(here('.'));
+  for (const output of outputs) {
+    const sources = output.type === 'chunk' ? output.moduleIds : (output.originalFileNames ?? []);
+    if (output.type === 'asset' && sources.length === 0) fail(`shipped asset with no source file: ${output.fileName}`);
+    for (const id of sources) {
+      // Rollup's virtual helpers (`\0…`) are generated code, not a file.
+      if (id.startsWith('\0')) continue;
+      const clean = id.split('?')[0];
+      const absolute = isAbsolute(clean) ? clean : resolve(webRoot, clean);
+      const path = toPosix(relative(repository, absolute));
+      if (path.startsWith('../') || isAbsolute(path)) fail(`shipped from outside the repository: ${id} (in ${output.fileName})`);
+      if (path.split('/').includes('node_modules')) continue;
+      if (!existsSync(absolute)) fail(`shipped but missing on disk: ${path} (in ${output.fileName})`);
+      files.add(path);
+    }
+  }
+  // Vite's public folder is copied as-is: every file there ships too.
+  const publicDir = here(join(WEB_APP, 'public'));
+  if (existsSync(publicDir)) {
+    for (const entry of readdirSync(publicDir, { recursive: true, withFileTypes: true })) {
+      if (entry.isFile()) files.add(toPosix(relative(repository, join(entry.parentPath ?? entry.path, entry.name))));
+    }
+  }
+  return [...files].sort();
+}
+
 function expectedRoots() {
   const roots = [];
   for (const entry of readdirSync(ASSET_DIR, { withFileTypes: true })) {
@@ -529,6 +597,17 @@ if (unlisted.length > 0) {
   fail(`unlisted change(s) in the product tree:\n  ${unlisted.join('\n  ')}\nRecord each path and its approved delta in tools/source-provenance/slice-s2.tsv.`);
 }
 
+// The bundler's answer, for every form the walk above cannot parse: what the
+// build emits is what reaches the browser, whatever syntax pulled it in. It
+// runs LAST: the build loads the app's own `vite.config.ts`, so that file (and
+// every other product byte) must already be listed and approved above before
+// any of its code runs inside this gate.
+const shippedFiles = await shipped();
+const unnamedShipped = shippedFiles.filter((path) => !(DENY_SCOPE.test(path) && (targets.has(path) || frozen.has(path))));
+if (unnamedShipped.length > 0) {
+  fail(`shipped but unlisted product source:\n  ${unnamedShipped.join('\n  ')}\nVite emits each of these for the app. Record each path and its approved delta in tools/source-provenance/slice-s2.tsv (or freeze it in slice-s2-baseline.txt).`);
+}
+
 process.stdout.write(
-  `provenance: ${listed.length} entries, ${frozen.size} frozen, ${graph.length} reached, ${changedPaths.length} changed paths, all listed\n`,
+  `provenance: ${listed.length} entries, ${frozen.size} frozen, ${graph.length} reached, ${shippedFiles.length} shipped, ${changedPaths.length} changed paths, all listed\n`,
 );

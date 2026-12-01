@@ -13,16 +13,18 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 allowlist=tools/source-provenance/slice-s2.tsv
 origins=tools/source-provenance/slice-s2-origins.tsv
+targets=tools/source-provenance/slice-s2-targets.txt
+document=apps/web/index.html
 splash=apps/web/src/pages/onboarding/ui/splash-step.tsx
 styles=apps/web/src/styles.css
 probe=apps/web/src/pages/onboarding/ui/provenance-probe.ts
 cssProbe=apps/web/src/provenance-probe.svg
-for file in "$allowlist" "$origins" "$splash" "$styles"; do
+for file in "$allowlist" "$origins" "$targets" "$document" "$splash" "$styles"; do
   mkdir -p "$work/$(dirname "$file")"
   cp "$file" "$work/$file"
 done
 restore () {
-  for file in "$allowlist" "$origins" "$splash" "$styles"; do cp "$work/$file" "$file"; done
+  for file in "$allowlist" "$origins" "$targets" "$document" "$splash" "$styles"; do cp "$work/$file" "$file"; done
   rm -f "$probe" "$cssProbe" apps/web/src/pages/onboarding/ui/provenance-absent.ts
   git checkout -- apps/web/src/pages/onboarding/ui/style-switch.tsx 2>/dev/null || true
   rm -rf "$work"
@@ -40,6 +42,15 @@ reject () { # <label> <expected message> <command...>
     *"$expected"*) echo "$label: rejected (${expected})" ;;
     *) echo "$label: rejected for the wrong reason"; echo "$output"; exit 1 ;;
   esac
+}
+# Re-record one listed file's approval line as a reviewer who approved its new
+# bytes would: the file itself is then NOT the defect, so the control isolates
+# the one fact it is about (the asset it pulls in, unnamed).
+approve () { # <path>
+  line=$(check --measure | awk -F'\t' -v path="$1" '$1 == path')
+  [ -n "$line" ] || { echo "approve: no measured line for $1"; exit 1; }
+  awk -F'\t' -v OFS='\t' -v path="$1" -v line="$line" '$1 == path { print line; next } { print }' "$targets" > "$targets.tmp"
+  mv "$targets.tmp" "$targets"
 }
 corrupt () { # <label> <expected> <awk program> <file the message names> [record]
   record=${5:-$allowlist}
@@ -81,6 +92,31 @@ rm -f "$cssProbe"
 printf "\n.ry-provenance-probe { background: url('provenance-absent.svg'); }\n" >> "$styles"
 reject missing-css-asset 'unresolved stylesheet edge' check --file "$styles"
 cp "$work/$styles" "$styles"
+
+# What Vite SHIPS, whatever syntax pulled it in (AD-011, the sixth review's
+# probe): a string source in `image-set()` and `-webkit-image-set()` carries no
+# `url()`, an `@font-face` source comes with `format()`, and `index.html` names
+# assets of its own. Each time the importing file's approval is re-recorded, so
+# the unlisted SVG Vite emits is the only unnamed fact, and it must be named.
+shipped=$'unlisted product source:\n  apps/web/src/provenance-probe.svg'
+printf '<svg xmlns="http://www.w3.org/2000/svg"/>\n' > "$cssProbe"
+printf "\n.ry-provenance-probe { background-image: image-set('provenance-probe.svg' 1x); }\n" >> "$styles"
+approve "$styles"
+reject shipped-image-set "shipped but $shipped" check --file "$styles"
+cp "$work/$styles" "$styles"; cp "$work/$targets" "$targets"
+printf '\n.ry-provenance-probe { background-image: -webkit-image-set("provenance-probe.svg" 1x); }\n' >> "$styles"
+approve "$styles"
+reject shipped-webkit-image-set "shipped but $shipped" check --file "$styles"
+cp "$work/$styles" "$styles"; cp "$work/$targets" "$targets"
+printf "\n@font-face { font-family: ProvenanceProbe; src: url(provenance-probe.svg#probe) format('svg'); }\n" >> "$styles"
+approve "$styles"
+reject font-face-format "$shipped" check --file "$styles"
+cp "$work/$styles" "$styles"; cp "$work/$targets" "$targets"
+sed -i 's|</head>|  <link rel="icon" href="/src/provenance-probe.svg" />\n  </head>|' "$document"
+approve "$document"
+reject shipped-document-link "shipped but $shipped" check --file "$document"
+cp "$work/$document" "$document"; cp "$work/$targets" "$targets"
+rm -f "$cssProbe"
 
 # The frozen source pin: another syntactically valid commit of the same source,
 # an abbreviation of the frozen one, and the in-tree base mistyped by one digit
