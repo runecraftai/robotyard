@@ -135,10 +135,13 @@ async function supervise(viteArgs) {
 
 if (!import.meta.main) {
   // Bun's watcher stays alive after an uncaught boot error (e.g. a failed
-  // gateway bind). In watched dev children, surface it and exit explicitly.
+  // gateway bind), so the supervisor never learns the service is dead. In
+  // watched dev children, surface the error, and exit only for a failure to
+  // bind the port: every load or parse error of a watched reload arrives here
+  // too, and that one must leave the stack up so fixing the file recovers it.
   process.on('uncaughtException', (error) => {
     console.error(error);
-    process.exit(1);
+    if (error?.syscall === 'listen' || error?.code === 'EADDRINUSE') process.exit(1);
   });
 } else {
   const args = process.argv.slice(2);
