@@ -10,6 +10,7 @@ import { fenceBuildOutput } from '../apps/server/native/fence/build.mjs';
 const server = fileURLToPath(new URL('../apps/server/', import.meta.url));
 const web = fileURLToPath(new URL('../apps/web/', import.meta.url));
 const bun = process.execPath;
+const launcher = fileURLToPath(import.meta.url);
 const workerFlag = '--robotyard-dev-worker';
 const posix = process.platform !== 'win32';
 const signalCode = { SIGINT: 130, SIGTERM: 143 };
@@ -25,7 +26,7 @@ function signalGroup(pid, signal) {
 function launch(viteArgs) {
   // One private process group for all children and their descendants. The
   // foreground launcher stays outside it so it can reap even a failed worker.
-  const worker = spawn(bun, [fileURLToPath(import.meta.url), workerFlag, ...viteArgs], {
+  const worker = spawn(bun, [launcher, workerFlag, ...viteArgs], {
     detached: true, stdio: 'inherit',
   });
   let interrupted;
@@ -126,14 +127,24 @@ async function supervise(viteArgs) {
   }
   const require = createRequire(join(web, 'package.json'));
   const vite = join(dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
-  start('daemon', server, bun, ['--watch', '--no-clear-screen', 'src/daemon/index.ts'], daemonEnv, true);
-  start('gateway', server, bun, ['--watch', '--no-clear-screen', 'src/gateway/main.ts'], process.env, true);
+  const watch = ['--watch', '--no-clear-screen', '--preload', launcher];
+  start('daemon', server, bun, [...watch, 'src/daemon/index.ts'], daemonEnv, true);
+  start('gateway', server, bun, [...watch, 'src/gateway/main.ts'], process.env, true);
   start('web', web, 'node', [vite, '--strictPort', ...viteArgs], webEnv, true);
 }
 
-const args = process.argv.slice(2);
-if (!posix || args[0] === workerFlag) {
-  await supervise(posix ? args.slice(1) : args);
+if (!import.meta.main) {
+  // Bun's watcher stays alive after an uncaught boot error (e.g. a failed
+  // gateway bind). In watched dev children, surface it and exit explicitly.
+  process.on('uncaughtException', (error) => {
+    console.error(error);
+    process.exit(1);
+  });
 } else {
-  launch(args);
+  const args = process.argv.slice(2);
+  if (!posix || args[0] === workerFlag) {
+    await supervise(posix ? args.slice(1) : args);
+  } else {
+    launch(args);
+  }
 }
